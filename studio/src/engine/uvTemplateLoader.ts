@@ -15,6 +15,9 @@ interface RawZoneEntry {
   height?: unknown;
   color?: unknown;
   label?: unknown;
+  rotation_deg?: unknown;
+  flip_x?: unknown;
+  flip_y?: unknown;
 }
 
 /**
@@ -27,9 +30,16 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
   }
 
   const obj = payload as Record<string, unknown>;
-  const rawZones = obj.zones;
+  let rawZones = obj.zones;
   if (!rawZones || typeof rawZones !== "object") {
-    throw new Error("Invalid uv_zones.json: missing 'zones' object.");
+    // Also accept a flat map keyed directly by recognized UV zone IDs (e.g. { body_left: { ... } })
+    const hasDirectZone = Object.keys(obj).some(
+      (k) => k in REFERENCE_UV_ZONES && obj[k] && typeof obj[k] === "object"
+    );
+    if (!hasDirectZone) {
+      throw new Error("Invalid uv_zones.json: missing 'zones' object.");
+    }
+    rawZones = obj;
   }
 
   const merged: Record<UvZone, UvZoneRect> = { ...REFERENCE_UV_ZONES };
@@ -61,6 +71,10 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
     }
 
     const base = REFERENCE_UV_ZONES[zoneId];
+    const rotationDeg =
+      typeof entry.rotation_deg === "number" && Number.isFinite(entry.rotation_deg)
+        ? entry.rotation_deg
+        : undefined;
     merged[zoneId] = {
       id: zoneId,
       label: typeof entry.label === "string" && entry.label.trim() ? entry.label : base.label,
@@ -72,6 +86,9 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
         typeof entry.color === "string" && /^#[0-9a-fA-F]{6}$/.test(entry.color)
           ? entry.color
           : base.color,
+      ...(rotationDeg !== undefined ? { rotation_deg: rotationDeg } : {}),
+      ...(entry.flip_x === true ? { flip_x: true } : {}),
+      ...(entry.flip_y === true ? { flip_y: true } : {}),
     };
     loadedZoneCount++;
   }

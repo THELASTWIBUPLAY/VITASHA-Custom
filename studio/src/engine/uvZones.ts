@@ -12,6 +12,10 @@ export interface UvZoneRect {
   /** Normalized height (0..1) */
   height: number;
   color: string;
+  /** Optional clockwise rotation in degrees (0, 90, 180, -90/270) for planar 3D UV projection */
+  rotation_deg?: number;
+  flip_x?: boolean;
+  flip_y?: boolean;
 }
 
 export const REFERENCE_UV_ZONES: Record<UvZone, UvZoneRect> = {
@@ -76,11 +80,15 @@ export function computeLayerPlacements(
   const mirroredRelX = layer.mirror.axis === "horizontal" ? 1 - relX : relX;
   const mirroredRelY = layer.mirror.axis === "vertical" ? 1 - relY : relY;
 
+  const isoScale = Math.min(
+    dstZone.width / Math.max(1e-6, srcZone.width),
+    dstZone.height / Math.max(1e-6, srcZone.height)
+  );
   const mirrored: LayerDrawPlacement = {
     x: Math.min(1, Math.max(0, dstZone.x + mirroredRelX * dstZone.width)),
     y: Math.min(1, Math.max(0, dstZone.y + mirroredRelY * dstZone.height)),
-    scaleX: layer.transform.scale_x * (dstZone.width / Math.max(1e-6, srcZone.width)),
-    scaleY: layer.transform.scale_y * (dstZone.height / Math.max(1e-6, srcZone.height)),
+    scaleX: layer.transform.scale_x * isoScale,
+    scaleY: layer.transform.scale_y * isoScale,
     rotationDeg: -layer.transform.rotation_deg,
     flipX: layer.mirror.axis === "horizontal",
     flipY: layer.mirror.axis === "vertical",
@@ -88,4 +96,111 @@ export function computeLayerPlacements(
   };
 
   return [primary, mirrored];
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/**
+ * Computes centered position and aspect-preserving scale inside a target UV zone.
+ */
+export function fitTransformInZone(
+  zone: UvZoneRect,
+  imageAspect?: number,
+  fillRatio = 0.85
+): { x: number; y: number; scale_x: number; scale_y: number } {
+  const maxW = Math.max(0.02, zone.width * fillRatio);
+  const maxH = Math.max(0.02, zone.height * fillRatio);
+  let scaleX = maxW;
+  let scaleY = maxH;
+
+  if (imageAspect && Number.isFinite(imageAspect) && imageAspect > 0) {
+    scaleY = scaleX / imageAspect;
+    if (scaleY > maxH) {
+      scaleY = maxH;
+      scaleX = scaleY * imageAspect;
+    }
+  }
+
+  return {
+    x: Number(clamp(zone.x + zone.width / 2, 0, 1).toFixed(4)),
+    y: Number(clamp(zone.y + zone.height / 2, 0, 1).toFixed(4)),
+    scale_x: Number(clamp(scaleX, 0.02, 1).toFixed(4)),
+    scale_y: Number(clamp(scaleY, 0.02, 1).toFixed(4)),
+  };
+}
+
+/**
+ * Moves a layer to a new UV zone, relocating its center and preventing zone overflow.
+ */
+export function moveLayerToZone(
+  layer: RecipeLayer,
+  nextZoneId: UvZone,
+  zones: Record<UvZone, UvZoneRect>
+): RecipeLayer {
+  const dst = zones[nextZoneId];
+  let scaleX = layer.transform.scale_x;
+  let scaleY = layer.transform.scale_y;
+
+  if (nextZoneId !== "full_uv" && dst.width > 0 && dst.height > 0) {
+    const shrink = Math.min(
+      1,
+      (dst.width * 0.92) / Math.max(0.001, scaleX),
+      (dst.height * 0.92) / Math.max(0.001, scaleY)
+    );
+    if (shrink < 1) {
+      scaleX = Number(clamp(scaleX * shrink, 0.02, 1).toFixed(4));
+      scaleY = Number(clamp(scaleY * shrink, 0.02, 1).toFixed(4));
+    }
+  }
+
+  const nextMirror = layer.mirror.enabled
+    ? { ...layer.mirror, target_zone: getSymmetricPartnerZone(nextZoneId) }
+    : layer.mirror;
+
+  return {
+    ...layer,
+    uv_zone: nextZoneId,
+    transform: {
+      ...layer.transform,
+      x: Number(clamp(dst.x + dst.width / 2, 0, 1).toFixed(4)),
+      y: Number(clamp(dst.y + dst.height / 2, 0, 1).toFixed(4)),
+      scale_x: scaleX,
+      scale_y: scaleY,
+    },
+    mirror: nextMirror,
+  };
+}
+
+/**
+ * Remaps existing layers when loading a new uv_zones.json so each layer moves into its new rect.
+ */
+export function remapLayerBetweenZones(
+  layer: RecipeLayer,
+  prevZones: Record<UvZone, UvZoneRect>,
+  nextZones: Record<UvZone, UvZoneRect>
+): RecipeLayer {
+  if (layer.uv_zone === "full_uv") {
+    return layer;
+  }
+  const src = prevZones[layer.uv_zone];
+  const dst = nextZones[layer.uv_zone];
+  const relX = clamp((layer.transform.x - src.x) / Math.max(1e-5, src.width), 0.1, 0.9);
+  const relY = clamp((layer.transform.y - src.y) / Math.max(1e-5, src.height), 0.1, 0.9);
+  const isoRatio = Math.min(
+    dst.width / Math.max(1e-5, src.width),
+    dst.height / Math.max(1e-5, src.height)
+  );
+
+  return {
+    ...layer,
+    transform: {
+      ...layer.transform,
+      x: Number(clamp(dst.x + relX * dst.width, 0, 1).toFixed(4)),
+      y: Number(clamp(dst.y + relY * dst.height, 0, 1).toFixed(4)),
+      scale_x: Number(clamp(layer.transform.scale_x * isoRatio, 0.02, 1).toFixed(4)),
+      scale_y: Number(clamp(layer.transform.scale_y * isoRatio, 0.02, 1).toFixed(4)),
+    },
+  };
 }

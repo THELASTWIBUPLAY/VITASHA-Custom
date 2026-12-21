@@ -135,6 +135,7 @@ body,
 
 input[type="text"],
 input[type="password"],
+input[type="number"],
 select {
   width: 100%;
   background: var(--bg-0);
@@ -148,6 +149,25 @@ select {
 input[type="range"] {
   width: 100%;
   accent-color: var(--accent-2);
+}
+
+.range-num-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.range-num-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.range-num-row input[type="number"].num-input {
+  width: 66px;
+  flex-shrink: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  text-align: right;
 }
 
 .checkbox-row {

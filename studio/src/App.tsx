@@ -38,7 +38,14 @@ import { ByokPanel } from "./components/ByokPanel.js";
 import { ImporterBridgePanel } from "./components/ImporterBridgePanel.js";
 import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
 import { buildPresetAndExportPackages } from "./engine/exporter.js";
-import { getSymmetricPartnerZone, REFERENCE_UV_ZONES, type UvZoneRect } from "./engine/uvZones.js";
+import {
+  fitTransformInZone,
+  getSymmetricPartnerZone,
+  moveLayerToZone,
+  REFERENCE_UV_ZONES,
+  remapLayerBetweenZones,
+  type UvZoneRect,
+} from "./engine/uvZones.js";
 import { parseUvZonesConfig } from "./engine/uvTemplateLoader.js";
 import type { GlbUvProjectionMode, MeshInspectSummary } from "./engine/meshFilter.js";
 
@@ -98,6 +105,19 @@ function downloadUint8Array(bytes: Uint8Array, filename: string, mime = "applica
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function getCanvasImageAspect(img?: CanvasImageSource): number | undefined {
+  if (!img) return undefined;
+  if (img instanceof HTMLImageElement) {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    return w > 0 && h > 0 ? w / h : undefined;
+  }
+  if (img instanceof HTMLCanvasElement || img instanceof ImageBitmap) {
+    return img.width > 0 && img.height > 0 ? img.width / img.height : undefined;
+  }
+  return undefined;
 }
 
 const BLEND_MODES: BlendMode[] = [
@@ -292,13 +312,16 @@ export const App: React.FC = () => {
 
     const newId = `layer_${Date.now().toString(36)}`;
     const isSvg = file.name.toLowerCase().endsWith(".svg");
+    const imgAspect =
+      (img.naturalWidth || img.width) / Math.max(1, img.naturalHeight || img.height);
+    const defaultFit = fitTransformInZone(customZones.body_left, imgAspect, 0.78);
     const newLayer: RecipeLayer = {
       id: newId,
       type: isSvg ? "vector" : "image",
       name: file.name,
       asset_ref: assetRef,
       uv_zone: "body_left",
-      transform: { x: 0.26, y: 0.2, scale_x: 0.22, scale_y: 0.2, rotation_deg: 0, anchor: "center" },
+      transform: { ...defaultFit, rotation_deg: 0, anchor: "center" },
       blend: { mode: "normal", opacity: 1.0 },
       mirror: { enabled: false, axis: "horizontal", target_zone: "body_right" },
       locked: false,
@@ -312,7 +335,8 @@ export const App: React.FC = () => {
 
   const handleAddFillLayer = () => {
     const newId = `fill_${Date.now().toString(36)}`;
-    const zone = REFERENCE_UV_ZONES.hood;
+    const zone = customZones.hood;
+    const fillFit = fitTransformInZone(zone, undefined, 0.75);
     const newLayer: RecipeLayer = {
       id: newId,
       type: "fill",
@@ -321,10 +345,7 @@ export const App: React.FC = () => {
       fill_color: "#f472b6",
       uv_zone: "hood",
       transform: {
-        x: zone.x + zone.width / 2,
-        y: zone.y + zone.height / 2,
-        scale_x: 0.18,
-        scale_y: 0.14,
+        ...fillFit,
         rotation_deg: 0,
         anchor: "center",
       },
@@ -583,11 +604,18 @@ export const App: React.FC = () => {
     if (!file) return;
     try {
       const parsed = parseUvZonesConfig(JSON.parse(await file.text()));
+      const prevZones = customZones;
       setCustomZones(parsed.zones);
+      setRecipe((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, parsed.zones)),
+      }));
       if (parsed.vehicleId) setVehicleId(parsed.vehicleId);
       if (parsed.uvTemplateVersion) setUvTemplateVersion(parsed.uvTemplateVersion);
       setTemplateLabel(`${file.name} (${parsed.loadedZoneCount} zones)`);
-      setExportStatus(`Loaded UV zones from ${file.name} (${parsed.loadedZoneCount} zones).`);
+      setExportStatus(
+        `Loaded UV zones from ${file.name} (${parsed.loadedZoneCount} zones) and remapped layers.`
+      );
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
     }
@@ -1082,10 +1110,9 @@ export const App: React.FC = () => {
                   value={selectedLayer.uv_zone}
                   disabled={selectedLayer.locked}
                   onChange={(e) =>
-                    updateLayer(selectedLayer.id, (l) => ({
-                      ...l,
-                      uv_zone: e.target.value as UvZone,
-                    }))
+                    updateLayer(selectedLayer.id, (l) =>
+                      moveLayerToZone(l, e.target.value as UvZone, customZones)
+                    )
                   }
                 >
                   {SUPPORTED_UV_ZONES.map((z) => (
@@ -1099,108 +1126,248 @@ export const App: React.FC = () => {
               <div className="grid-2">
                 <label className="field-label">
                   X ({selectedLayer.transform.x.toFixed(3)})
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.005}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.transform.x}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        transform: { ...l.transform, x: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.005}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.x}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          transform: { ...l.transform, x: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="X numeric"
+                      min={0}
+                      max={1}
+                      step={0.005}
+                      disabled={selectedLayer.locked}
+                      value={Number(selectedLayer.transform.x.toFixed(3))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const v = raw === "" ? 0 : Number(raw);
+                        if (Number.isFinite(v)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            transform: { ...l.transform, x: Math.min(1, Math.max(0, v)) },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
                 <label className="field-label">
                   Y ({selectedLayer.transform.y.toFixed(3)})
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.005}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.transform.y}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        transform: { ...l.transform, y: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.005}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.y}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          transform: { ...l.transform, y: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="Y numeric"
+                      min={0}
+                      max={1}
+                      step={0.005}
+                      disabled={selectedLayer.locked}
+                      value={Number(selectedLayer.transform.y.toFixed(3))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const v = raw === "" ? 0 : Number(raw);
+                        if (Number.isFinite(v)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            transform: { ...l.transform, y: Math.min(1, Math.max(0, v)) },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
                 <label className="field-label">
                   Scale X ({selectedLayer.transform.scale_x.toFixed(2)})
-                  <input
-                    type="range"
-                    min={0.02}
-                    max={1}
-                    step={0.01}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.transform.scale_x}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        transform: { ...l.transform, scale_x: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={0.02}
+                      max={1}
+                      step={0.01}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.scale_x}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          transform: { ...l.transform, scale_x: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="Scale X numeric"
+                      min={0.02}
+                      max={1}
+                      step={0.01}
+                      disabled={selectedLayer.locked}
+                      value={Number(selectedLayer.transform.scale_x.toFixed(3))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") return;
+                        const v = Number(raw);
+                        if (Number.isFinite(v)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            transform: { ...l.transform, scale_x: Math.min(1, Math.max(0.02, v)) },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
                 <label className="field-label">
                   Scale Y ({selectedLayer.transform.scale_y.toFixed(2)})
-                  <input
-                    type="range"
-                    min={0.02}
-                    max={1}
-                    step={0.01}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.transform.scale_y}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        transform: { ...l.transform, scale_y: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={0.02}
+                      max={1}
+                      step={0.01}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.scale_y}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          transform: { ...l.transform, scale_y: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="Scale Y numeric"
+                      min={0.02}
+                      max={1}
+                      step={0.01}
+                      disabled={selectedLayer.locked}
+                      value={Number(selectedLayer.transform.scale_y.toFixed(3))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") return;
+                        const v = Number(raw);
+                        if (Number.isFinite(v)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            transform: { ...l.transform, scale_y: Math.min(1, Math.max(0.02, v)) },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
               </div>
 
               <div className="grid-2">
                 <label className="field-label">
                   Rotation ({selectedLayer.transform.rotation_deg}°)
-                  <input
-                    type="range"
-                    min={-180}
-                    max={180}
-                    step={1}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.transform.rotation_deg}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        transform: { ...l.transform, rotation_deg: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.rotation_deg}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          transform: { ...l.transform, rotation_deg: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="Rotation numeric"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.transform.rotation_deg}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const v = raw === "" ? 0 : Number(raw);
+                        if (Number.isFinite(v)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            transform: {
+                              ...l.transform,
+                              rotation_deg: Math.min(180, Math.max(-180, Math.round(v))),
+                            },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
                 <label className="field-label">
                   Opacity ({Math.round(selectedLayer.blend.opacity * 100)}%)
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    disabled={selectedLayer.locked}
-                    value={selectedLayer.blend.opacity}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        blend: { ...l.blend, opacity: Number(e.target.value) },
-                      }))
-                    }
-                  />
+                  <div className="range-num-row">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      disabled={selectedLayer.locked}
+                      value={selectedLayer.blend.opacity}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          blend: { ...l.blend, opacity: Number(e.target.value) },
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num-input"
+                      aria-label="Opacity percent numeric"
+                      min={0}
+                      max={100}
+                      step={1}
+                      disabled={selectedLayer.locked}
+                      value={Math.round(selectedLayer.blend.opacity * 100)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const pct = raw === "" ? 0 : Number(raw);
+                        if (Number.isFinite(pct)) {
+                          updateLayer(selectedLayer.id, (l) => ({
+                            ...l,
+                            blend: {
+                              ...l.blend,
+                              opacity: Number((Math.min(100, Math.max(0, pct)) / 100).toFixed(2)),
+                            },
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
               </div>
 
@@ -1231,17 +1398,20 @@ export const App: React.FC = () => {
                   disabled={selectedLayer.locked}
                   onClick={() => {
                     const z = customZones[selectedLayer.uv_zone];
-                    updateLayer(selectedLayer.id, (l) => ({
-                      ...l,
-                      transform: {
-                        ...l.transform,
-                        x: Number((z.x + z.width / 2).toFixed(4)),
-                        y: Number((z.y + z.height / 2).toFixed(4)),
-                        scale_x: Number((z.width * 0.85).toFixed(4)),
-                        scale_y: Number((z.height * 0.85).toFixed(4)),
-                        rotation_deg: 0,
-                      },
-                    }));
+                    updateLayer(selectedLayer.id, (l) => {
+                      const aspect = getCanvasImageAspect(
+                        l.asset_ref ? imagesByRef.get(l.asset_ref) : undefined
+                      );
+                      const fit = fitTransformInZone(z, aspect, 0.85);
+                      return {
+                        ...l,
+                        transform: {
+                          ...l.transform,
+                          ...fit,
+                          rotation_deg: 0,
+                        },
+                      };
+                    });
                   }}
                 >
                   Fit to Zone

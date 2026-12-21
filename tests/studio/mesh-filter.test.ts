@@ -157,4 +157,34 @@ describe("Studio Skinned Mesh & Collapsed UV Filter", () => {
     expect(result.summary.bodyTriangles).toBe(2);
     expect(result.summary.excludedTriangles).toBe(2);
   });
+
+  it("projects side panels isotropically without aspect stretching and honors zone rotation_deg", () => {
+    const mesh = buildMergedVehicleSkinnedMesh(true);
+    // Custom tall narrow zone vs wide door (1.0m x 0.5m) would stretch 4x under naive fill
+    const customZones = {
+      ...REFERENCE_UV_ZONES,
+      body_left: {
+        ...REFERENCE_UV_ZONES.body_left,
+        x: 0.1,
+        y: 0.2,
+        width: 0.2,
+        height: 0.6,
+        rotation_deg: 180,
+      },
+    };
+    processBodyMeshGeometry(mesh, {
+      zones: customZones,
+      projectionMode: "planar",
+      flipY: false,
+    });
+
+    const uvAttr = mesh.geometry.attributes.uv as THREE.BufferAttribute;
+    // Triangle 0 vertices: (-0.88, 0.2, -0.5), (-0.88, 0.2, 0.5), (-0.88, 0.7, 0.0)
+    // With 180 deg rotation, z=0.5 (v1) maps to left of v0 (z=-0.5), and top y=0.7 (v2) has larger v than bottom (v0)
+    const duPerMeterZ = Math.abs(uvAttr.getX(1) - uvAttr.getX(0)) / 1.0;
+    const dvPerMeterY = Math.abs(uvAttr.getY(2) - uvAttr.getY(0)) / 0.5;
+    expect(duPerMeterZ).toBeCloseTo(dvPerMeterY, 4);
+    expect(uvAttr.getX(1)).toBeLessThan(uvAttr.getX(0));
+    expect(uvAttr.getY(2)).toBeGreaterThan(uvAttr.getY(0));
+  });
 });

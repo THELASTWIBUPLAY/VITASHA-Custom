@@ -132,7 +132,7 @@ function writeZoneUvForTriangle(
   uvAttr: THREE.BufferAttribute,
   posAttr: THREE.BufferAttribute,
   triStartVert: number,
-  tri: TriData,
+  _tri: TriData,
   zone: UvZoneRect,
   flipY: boolean,
   uAxis: "x" | "z" | "-z",
@@ -143,6 +143,21 @@ function writeZoneUvForTriangle(
   const uSpan = Math.max(0.0001, uRange[1] - uRange[0]);
   const vSpan = Math.max(0.0001, vRange[1] - vRange[0]);
 
+  const rawRot = (((zone.rotation_deg ?? 0) % 360) + 360) % 360;
+  const swapped = rawRot === 90 || rawRot === 270;
+  const targetW = swapped ? zone.height : zone.width;
+  const targetH = swapped ? zone.width : zone.height;
+
+  // Reserve 0.5% inset margin before computing isoScale so boundary vertices keep 1:1 scale without clamp skew
+  const margin = 0.005;
+  const innerW = Math.max(0.0001, targetW * (1 - 2 * margin));
+  const innerH = Math.max(0.0001, targetH * (1 - 2 * margin));
+  const isoScale = Math.min(innerW / uSpan, innerH / vSpan);
+  const usedW = uSpan * isoScale;
+  const usedH = vSpan * isoScale;
+  const padU = (targetW - usedW) * 0.5;
+  const padV = (targetH - usedH) * 0.5;
+
   for (let c = 0; c < 3; c++) {
     const vi = triStartVert + c;
     const x = posAttr.getX(vi);
@@ -152,11 +167,29 @@ function writeZoneUvForTriangle(
     const rawU = uAxis === "x" ? x : uAxis === "z" ? z : -z;
     const rawV = vAxis === "-y" ? -y : vAxis === "y" ? y : vAxis === "z" ? z : -z;
 
-    const uNorm = Math.min(0.99, Math.max(0.01, (rawU - uRange[0]) / uSpan));
-    const vNorm = Math.min(0.99, Math.max(0.01, (rawV - vRange[0]) / vSpan));
+    let lu = (padU + (rawU - uRange[0]) * isoScale) / Math.max(0.0001, targetW);
+    let lv = (padV + (rawV - vRange[0]) * isoScale) / Math.max(0.0001, targetH);
+    lu = Math.min(0.995, Math.max(0.005, lu));
+    lv = Math.min(0.995, Math.max(0.005, lv));
 
-    const u = zone.x + uNorm * zone.width;
-    const canvasY = zone.y + vNorm * zone.height;
+    if (zone.flip_x) lu = 1 - lu;
+    if (zone.flip_y) lv = 1 - lv;
+
+    let ru = lu;
+    let rv = lv;
+    if (rawRot === 90) {
+      ru = 1 - lv;
+      rv = lu;
+    } else if (rawRot === 180) {
+      ru = 1 - lu;
+      rv = 1 - lv;
+    } else if (rawRot === 270) {
+      ru = lv;
+      rv = 1 - lu;
+    }
+
+    const u = zone.x + ru * zone.width;
+    const canvasY = zone.y + rv * zone.height;
     const v = flipY ? 1 - canvasY : canvasY;
     uvAttr.setXY(vi, u, v);
   }
@@ -297,6 +330,64 @@ export function processBodyMeshGeometry(
     const hoodEndZ = frontIsNegZ ? zMin + zSpan * 0.36 : zMax - zSpan * 0.36;
     const trunkStartZ = frontIsNegZ ? zMin + zSpan * 0.72 : zMax - zSpan * 0.72;
 
+    // Tight per-group bounds so side panels & bumpers aren't shrunk by roof height
+    let sideYMin = Infinity;
+    let sideYMax = -Infinity;
+    let sideZMin = Infinity;
+    let sideZMax = -Infinity;
+    let frontYMin = Infinity;
+    let frontYMax = -Infinity;
+    let rearYMin = Infinity;
+    let rearYMax = -Infinity;
+
+    for (const tri of bodyTris) {
+      const absX = Math.abs(tri.nx);
+      const absY = Math.abs(tri.ny);
+      const absZ = Math.abs(tri.nz);
+      const isBonnetOrBootTop =
+        (/bonnet|hood/i.test(tri.primaryBone) || /boot|trunk/i.test(tri.primaryBone)) &&
+        tri.ny > 0.25;
+      if (isBonnetOrBootTop) continue;
+
+      if (absX >= absY && absX >= absZ) {
+        for (const vi of [tri.a, tri.b, tri.c]) {
+          const y = posAttr.getY(vi);
+          const z = posAttr.getZ(vi);
+          if (y < sideYMin) sideYMin = y;
+          if (y > sideYMax) sideYMax = y;
+          if (z < sideZMin) sideZMin = z;
+          if (z > sideZMax) sideZMax = z;
+        }
+      } else if (!(tri.ny > 0 && absY >= absZ)) {
+        const isFront = frontIsNegZ ? tri.nz < 0 : tri.nz > 0;
+        for (const vi of [tri.a, tri.b, tri.c]) {
+          const y = posAttr.getY(vi);
+          if (isFront) {
+            if (y < frontYMin) frontYMin = y;
+            if (y > frontYMax) frontYMax = y;
+          } else {
+            if (y < rearYMin) rearYMin = y;
+            if (y > rearYMax) rearYMax = y;
+          }
+        }
+      }
+    }
+
+    if (!Number.isFinite(sideYMin)) {
+      sideYMin = yMin;
+      sideYMax = yMax;
+      sideZMin = zMin;
+      sideZMax = zMax;
+    }
+    if (!Number.isFinite(frontYMin)) {
+      frontYMin = yMin;
+      frontYMax = yMax;
+    }
+    if (!Number.isFinite(rearYMin)) {
+      rearYMin = yMin;
+      rearYMax = yMax;
+    }
+
     const allOrdered = [...bodyTris, ...excludedTris];
     const unindexed = buildUnindexedSubGeometry(geometry, allOrdered);
     const newPos = unindexed.attributes.position as THREE.BufferAttribute;
@@ -339,7 +430,8 @@ export function processBodyMeshGeometry(
         const sideZone = isLeft ? options.zones.body_left : options.zones.body_right;
         // Outside left faces front-on-left; outside right mirrors front-to-right
         const uAxis = isLeft ? (frontIsNegZ ? "z" : "-z") : frontIsNegZ ? "-z" : "z";
-        const uRange: [number, number] = uAxis === "z" ? [zMin, zMax] : [-zMax, -zMin];
+        const uRange: [number, number] =
+          uAxis === "z" ? [sideZMin, sideZMax] : [-sideZMax, -sideZMin];
         writeZoneUvForTriangle(
           newUv,
           newPos,
@@ -350,7 +442,7 @@ export function processBodyMeshGeometry(
           uAxis,
           "-y",
           uRange,
-          [-yMax, -yMin]
+          [-sideYMax, -sideYMin]
         );
       } else if (tri.ny > 0 && absY >= absZ) {
         const inHood = frontIsNegZ ? tri.cz < hoodEndZ : tri.cz > hoodEndZ;
@@ -407,7 +499,7 @@ export function processBodyMeshGeometry(
           "x",
           "-y",
           [xMin, xMax],
-          [-yMax, -yMin]
+          isFront ? [-frontYMax, -frontYMin] : [-rearYMax, -rearYMin]
         );
       }
     }
