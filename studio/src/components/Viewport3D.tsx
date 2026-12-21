@@ -3,6 +3,12 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { REFERENCE_UV_ZONES, type UvZoneRect } from "../engine/uvZones.js";
+import {
+  NON_BODY_PART_REGEX,
+  processBodyMeshGeometry,
+  type GlbUvProjectionMode,
+  type MeshInspectSummary,
+} from "../engine/meshFilter.js";
 import type { UvZone } from "../../../core/schema/types.js";
 
 interface Viewport3DProps {
@@ -12,6 +18,8 @@ interface Viewport3DProps {
   zones?: Record<UvZone, UvZoneRect>;
   customGlbBytes?: Uint8Array | null;
   flipTextureY?: boolean;
+  projectionMode?: GlbUvProjectionMode;
+  onMeshInspect?: (summary: MeshInspectSummary | null) => void;
   onMeshLoadError?: (message: string) => void;
 }
 
@@ -162,6 +170,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   zones,
   customGlbBytes,
   flipTextureY,
+  projectionMode = "auto",
+  onMeshInspect,
   onMeshLoadError,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +179,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const modelRootRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const textureRef = useRef<THREE.CanvasTexture | null>(null);
+  const onMeshInspectRef = useRef(onMeshInspect);
+  onMeshInspectRef.current = onMeshInspect;
   const onMeshLoadErrorRef = useRef(onMeshLoadError);
   onMeshLoadErrorRef.current = onMeshLoadError;
 
@@ -268,10 +280,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     if (!customGlbBytes) {
       const coupe = buildReferenceCoupeGroup(liveryMat, zones ?? REFERENCE_UV_ZONES);
       root.add(coupe);
+      onMeshInspectRef.current?.(null);
       return;
     }
 
     let cancelled = false;
+    let nonBodyMat: THREE.MeshStandardMaterial | null = null;
     const loader = new GLTFLoader();
     const copy = new Uint8Array(customGlbBytes.byteLength);
     copy.set(customGlbBytes);
@@ -309,30 +323,62 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const untextured = candidates.filter((c) => !c.hasOwnMap);
         const maxGeomSpan = untextured.reduce((m, c) => Math.max(m, c.span), 0);
         const maxVerts = untextured.reduce((m, c) => Math.max(m, c.vertexCount), 0);
+        const activeZones = zones ?? REFERENCE_UV_ZONES;
+        const desiredFlipY = flipTextureY ?? !customGlbBytes;
         const appliedTargets = new Set<THREE.Mesh>();
+        nonBodyMat = new THREE.MeshStandardMaterial({
+          color: 0x1f242d,
+          roughness: 0.78,
+          metalness: 0.25,
+        });
 
+        const selectedCandidates: typeof candidates = [];
         for (const c of untextured) {
           const isSmallPart =
             untextured.length > 1 &&
             (c.span < maxGeomSpan * 0.55 || (maxVerts >= 1000 && c.vertexCount < maxVerts * 0.25));
-          const isNamedNonBody = /(wheel|tire|rim|glass|window|light|mirror|interior|seat)/i.test(
-            c.mesh.name
-          );
+          const isNamedNonBody = NON_BODY_PART_REGEX.test(c.mesh.name);
           if (isSmallPart || (untextured.length > 1 && isNamedNonBody)) {
             continue;
           }
-          c.mesh.material = liveryMat;
-          appliedTargets.add(c.mesh);
+          selectedCandidates.push(c);
         }
 
         // Fallback if heuristic filtered everything out on a generic custom GLB
-        if (appliedTargets.size === 0 && untextured.length > 0) {
+        if (selectedCandidates.length === 0 && untextured.length > 0) {
           const biggest = [...untextured].sort((a, b) => b.vertexCount - a.vertexCount)[0];
           if (biggest) {
-            biggest.mesh.material = liveryMat;
-            appliedTargets.add(biggest.mesh);
+            selectedCandidates.push(biggest);
           }
         }
+
+        let totalBodyTris = 0;
+        let totalExcludedTris = 0;
+        let totalCollapsedTris = 0;
+        let anyPlanar = false;
+
+        for (const target of selectedCandidates) {
+          const result = processBodyMeshGeometry(target.mesh, {
+            zones: activeZones,
+            projectionMode,
+            flipY: desiredFlipY,
+          });
+          totalBodyTris += result.summary.bodyTriangles;
+          totalExcludedTris += result.summary.excludedTriangles;
+          totalCollapsedTris += result.summary.collapsedBodyTriangles;
+          anyPlanar = anyPlanar || result.summary.planarProjectionApplied;
+
+          target.mesh.material = result.usedMultiMaterial ? [liveryMat, nonBodyMat] : liveryMat;
+          appliedTargets.add(target.mesh);
+        }
+
+        onMeshInspectRef.current?.({
+          bodyTriangles: totalBodyTris,
+          excludedTriangles: totalExcludedTris,
+          collapsedBodyTriangles: totalCollapsedTris,
+          collapsedRatio: totalBodyTris > 0 ? totalCollapsedTris / totalBodyTris : 0,
+          planarProjectionApplied: anyPlanar,
+        });
 
         // Tone down untextured wheel/chassis materials that default to pure white in glTF exports
         for (const c of candidates) {
@@ -370,8 +416,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     return () => {
       cancelled = true;
+      nonBodyMat?.dispose();
     };
-  }, [customGlbBytes, zones]);
+  }, [customGlbBytes, zones, projectionMode, flipTextureY]);
 
   useEffect(() => {
     if (materialRef.current) {

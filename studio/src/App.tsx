@@ -40,6 +40,7 @@ import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
 import { buildPresetAndExportPackages } from "./engine/exporter.js";
 import { getSymmetricPartnerZone, REFERENCE_UV_ZONES, type UvZoneRect } from "./engine/uvZones.js";
 import { parseUvZonesConfig } from "./engine/uvTemplateLoader.js";
+import type { GlbUvProjectionMode, MeshInspectSummary } from "./engine/meshFilter.js";
 
 function createDefaultStarterPngBytes(): Uint8Array {
   const w = 256;
@@ -190,6 +191,8 @@ export const App: React.FC = () => {
   const [uvWireframeOpacity, setUvWireframeOpacity] = useState(0.45);
   const [customGlbBytes, setCustomGlbBytes] = useState<Uint8Array | null>(null);
   const [flipGlbUvY, setFlipGlbUvY] = useState(false);
+  const [glbProjectionMode, setGlbProjectionMode] = useState<GlbUvProjectionMode>("auto");
+  const [glbInspectSummary, setGlbInspectSummary] = useState<MeshInspectSummary | null>(null);
   const [templateLabel, setTemplateLabel] = useState("Built-in Reference Coupe");
 
   // Offscreen canvas used as live 3D texture source (1024x1024 preview)
@@ -611,6 +614,7 @@ export const App: React.FC = () => {
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      setGlbProjectionMode("auto");
       setCustomGlbBytes(bytes);
       setTemplateLabel(`GLB: ${file.name}`);
       setExportStatus(`Loaded local 3D mesh '${file.name}' into Viewport 3D.`);
@@ -623,6 +627,8 @@ export const App: React.FC = () => {
     setCustomZones(REFERENCE_UV_ZONES);
     setUvWireframeImg(null);
     setCustomGlbBytes(null);
+    setGlbInspectSummary(null);
+    setGlbProjectionMode("auto");
     setTemplateLabel("Built-in Reference Coupe");
     setExportStatus("Reset UV template & 3D mesh to synthetic reference coupe.");
   };
@@ -876,14 +882,38 @@ export const App: React.FC = () => {
               </label>
             )}
             {customGlbBytes && (
-              <label className="checkbox-inline" style={{ fontSize: "11px" }}>
-                <input
-                  type="checkbox"
-                  checked={flipGlbUvY}
-                  onChange={(e) => setFlipGlbUvY(e.target.checked)}
-                />
-                Flip Texture Y (glTF UV toggle)
-              </label>
+              <>
+                <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+                  <input
+                    type="checkbox"
+                    checked={flipGlbUvY}
+                    onChange={(e) => setFlipGlbUvY(e.target.checked)}
+                  />
+                  Flip Texture Y (glTF UV toggle)
+                </label>
+                <label className="field-label" style={{ marginTop: "6px" }}>
+                  GLB UV Mapping Mode
+                  <select
+                    value={glbProjectionMode}
+                    onChange={(e) => setGlbProjectionMode(e.target.value as GlbUvProjectionMode)}
+                  >
+                    <option value="auto">Auto (Planar Preview if Collapsed)</option>
+                    <option value="planar">Simulated Zone Projection (Preview)</option>
+                    <option value="raw">Raw glTF UV0 (Strict)</option>
+                  </select>
+                </label>
+                {glbInspectSummary && (
+                  <p className="muted-note" style={{ fontSize: "11px", lineHeight: 1.35 }}>
+                    Body tris: {glbInspectSummary.bodyTriangles} · Excluded wheels/underbody:{" "}
+                    {glbInspectSummary.excludedTriangles}
+                    {glbInspectSummary.planarProjectionApplied
+                      ? ` · Collapsed UV0 (${Math.round(
+                          glbInspectSummary.collapsedRatio * 100
+                        )}%): using simulated Zone UV preview (2D Canvas stays exact).`
+                      : ""}
+                  </p>
+                )}
+              </>
             )}
           </div>
 
@@ -1030,6 +1060,8 @@ export const App: React.FC = () => {
                 zones={customZones}
                 customGlbBytes={customGlbBytes}
                 flipTextureY={customGlbBytes ? flipGlbUvY : true}
+                projectionMode={glbProjectionMode}
+                onMeshInspect={setGlbInspectSummary}
                 onMeshLoadError={(msg) => setExportStatus(`GLB load error: ${msg}`)}
               />
             )}
