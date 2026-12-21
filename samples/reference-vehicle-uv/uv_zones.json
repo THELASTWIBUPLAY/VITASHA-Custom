@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0.0",
+  "vehicle_id": "sample_coupe_01",
+  "display_name": "ITASHA Reference Coupe 01 (Synthetic UV)",
+  "uv_template_version": "1.0.0",
+  "recommended_resolutions": [
+    2048,
+    4096
+  ],
+  "offline_only": true,
+  "note": "Synthetic geometric UV layout for testing and studio preview. Contains zero original game assets.",
+  "zones": {
+    "body_left": {
+      "x": 0.04,
+      "y": 0.06,
+      "width": 0.44,
+      "height": 0.28,
+      "color": "#38bdf8"
+    },
+    "body_right": {
+      "x": 0.52,
+      "y": 0.06,
+      "width": 0.44,
+      "height": 0.28,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "x": 0.06,
+      "y": 0.38,
+      "width": 0.38,
+      "height": 0.26,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "x": 0.48,
+      "y": 0.38,
+      "width": 0.26,
+      "height": 0.26,
+      "color": "#34d399"
+    },
+    "trunk": {
+      "x": 0.77,
+      "y": 0.38,
+      "width": 0.18,
+      "height": 0.26,
+      "color": "#fbbf24"
+    },
+    "front_bumper": {
+      "x": 0.06,
+      "y": 0.68,
+      "width": 0.38,
+      "height": 0.14,
+      "color": "#fb7185"
+    },
+    "rear_bumper": {
+      "x": 0.48,
+      "y": 0.68,
+      "width": 0.38,
+      "height": 0.14,
+      "color": "#60a5fa"
+    },
+    "spoiler": {
+      "x": 0.06,
+      "y": 0.85,
+      "width": 0.8,
+      "height": 0.1,
+      "color": "#c084fc"
+    }
+  }
+}

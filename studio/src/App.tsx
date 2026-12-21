@@ -1,0 +1,1015 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Box,
+  Download,
+  Eye,
+  EyeOff,
+  FlipHorizontal2,
+  FolderArchive,
+  Layers,
+  Lock,
+  Plus,
+  Trash2,
+  Unlock,
+  Upload,
+} from "lucide-react";
+import { unzipSync } from "fflate";
+import { sha256Bytes } from "../../core/schema/checksum.js";
+import { encodeRgbaPng } from "../../core/schema/pngEncoder.js";
+import {
+  SCHEMA_VERSION,
+  SUPPORTED_GAME_BUILD,
+  SUPPORTED_UV_ZONES,
+  type BlendMode,
+  type ColorSpace,
+  type PresetManifest,
+  type RecipeDocument,
+  type RecipeLayer,
+  type RunnerKind,
+  type UvZone,
+} from "../../core/schema/types.js";
+import type { ByokOperation, ByokResult } from "../../core/byok/types.js";
+import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
+import { Viewport3D } from "./components/Viewport3D.js";
+import { ByokPanel } from "./components/ByokPanel.js";
+import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
+import { buildPresetAndExportPackages } from "./engine/exporter.js";
+import { getSymmetricPartnerZone, REFERENCE_UV_ZONES } from "./engine/uvZones.js";
+
+function createDefaultStarterPngBytes(): Uint8Array {
+  const w = 256;
+  const h = 256;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const inFrame = x > 16 && x < w - 16 && y > 16 && y < h - 16;
+      const diag = Math.abs(x - y) < 28;
+      if (!inFrame) {
+        rgba[idx + 3] = 0;
+      } else if (diag) {
+        rgba[idx] = 56;
+        rgba[idx + 1] = 189;
+        rgba[idx + 2] = 248;
+        rgba[idx + 3] = 255;
+      } else {
+        rgba[idx] = 236;
+        rgba[idx + 1] = 72;
+        rgba[idx + 2] = 153;
+        rgba[idx + 3] = 235;
+      }
+    }
+  }
+  return encodeRgbaPng(w, h, rgba);
+}
+
+async function bytesToHtmlImage(bytes: Uint8Array, mime = "image/png"): Promise<HTMLImageElement> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mime });
+  const url = URL.createObjectURL(blob);
+  return await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+function downloadUint8Array(bytes: Uint8Array, filename: string, mime = "application/zip") {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const BLEND_MODES: BlendMode[] = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "soft_light",
+  "darken",
+  "lighten",
+];
+
+export const App: React.FC = () => {
+  const [projectId, setProjectId] = useState("sakura_coupe_custom_01");
+  const [projectName, setProjectName] = useState("Sakura Reference ITASHA");
+  const [author, setAuthor] = useState("Studio Creator");
+  const [vehicleId, setVehicleId] = useState("sample_coupe_01");
+  const [liverySlot, setLiverySlot] = useState("livery_01");
+  const [resolutionSize, setResolutionSize] = useState<2048 | 4096>(2048);
+  const [colorSpace, setColorSpace] = useState<ColorSpace>("sRGB");
+  const [runners, setRunners] = useState<RunnerKind[]>(["vodka", "larp"]);
+  const [includeMaskExport, setIncludeMaskExport] = useState(true);
+
+  const [recipe, setRecipe] = useState<RecipeDocument>({
+    schema_version: SCHEMA_VERSION,
+    project_id: "sakura_coupe_custom_01",
+    canvas: {
+      aspect_ratio: 1.0,
+      bleed_margin: 0.015,
+      background_color: "#161925ff",
+    },
+    layers: [
+      {
+        id: "layer_side_emblem",
+        type: "image",
+        name: "Door Decal (Mirrored)",
+        asset_ref: "assets/starter_decal.png",
+        uv_zone: "body_left",
+        transform: {
+          x: 0.26,
+          y: 0.2,
+          scale_x: 0.24,
+          scale_y: 0.2,
+          rotation_deg: -6,
+          anchor: "center",
+        },
+        blend: { mode: "normal", opacity: 0.96 },
+        mirror: { enabled: true, axis: "horizontal", target_zone: "body_right" },
+        locked: false,
+        visible: true,
+      },
+      {
+        id: "layer_hood_accent",
+        type: "fill",
+        name: "Hood Accent Stripe",
+        asset_ref: null,
+        fill_color: "#38bdf8",
+        uv_zone: "hood",
+        transform: {
+          x: 0.25,
+          y: 0.51,
+          scale_x: 0.14,
+          scale_y: 0.22,
+          rotation_deg: 0,
+          anchor: "center",
+        },
+        blend: { mode: "overlay", opacity: 0.75 },
+        mirror: { enabled: false, axis: "horizontal" },
+        locked: false,
+        visible: true,
+      },
+    ],
+  });
+
+  const [assetsBytes, setAssetsBytes] = useState<Map<string, Uint8Array>>(new Map());
+  const [imagesByRef, setImagesByRef] = useState<Map<string, CanvasImageSource>>(new Map());
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>("layer_side_emblem");
+
+  const [showUvOverlay, setShowUvOverlay] = useState(true);
+  const [showBleedMargin, setShowBleedMargin] = useState(true);
+  const [wireframe3d, setWireframe3d] = useState(false);
+  const [viewMode, setViewMode] = useState<"split" | "2d" | "3d">("split");
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [busyExport, setBusyExport] = useState(false);
+
+  // Offscreen canvas used as live 3D texture source (1024x1024 preview)
+  const preview3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [textureRevision, setTextureRevision] = useState(0);
+
+  // Initialize starter synthetic decal bytes
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      const bytes = createDefaultStarterPngBytes();
+      const sha = await sha256Bytes(bytes);
+      const img = await bytesToHtmlImage(bytes, "image/png");
+      if (!active) return;
+
+      setAssetsBytes(new Map([["assets/starter_decal.png", bytes]]));
+      setImagesByRef(new Map([["assets/starter_decal.png", img]]));
+      setRecipe((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.asset_ref === "assets/starter_decal.png" ? { ...l, asset_sha256: sha } : l
+        ),
+      }));
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Re-render 3D preview texture whenever recipe or assets change
+  useEffect(() => {
+    if (!preview3dCanvasRef.current) {
+      preview3dCanvasRef.current = document.createElement("canvas");
+    }
+    renderRecipeTo2dCanvas(
+      preview3dCanvasRef.current,
+      recipe,
+      imagesByRef,
+      { width: 1024, height: 1024 },
+      {
+        showUvOverlay: false,
+        showBleedMargin,
+        selectedLayerId: null,
+      }
+    );
+    setTextureRevision((r) => r + 1);
+  }, [recipe, imagesByRef, showBleedMargin]);
+
+  const selectedLayer = useMemo(
+    () => recipe.layers.find((l) => l.id === selectedLayerId) ?? null,
+    [recipe.layers, selectedLayerId]
+  );
+
+  const updateLayer = useCallback((id: string, updater: (layer: RecipeLayer) => RecipeLayer) => {
+    setRecipe((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) => (l.id === id ? updater(l) : l)),
+    }));
+  }, []);
+
+  const handleUploadAsset = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
+    const assetRef = `assets/${Date.now()}_${safeName}`;
+    const img = await bytesToHtmlImage(rawBytes, file.type || "image/png");
+    const sha = await sha256Bytes(rawBytes);
+
+    setAssetsBytes((prev) => new Map(prev).set(assetRef, rawBytes));
+    setImagesByRef((prev) => new Map(prev).set(assetRef, img));
+
+    const newId = `layer_${Date.now().toString(36)}`;
+    const isSvg = file.name.toLowerCase().endsWith(".svg");
+    const newLayer: RecipeLayer = {
+      id: newId,
+      type: isSvg ? "vector" : "image",
+      name: file.name,
+      asset_ref: assetRef,
+      uv_zone: "body_left",
+      transform: { x: 0.26, y: 0.2, scale_x: 0.22, scale_y: 0.2, rotation_deg: 0, anchor: "center" },
+      blend: { mode: "normal", opacity: 1.0 },
+      mirror: { enabled: false, axis: "horizontal", target_zone: "body_right" },
+      locked: false,
+      visible: true,
+      asset_sha256: sha,
+    };
+
+    setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
+    setSelectedLayerId(newId);
+  };
+
+  const handleAddFillLayer = () => {
+    const newId = `fill_${Date.now().toString(36)}`;
+    const zone = REFERENCE_UV_ZONES.hood;
+    const newLayer: RecipeLayer = {
+      id: newId,
+      type: "fill",
+      name: "Color Fill Block",
+      asset_ref: null,
+      fill_color: "#f472b6",
+      uv_zone: "hood",
+      transform: {
+        x: zone.x + zone.width / 2,
+        y: zone.y + zone.height / 2,
+        scale_x: 0.18,
+        scale_y: 0.14,
+        rotation_deg: 0,
+        anchor: "center",
+      },
+      blend: { mode: "normal", opacity: 0.9 },
+      mirror: { enabled: false, axis: "horizontal" },
+      locked: false,
+      visible: true,
+    };
+    setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
+    setSelectedLayerId(newId);
+  };
+
+  const handleMoveLayerOrder = (id: string, delta: -1 | 1) => {
+    setRecipe((prev) => {
+      const idx = prev.layers.findIndex((l) => l.id === id);
+      const nextIdx = idx + delta;
+      if (idx === -1 || nextIdx < 0 || nextIdx >= prev.layers.length) return prev;
+      const copy = [...prev.layers];
+      const [item] = copy.splice(idx, 1);
+      if (item) copy.splice(nextIdx, 0, item);
+      return { ...prev, layers: copy };
+    });
+  };
+
+  const handleDeleteLayer = (id: string) => {
+    setRecipe((prev) => ({
+      ...prev,
+      layers: prev.layers.filter((l) => l.id !== id),
+    }));
+    if (selectedLayerId === id) {
+      setSelectedLayerId(null);
+    }
+  };
+
+  const handleApplyAiAsset = async (result: ByokResult, operation: ByokOperation) => {
+    const assetRef = `assets/ai_${operation}_${Date.now()}.png`;
+    const img = await bytesToHtmlImage(result.imagePng, "image/png");
+
+    setAssetsBytes((prev) => new Map(prev).set(assetRef, result.imagePng));
+    setImagesByRef((prev) => new Map(prev).set(assetRef, img));
+
+    const newId = `ai_${Date.now().toString(36)}`;
+    const newLayer: RecipeLayer = {
+      id: newId,
+      type: "ai_generated",
+      name: `AI ${operation}`,
+      asset_ref: assetRef,
+      uv_zone: selectedLayer?.uv_zone ?? "hood",
+      transform: selectedLayer
+        ? { ...selectedLayer.transform }
+        : { x: 0.25, y: 0.51, scale_x: 0.24, scale_y: 0.22, rotation_deg: 0, anchor: "center" },
+      blend: { mode: "normal", opacity: 1.0 },
+      mirror: { enabled: false, axis: "horizontal" },
+      locked: false,
+      visible: true,
+      ai_assisted: true,
+      prompt_hash: result.metadata.prompt_hash,
+      mask_ref: result.metadata.mask_ref,
+      provider_id: result.metadata.provider_id,
+      asset_sha256: result.metadata.asset_sha256,
+    };
+
+    setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
+    setSelectedLayerId(newId);
+  };
+
+  const handleImportG6Decal = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    try {
+      const zipBytes = new Uint8Array(await file.arrayBuffer());
+      const entries = unzipSync(zipBytes);
+      const manifestEntry = entries["manifest.json"];
+      const recipeEntry = entries["recipe.json"];
+      if (!manifestEntry || !recipeEntry) {
+        throw new Error("Invalid .g6decal archive: missing manifest.json or recipe.json");
+      }
+
+      const manifest = JSON.parse(new TextDecoder().decode(manifestEntry)) as PresetManifest;
+      const loadedRecipe = JSON.parse(new TextDecoder().decode(recipeEntry)) as RecipeDocument;
+
+      const nextAssets = new Map<string, Uint8Array>();
+      const nextImages = new Map<string, CanvasImageSource>();
+      for (const [entryPath, bytes] of Object.entries(entries)) {
+        if (entryPath.startsWith("assets/")) {
+          nextAssets.set(entryPath, bytes);
+          const mime = entryPath.endsWith(".svg") ? "image/svg+xml" : "image/png";
+          nextImages.set(entryPath, await bytesToHtmlImage(bytes, mime));
+        }
+      }
+
+      setProjectId(manifest.project_id);
+      setProjectName(manifest.name);
+      setAuthor(manifest.author);
+      setVehicleId(manifest.target.vehicle_id);
+      setLiverySlot(manifest.target.livery_slot);
+      setResolutionSize(manifest.target.texture_resolution.width >= 4096 ? 4096 : 2048);
+      setColorSpace(manifest.target.color_space);
+      setRunners(manifest.runner_compatibility);
+      setAssetsBytes(nextAssets);
+      setImagesByRef(nextImages);
+      setRecipe(loadedRecipe);
+      setSelectedLayerId(loadedRecipe.layers[0]?.id ?? null);
+      setExportStatus(`Loaded preset '${manifest.name}' (${loadedRecipe.layers.length} layers).`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleBakeAndExport = async (mode: "both" | "preset" | "export") => {
+    if (runners.length === 0) {
+      setExportStatus("Select at least one runner (VODKA or larp) before exporting.");
+      return;
+    }
+
+    setBusyExport(true);
+    setExportStatus("Baking texture & verifying SHA-256 checksums...");
+    try {
+      const bakeCanvas = document.createElement("canvas");
+      renderRecipeTo2dCanvas(
+        bakeCanvas,
+        { ...recipe, project_id: projectId },
+        imagesByRef,
+        { width: resolutionSize, height: resolutionSize },
+        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null }
+      );
+      const bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
+
+      const previewCanvas = document.createElement("canvas");
+      renderRecipeTo2dCanvas(
+        previewCanvas,
+        { ...recipe, project_id: projectId },
+        imagesByRef,
+        { width: 512, height: 512 },
+        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null }
+      );
+      const previewPng = await canvasToPngBytes(previewCanvas);
+
+      let bakedMaskPng: Uint8Array | undefined;
+      if (includeMaskExport) {
+        const maskCanvas = document.createElement("canvas");
+        maskCanvas.width = resolutionSize;
+        maskCanvas.height = resolutionSize;
+        const mctx = maskCanvas.getContext("2d");
+        if (mctx) {
+          mctx.fillStyle = "#000000";
+          mctx.fillRect(0, 0, resolutionSize, resolutionSize);
+          mctx.fillStyle = "#ffffff";
+          for (const layer of recipe.layers) {
+            if (!layer.visible) continue;
+            const zone = REFERENCE_UV_ZONES[layer.uv_zone];
+            const bleed = recipe.canvas.bleed_margin;
+            mctx.fillRect(
+              Math.max(0, (zone.x - bleed) * resolutionSize),
+              Math.max(0, (zone.y - bleed) * resolutionSize),
+              (zone.width + bleed * 2) * resolutionSize,
+              (zone.height + bleed * 2) * resolutionSize
+            );
+          }
+          bakedMaskPng = await canvasToPngBytes(maskCanvas);
+        }
+      }
+
+      // Only package assets actively referenced by recipe
+      const usedAssets = new Map<string, Uint8Array>();
+      for (const layer of recipe.layers) {
+        if (layer.asset_ref && assetsBytes.has(layer.asset_ref)) {
+          usedAssets.set(layer.asset_ref, assetsBytes.get(layer.asset_ref)!);
+        }
+      }
+
+      const built = await buildPresetAndExportPackages({
+        projectId,
+        name: projectName,
+        author,
+        target: {
+          game_build: SUPPORTED_GAME_BUILD,
+          vehicle_id: vehicleId,
+          livery_slot: liverySlot,
+          uv_template_version: "1.0.0",
+          texture_resolution: { width: resolutionSize, height: resolutionSize },
+          color_space: colorSpace,
+        },
+        runnerCompatibility: runners,
+        recipe: { ...recipe, project_id: projectId },
+        assets: usedAssets,
+        previewPng,
+        bakedDiffusePng,
+        bakedMaskPng,
+      });
+
+      if (mode === "both" || mode === "preset") {
+        downloadUint8Array(built.g6decalZip, `${projectId}.g6decal`);
+      }
+      if (mode === "both" || mode === "export") {
+        downloadUint8Array(built.exportPackageZip, `${projectId}_export_package.zip`);
+      }
+
+      const diffHash = built.modManifest.checksums[built.modManifest.files.diffuse] ?? "";
+      setExportStatus(
+        `Exported ${resolutionSize}x${resolutionSize} (${diffHash.slice(0, 18)}...) — ready for VODKA/larp Importer.`
+      );
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyExport(false);
+    }
+  };
+
+  const toggleRunner = (r: RunnerKind) => {
+    setRunners((prev) =>
+      prev.includes(r) ? prev.filter((item) => item !== r) : [...prev, r]
+    );
+  };
+
+  return (
+    <div className="studio-shell">
+      <header className="studio-topbar">
+        <div className="brand-block">
+          <span className="brand-pill">ITASHA CUSTOM</span>
+          <span className="brand-sub">
+            GTA 6 Xbox Series <code>{SUPPORTED_GAME_BUILD}</code> · Offline Story · VODKA / larp
+          </span>
+        </div>
+
+        <div className="topbar-controls">
+          <div className="segmented">
+            <button
+              type="button"
+              className={viewMode === "split" ? "active" : ""}
+              onClick={() => setViewMode("split")}
+            >
+              Split 2D + 3D
+            </button>
+            <button
+              type="button"
+              className={viewMode === "2d" ? "active" : ""}
+              onClick={() => setViewMode("2d")}
+            >
+              2D UV
+            </button>
+            <button
+              type="button"
+              className={viewMode === "3d" ? "active" : ""}
+              onClick={() => setViewMode("3d")}
+            >
+              <Box size={13} /> 3D Coupe
+            </button>
+          </div>
+
+          <label className="btn-secondary file-btn">
+            <FolderArchive size={14} /> Open .g6decal
+            <input type="file" accept=".g6decal,.zip" onChange={handleImportG6Decal} />
+          </label>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busyExport}
+            onClick={() => handleBakeAndExport("preset")}
+          >
+            <Download size={14} /> Save .g6decal
+          </button>
+
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={busyExport}
+            onClick={() => handleBakeAndExport("export")}
+          >
+            <Download size={14} /> Bake & Export Mod
+          </button>
+        </div>
+      </header>
+
+      <div className="studio-workspace">
+        {/* Left Sidebar: Target Metadata & Layer Stack */}
+        <aside className="sidebar-left">
+          <div className="panel-section">
+            <div className="panel-title-row">
+              <span className="panel-title">Target & Bake Settings</span>
+            </div>
+            <div className="grid-2">
+              <label className="field-label">
+                Project ID
+                <input
+                  type="text"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Vehicle ID
+                <input
+                  type="text"
+                  value={vehicleId}
+                  onChange={(e) => setVehicleId(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Livery Slot
+                <input
+                  type="text"
+                  value={liverySlot}
+                  onChange={(e) => setLiverySlot(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Bake Resolution
+                <select
+                  value={resolutionSize}
+                  onChange={(e) => setResolutionSize(Number(e.target.value) as 2048 | 4096)}
+                >
+                  <option value={2048}>2048 × 2048</option>
+                  <option value={4096}>4096 × 4096</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid-2">
+              <label className="field-label">
+                Color Space
+                <select
+                  value={colorSpace}
+                  onChange={(e) => setColorSpace(e.target.value as ColorSpace)}
+                >
+                  <option value="sRGB">sRGB</option>
+                  <option value="Linear">Linear</option>
+                </select>
+              </label>
+              <label className="field-label">
+                Bleed Margin ({(recipe.canvas.bleed_margin * 100).toFixed(1)}%)
+                <input
+                  type="range"
+                  min={0}
+                  max={0.05}
+                  step={0.005}
+                  value={recipe.canvas.bleed_margin}
+                  onChange={(e) =>
+                    setRecipe((p) => ({
+                      ...p,
+                      canvas: { ...p.canvas, bleed_margin: Number(e.target.value) },
+                    }))
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="checkbox-row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={runners.includes("vodka")}
+                  onChange={() => toggleRunner("vodka")}
+                />
+                VODKA
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={runners.includes("larp")}
+                  onChange={() => toggleRunner("larp")}
+                />
+                larp
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={includeMaskExport}
+                  onChange={(e) => setIncludeMaskExport(e.target.checked)}
+                />
+                Export Mask
+              </label>
+            </div>
+          </div>
+
+          <div className="panel-section">
+            <div className="panel-title-row">
+              <span className="panel-title">
+                <Layers size={15} /> Layers ({recipe.layers.length})
+              </span>
+              <div className="btn-row">
+                <label className="btn-secondary small file-btn">
+                  <Upload size={13} /> Decal
+                  <input
+                    type="file"
+                    accept=".png,.svg,.webp,image/png,image/svg+xml,image/webp"
+                    onChange={handleUploadAsset}
+                  />
+                </label>
+                <button type="button" className="btn-secondary small" onClick={handleAddFillLayer}>
+                  <Plus size={13} /> Fill
+                </button>
+              </div>
+            </div>
+
+            <div className="layer-list">
+              {[...recipe.layers].reverse().map((layer) => {
+                const isSelected = layer.id === selectedLayerId;
+                return (
+                  <div
+                    key={layer.id}
+                    className={`layer-item ${isSelected ? "selected" : ""}`}
+                    onClick={() => setSelectedLayerId(layer.id)}
+                  >
+                    <div className="layer-main">
+                      <span className="layer-name">{layer.name}</span>
+                      <span className="layer-meta">
+                        {layer.uv_zone}
+                        {layer.mirror.enabled ? ` ↔ ${layer.mirror.target_zone ?? "mirror"}` : ""}
+                        {layer.ai_assisted ? " · AI" : ""}
+                      </span>
+                    </div>
+                    <div className="layer-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        title="Move Up"
+                        onClick={() => handleMoveLayerOrder(layer.id, 1)}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move Down"
+                        onClick={() => handleMoveLayerOrder(layer.id, -1)}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Toggle Visibility"
+                        onClick={() =>
+                          updateLayer(layer.id, (l) => ({ ...l, visible: !l.visible }))
+                        }
+                      >
+                        {layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        title="Toggle Lock"
+                        onClick={() =>
+                          updateLayer(layer.id, (l) => ({ ...l, locked: !l.locked }))
+                        }
+                      >
+                        {layer.locked ? <Lock size={13} /> : <Unlock size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete Layer"
+                        onClick={() => handleDeleteLayer(layer.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+
+        {/* Center Viewport: 2D UV Canvas & 3D Preview */}
+        <main className="viewport-area">
+          <div className="viewport-toolbar">
+            <label>
+              <input
+                type="checkbox"
+                checked={showUvOverlay}
+                onChange={(e) => setShowUvOverlay(e.target.checked)}
+              />
+              UV Zones
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showBleedMargin}
+                onChange={(e) => setShowBleedMargin(e.target.checked)}
+              />
+              Bleed Margin
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={wireframe3d}
+                onChange={(e) => setWireframe3d(e.target.checked)}
+              />
+              3D Wireframe
+            </label>
+            {exportStatus && <span className="export-status-pill">{exportStatus}</span>}
+          </div>
+
+          <div className={`viewport-grid mode-${viewMode}`}>
+            {(viewMode === "split" || viewMode === "2d") && (
+              <Canvas2DEditor
+                recipe={recipe}
+                imagesByAssetRef={imagesByRef}
+                selectedLayerId={selectedLayerId}
+                showUvOverlay={showUvOverlay}
+                showBleedMargin={showBleedMargin}
+                onSelectLayer={setSelectedLayerId}
+                onMoveLayer={(id, x, y) =>
+                  updateLayer(id, (l) => ({
+                    ...l,
+                    transform: { ...l.transform, x, y },
+                  }))
+                }
+              />
+            )}
+            {(viewMode === "split" || viewMode === "3d") && (
+              <Viewport3D
+                sourceCanvas={preview3dCanvasRef.current}
+                revision={textureRevision}
+                wireframe={wireframe3d}
+              />
+            )}
+          </div>
+        </main>
+
+        {/* Right Sidebar: Layer Transform/Blend/Mirror Inspector & BYOK AI Panel */}
+        <aside className="sidebar-right">
+          {selectedLayer ? (
+            <div className="panel-section">
+              <div className="panel-title-row">
+                <span className="panel-title">Layer Transform & Blend</span>
+              </div>
+
+              <label className="field-label">
+                UV Zone
+                <select
+                  value={selectedLayer.uv_zone}
+                  disabled={selectedLayer.locked}
+                  onChange={(e) =>
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      uv_zone: e.target.value as UvZone,
+                    }))
+                  }
+                >
+                  {SUPPORTED_UV_ZONES.map((z) => (
+                    <option key={z} value={z}>
+                      {z}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid-2">
+                <label className="field-label">
+                  X ({selectedLayer.transform.x.toFixed(3)})
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.005}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.transform.x}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        transform: { ...l.transform, x: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Y ({selectedLayer.transform.y.toFixed(3)})
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.005}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.transform.y}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        transform: { ...l.transform, y: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Scale X ({selectedLayer.transform.scale_x.toFixed(2)})
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={1}
+                    step={0.01}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.transform.scale_x}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        transform: { ...l.transform, scale_x: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Scale Y ({selectedLayer.transform.scale_y.toFixed(2)})
+                  <input
+                    type="range"
+                    min={0.02}
+                    max={1}
+                    step={0.01}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.transform.scale_y}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        transform: { ...l.transform, scale_y: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="grid-2">
+                <label className="field-label">
+                  Rotation ({selectedLayer.transform.rotation_deg}°)
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.transform.rotation_deg}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        transform: { ...l.transform, rotation_deg: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Opacity ({Math.round(selectedLayer.blend.opacity * 100)}%)
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.blend.opacity}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        blend: { ...l.blend, opacity: Number(e.target.value) },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <label className="field-label">
+                Blend Mode
+                <select
+                  value={selectedLayer.blend.mode}
+                  disabled={selectedLayer.locked}
+                  onChange={(e) =>
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      blend: { ...l.blend, mode: e.target.value as BlendMode },
+                    }))
+                  }
+                >
+                  {BLEND_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="mirror-box">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    disabled={selectedLayer.locked}
+                    checked={selectedLayer.mirror.enabled}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        mirror: {
+                          ...l.mirror,
+                          enabled: e.target.checked,
+                          target_zone: l.mirror.target_zone ?? getSymmetricPartnerZone(l.uv_zone),
+                        },
+                      }))
+                    }
+                  />
+                  <FlipHorizontal2 size={14} /> Mirror UV Symmetry (
+                  {selectedLayer.uv_zone} ↔{" "}
+                  {selectedLayer.mirror.target_zone ??
+                    getSymmetricPartnerZone(selectedLayer.uv_zone)}
+                  )
+                </label>
+              </div>
+
+              {selectedLayer.ai_assisted && (
+                <div className="provenance-badge">
+                  AI-Assisted · {selectedLayer.provider_id} ·{" "}
+                  <code>{selectedLayer.asset_sha256?.slice(0, 18)}...</code>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="panel-section">
+              <p className="muted-note">Select a layer on the canvas or list to edit properties.</p>
+            </div>
+          )}
+
+          <ByokPanel
+            onApplyAiAsset={handleApplyAiAsset}
+            selectedAssetBytes={
+              selectedLayer?.asset_ref ? assetsBytes.get(selectedLayer.asset_ref) : undefined
+            }
+            selectedMaskRef={selectedLayer?.mask_ref}
+          />
+        </aside>
+      </div>
+    </div>
+  );
+};

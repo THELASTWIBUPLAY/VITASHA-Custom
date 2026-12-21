@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "broken_sample_01",
+  "name": "Broken Preset Sample",
+  "author": "QA",
+  "offline_only": true,
+  "target": {
+    "game_build": "0.9.0.0",
+    "vehicle_id": "sample_coupe_01",
+    "livery_slot": "livery_01",
+    "uv_template_version": "1.0.0",
+    "texture_resolution": {
+      "width": 2048,
+      "height": 2048
+    },
+    "color_space": "sRGB"
+  },
+  "runner_compatibility": [
+    "vodka"
+  ],
+  "required_files": [
+    "manifest.json",
+    "recipe.json",
+    "preview.png",
+    "assets/missing_decal.png"
+  ],
+  "checksums": {
+    "recipe.json": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "preview.png": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "assets/missing_decal.png": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

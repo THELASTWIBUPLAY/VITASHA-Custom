@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://itasha-custom.local/schemas/backup_meta.schema.json",
+  "title": "ITASHA Custom Importer Backup Snapshot Metadata",
+  "description": "Snapshot record generated before modifying target runner mods directory, supporting 1-click revert.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "backup_id",
+    "created_at",
+    "runner",
+    "game_build",
+    "mod_id",
+    "vehicle_id",
+    "livery_slot",
+    "target_mods_root",
+    "backup_dir",
+    "operations",
+    "reverted"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "backup_id": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 100
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "runner": {
+      "type": "string",
+      "enum": ["vodka", "larp"]
+    },
+    "game_build": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$"
+    },
+    "mod_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "vehicle_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "livery_slot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_mods_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "backup_dir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "relative_target_path", "installed_sha256"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["overwrote", "created"]
+          },
+          "relative_target_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "backup_file_path": {
+            "type": "string"
+          },
+          "previous_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "installed_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "reverted": {
+      "type": "boolean"
+    },
+    "reverted_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "mod_id": "fixture_valid_01",
+  "source_project_id": "sample_sakura_coupe_01",
+  "name": "Fixture Mod fixture_valid_01",
+  "author": "QA Fixtures",
+  "offline_only": true,
+  "target": {
+    "game_build": "1.0.2.1",
+    "vehicle_id": "sample_coupe_01",
+    "livery_slot": "livery_01",
+    "uv_template_version": "1.0.0",
+    "texture_resolution": {
+      "width": 512,
+      "height": 512
+    },
+    "color_space": "sRGB"
+  },
+  "runner_compatibility": [
+    "vodka",
+    "larp"
+  ],
+  "files": {
+    "diffuse": "textures/livery_01_diff.png",
+    "mask": "textures/livery_01_mask.png"
+  },
+  "checksums": {
+    "textures/livery_01_diff.png": "sha256:4db96f6a4c173d7237d9b8e3cd9505c90aec9c969faf4591cc6e62c5d106aadc",
+    "textures/livery_01_mask.png": "sha256:c82d66b17c6eb8cc045644b3e893972fb78efef7c4bb5a510ac5b28ff505b812"
+  },
+  "exported_at": "2026-12-21T02:00:00.000Z"
+}

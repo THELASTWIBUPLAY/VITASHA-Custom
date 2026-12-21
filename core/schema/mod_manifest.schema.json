@@ -1,0 +1,162 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://itasha-custom.local/schemas/mod_manifest.schema.json",
+  "title": "ITASHA Custom Export Mod Manifest",
+  "description": "Exported texture package manifest consumed by the VODKA / larp importer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "mod_id",
+    "source_project_id",
+    "name",
+    "author",
+    "offline_only",
+    "target",
+    "runner_compatibility",
+    "files",
+    "checksums",
+    "exported_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "mod_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{3,64}$"
+    },
+    "source_project_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{3,64}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "offline_only": {
+      "type": "boolean",
+      "const": true
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "game_build",
+        "vehicle_id",
+        "livery_slot",
+        "uv_template_version",
+        "texture_resolution",
+        "color_space"
+      ],
+      "properties": {
+        "game_build": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$"
+        },
+        "vehicle_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{2,64}$"
+        },
+        "livery_slot": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{2,64}$"
+        },
+        "uv_template_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "texture_resolution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height"],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 256,
+              "maximum": 8192
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 256,
+              "maximum": 8192
+            }
+          }
+        },
+        "color_space": {
+          "type": "string",
+          "enum": ["sRGB", "Linear"]
+        }
+      }
+    },
+    "runner_compatibility": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["vodka", "larp"]
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["diffuse"],
+      "properties": {
+        "diffuse": {
+          "type": "string",
+          "pattern": "^textures/[a-z0-9_]+_diff\\.png$"
+        },
+        "mask": {
+          "type": "string",
+          "pattern": "^textures/[a-z0-9_]+_mask\\.png$"
+        }
+      }
+    },
+    "checksums": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[a-f0-9]{64}$"
+      }
+    },
+    "exported_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "recipe_sha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "ai_assets_metadata": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer_id", "asset_sha256", "ai_assisted"],
+        "properties": {
+          "layer_id": { "type": "string" },
+          "asset_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "ai_assisted": { "type": "boolean" },
+          "prompt_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "mask_ref": { "type": "string" },
+          "provider_id": { "type": "string" }
+        }
+      }
+    }
+  }
+}

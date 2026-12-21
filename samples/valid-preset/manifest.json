@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "sample_sakura_coupe_01",
+  "name": "Sakura Reference ITASHA",
+  "author": "ITASHA Studio Team",
+  "offline_only": true,
+  "description": "Valid reference preset using synthetic UV layers (no original game assets).",
+  "tags": [
+    "itasha",
+    "reference",
+    "offline"
+  ],
+  "created_at": "2026-12-21T02:00:00.000Z",
+  "target": {
+    "game_build": "1.0.2.1",
+    "vehicle_id": "sample_coupe_01",
+    "livery_slot": "livery_01",
+    "uv_template_version": "1.0.0",
+    "texture_resolution": {
+      "width": 2048,
+      "height": 2048
+    },
+    "color_space": "sRGB"
+  },
+  "runner_compatibility": [
+    "vodka",
+    "larp"
+  ],
+  "required_files": [
+    "manifest.json",
+    "recipe.json",
+    "preview.png",
+    "assets/decal_hero.png",
+    "assets/stripe_accent.png",
+    "assets/uv_mask_hood.png"
+  ],
+  "checksums": {
+    "recipe.json": "sha256:a93123162e082a567c0d97c0a770dc60093aa8c859e643cad6ed6dc455ae8c67",
+    "preview.png": "sha256:01f1a8180712e2e871bff490ca1e382c65c0b45ae2b9100766c900912fcf2b30",
+    "assets/decal_hero.png": "sha256:012016eca41402cad5bd2e2814bcf9f1d3c2f9b698d1e407899791b0c5d4049a",
+    "assets/stripe_accent.png": "sha256:d57b8ed5e7d0a1297c39a9378b76b2372445f0fce6c6201e48ceab00e9a1e59a",
+    "assets/uv_mask_hood.png": "sha256:88ea2f13a3aab0988823609c5d29b527bf15ab3709667d2124a9086109189b90"
+  }
+}

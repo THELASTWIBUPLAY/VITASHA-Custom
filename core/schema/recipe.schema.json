@@ -1,0 +1,210 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://itasha-custom.local/schemas/recipe.schema.json",
+  "title": "ITASHA Custom Layer Recipe",
+  "description": "Resolution-independent normalized (0.0..1.0) layer stack recipe for UV baking.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "canvas", "layers"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{3,64}$"
+    },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aspect_ratio", "bleed_margin", "background_color"],
+      "properties": {
+        "aspect_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 4
+        },
+        "bleed_margin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.25
+        },
+        "background_color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+        }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "name",
+          "asset_ref",
+          "uv_zone",
+          "transform",
+          "blend",
+          "mirror",
+          "locked",
+          "visible"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["image", "vector", "fill", "ai_generated"]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "asset_ref": {
+            "type": ["string", "null"],
+            "pattern": "^assets/[a-zA-Z0-9_./-]+$"
+          },
+          "uv_zone": {
+            "type": "string",
+            "enum": [
+              "body_left",
+              "body_right",
+              "hood",
+              "roof",
+              "trunk",
+              "front_bumper",
+              "rear_bumper",
+              "spoiler",
+              "full_uv"
+            ]
+          },
+          "transform": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y", "scale_x", "scale_y", "rotation_deg"],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0
+              },
+              "scale_x": {
+                "type": "number",
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0
+              },
+              "scale_y": {
+                "type": "number",
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0
+              },
+              "rotation_deg": {
+                "type": "number",
+                "minimum": -360.0,
+                "maximum": 360.0
+              },
+              "anchor": {
+                "type": "string",
+                "enum": ["center", "top_left"]
+              }
+            }
+          },
+          "blend": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "opacity"],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "multiply",
+                  "screen",
+                  "overlay",
+                  "soft_light",
+                  "darken",
+                  "lighten"
+                ]
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0
+              }
+            }
+          },
+          "mirror": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["enabled", "axis"],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "axis": {
+                "type": "string",
+                "enum": ["horizontal", "vertical"]
+              },
+              "target_zone": {
+                "type": "string",
+                "enum": [
+                  "body_left",
+                  "body_right",
+                  "hood",
+                  "roof",
+                  "trunk",
+                  "front_bumper",
+                  "rear_bumper",
+                  "spoiler",
+                  "full_uv"
+                ]
+              }
+            }
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "fill_color": {
+            "type": "string",
+            "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+          },
+          "ai_assisted": {
+            "type": "boolean"
+          },
+          "prompt_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "mask_ref": {
+            "type": "string",
+            "pattern": "^assets/[a-zA-Z0-9_./-]+$"
+          },
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "asset_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

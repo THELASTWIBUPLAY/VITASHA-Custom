@@ -1,0 +1,68 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "sample_sakura_coupe_01",
+  "canvas": {
+    "aspect_ratio": 1,
+    "bleed_margin": 0.015,
+    "background_color": "#161925ff"
+  },
+  "layers": [
+    {
+      "id": "layer_base_stripe",
+      "type": "image",
+      "name": "Side Speed Stripe",
+      "asset_ref": "assets/stripe_accent.png",
+      "uv_zone": "body_left",
+      "transform": {
+        "x": 0.26,
+        "y": 0.2,
+        "scale_x": 0.38,
+        "scale_y": 0.14,
+        "rotation_deg": -4,
+        "anchor": "center"
+      },
+      "blend": {
+        "mode": "normal",
+        "opacity": 0.95
+      },
+      "mirror": {
+        "enabled": true,
+        "axis": "horizontal",
+        "target_zone": "body_right"
+      },
+      "locked": false,
+      "visible": true,
+      "asset_sha256": "sha256:d57b8ed5e7d0a1297c39a9378b76b2372445f0fce6c6201e48ceab00e9a1e59a"
+    },
+    {
+      "id": "layer_hood_ai_decal",
+      "type": "ai_generated",
+      "name": "Hood Hero Emblem (BYOK)",
+      "asset_ref": "assets/decal_hero.png",
+      "uv_zone": "hood",
+      "transform": {
+        "x": 0.25,
+        "y": 0.51,
+        "scale_x": 0.24,
+        "scale_y": 0.24,
+        "rotation_deg": 0,
+        "anchor": "center"
+      },
+      "blend": {
+        "mode": "normal",
+        "opacity": 1
+      },
+      "mirror": {
+        "enabled": false,
+        "axis": "horizontal"
+      },
+      "locked": false,
+      "visible": true,
+      "ai_assisted": true,
+      "prompt_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mask_ref": "assets/uv_mask_hood.png",
+      "provider_id": "mock-byok",
+      "asset_sha256": "sha256:012016eca41402cad5bd2e2814bcf9f1d3c2f9b698d1e407899791b0c5d4049a"
+    }
+  ]
+}
