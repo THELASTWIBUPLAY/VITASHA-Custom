@@ -323,6 +323,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         const untextured = candidates.filter((c) => !c.hasOwnMap);
         const maxGeomSpan = untextured.reduce((m, c) => Math.max(m, c.span), 0);
         const maxVerts = untextured.reduce((m, c) => Math.max(m, c.vertexCount), 0);
+        const hasBodyshellBone = untextured.some((c) => {
+          const sk = c.mesh as THREE.SkinnedMesh;
+          return (
+            sk.isSkinnedMesh &&
+            Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name)))
+          );
+        });
         const activeZones = zones ?? REFERENCE_UV_ZONES;
         const desiredFlipY = flipTextureY ?? !customGlbBytes;
         const appliedTargets = new Set<THREE.Mesh>();
@@ -336,7 +343,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         for (const c of untextured) {
           const isSmallPart =
             untextured.length > 1 &&
-            (c.span < maxGeomSpan * 0.55 || (maxVerts >= 1000 && c.vertexCount < maxVerts * 0.25));
+            (c.span < maxGeomSpan * 0.45 || (maxVerts >= 2000 && c.vertexCount < 500));
           const isNamedNonBody = NON_BODY_PART_REGEX.test(c.mesh.name);
           if (isSmallPart || (untextured.length > 1 && isNamedNonBody)) {
             continue;
@@ -362,12 +369,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             zones: activeZones,
             projectionMode,
             flipY: desiredFlipY,
+            excludeChassisBone: hasBodyshellBone,
           });
           totalBodyTris += result.summary.bodyTriangles;
           totalExcludedTris += result.summary.excludedTriangles;
           totalCollapsedTris += result.summary.collapsedBodyTriangles;
           anyPlanar = anyPlanar || result.summary.planarProjectionApplied;
 
+          if (result.summary.bodyTriangles === 0) {
+            target.mesh.material = nonBodyMat;
+            continue;
+          }
           target.mesh.material = result.usedMultiMaterial ? [liveryMat, nonBodyMat] : liveryMat;
           appliedTargets.add(target.mesh);
         }

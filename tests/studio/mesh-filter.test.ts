@@ -145,4 +145,16 @@ describe("Studio Skinned Mesh & Collapsed UV Filter", () => {
     expect(uvAttr.getX(0)).toBeCloseTo(0.003, 3);
     expect(uvAttr.getY(0)).toBeCloseTo(0.993, 3);
   });
+
+  it("excludes internal chassis tub when excludeChassisBone is true (hi-LOD vehicles)", () => {
+    const mesh = buildMergedVehicleSkinnedMesh(false);
+    const result = processBodyMeshGeometry(mesh, {
+      zones: REFERENCE_UV_ZONES,
+      projectionMode: "raw",
+      flipY: false,
+      excludeChassisBone: true,
+    });
+    expect(result.summary.bodyTriangles).toBe(2);
+    expect(result.summary.excludedTriangles).toBe(2);
+  });
 });

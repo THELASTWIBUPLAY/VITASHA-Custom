@@ -7,7 +7,7 @@ import type { UvZoneRect } from "./uvZones.js";
  * that must never receive exterior paint/livery decals in the 3D preview.
  */
 export const NON_BODY_PART_REGEX =
-  /(wheel|tire|tyre|rim|archliner|brake|caliper|disc|hub|glass|window|windscreen|headlight|taillight|foglight|indicator|signal|light|mirror|interior|seat|dash|steering|grill|exhaust|engine|suspension)/i;
+  /(wheel|tire|tyre|rim|archliner|brake|caliper|disc|hub|glass|window|windscreen|headlight|taillight|foglight|indicator|signal|reversinglight|fixlight|light|mirror|interior|seat|dash|doorcard|steering|shifter|handbrake|grill|exhaust|engine|belt|suspension|subframe|drivetrain|driveshaft|slipjoint|link_mid)/i;
 
 export type GlbUvProjectionMode = "auto" | "raw" | "planar";
 
@@ -23,6 +23,7 @@ export interface ProcessMeshOptions {
   zones: Record<UvZone, UvZoneRect>;
   projectionMode: GlbUvProjectionMode;
   flipY: boolean;
+  excludeChassisBone?: boolean;
 }
 
 interface TriData {
@@ -224,6 +225,8 @@ export function processBodyMeshGeometry(
     const cz = (p0.z + p1.z + p2.z) / 3;
 
     const { primaryBone, hasAnyNonBodyBone } = resolveTrianglePrimaryBone(mesh, a, b, c);
+    const isExcludedChassis =
+      Boolean(options.excludeChassisBone) && /^chassis$/i.test(primaryBone);
     const isUnderbody = n.y < -0.5 && cy < underbodyMaxY;
     const tri: TriData = {
       a,
@@ -238,7 +241,7 @@ export function processBodyMeshGeometry(
       primaryBone,
     };
 
-    if (hasAnyNonBodyBone || isUnderbody) {
+    if (hasAnyNonBodyBone || isExcludedChassis || isUnderbody) {
       excludedTris.push(tri);
     } else {
       bodyTris.push(tri);
