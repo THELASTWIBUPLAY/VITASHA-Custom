@@ -139,6 +139,7 @@ export function createImporterBridgeServer(): http.Server {
         const dryRun = typeof body.dryRun === "boolean" ? body.dryRun : true;
         const strictRegistry =
           typeof body.strictRegistry === "boolean" ? body.strictRegistry : false;
+        const includeDds = typeof body.includeDds === "boolean" ? body.includeDds : false;
 
         if (!SUPPORTED_RUNNERS.includes(runner)) {
           sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
@@ -171,6 +172,7 @@ export function createImporterBridgeServer(): http.Server {
             modsRoot,
             dryRun,
             strictRegistry,
+            includeDds,
           });
           sendJson(res, result.status === "rejected" ? 422 : 200, result, allowedOrigin);
         } finally {

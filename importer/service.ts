@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { sha256Text } from "../core/schema/checksum.js";
+import { sha256Bytes, sha256Text } from "../core/schema/checksum.js";
+import { encodePngToRgbaDds } from "../core/converter/dds.js";
 import { validateTargetAgainstRegistry } from "../core/schema/vehicles.js";
 import {
   SCHEMA_VERSION,
@@ -21,6 +22,7 @@ export interface PreflightOptions {
   expectedGameBuild?: string;
   expectedVehicleId?: string;
   strictRegistry?: boolean;
+  includeDds?: boolean;
 }
 
 export interface PreflightReport {
@@ -126,7 +128,10 @@ export async function runPreflightChecks(
   warnings.push(...registryCheck.warnings);
 
   const adapter = getRunnerAdapter(options.runner);
-  const plannedFiles = errors.length === 0 ? adapter.mapExportFiles(mod) : [];
+  const plannedFiles =
+    errors.length === 0
+      ? adapter.mapExportFiles(mod, { includeDds: options.includeDds ?? false })
+      : [];
 
   return {
     ok: errors.length === 0,
@@ -147,6 +152,7 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
     expectedGameBuild: options.expectedGameBuild,
     expectedVehicleId: options.expectedVehicleId,
     strictRegistry: options.strictRegistry,
+    includeDds: options.includeDds,
   });
 
   if (!preflight.ok || !preflight.modManifest) {
@@ -162,12 +168,19 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
 
   const mod = preflight.modManifest;
   const operations: BackupOperation[] = [];
+  const ddsCache = new Map<string, Uint8Array>();
 
   for (const filePlan of preflight.plannedFiles) {
     const dstPath = resolveSafePath(modsRoot, filePlan.targetRelativePath);
     let installedSha: string;
     if (filePlan.generatedContent !== undefined) {
       installedSha = await sha256Text(filePlan.generatedContent);
+    } else if (filePlan.convertPngToDdsFrom) {
+      const srcPngPath = resolveSafePath(exportDir, filePlan.convertPngToDdsFrom);
+      const pngBytes = await fs.readFile(srcPngPath);
+      const ddsBytes = encodePngToRgbaDds(pngBytes, "RGBA8_SRGB");
+      ddsCache.set(filePlan.targetRelativePath, ddsBytes);
+      installedSha = await sha256Bytes(ddsBytes);
     } else if (filePlan.sourceRelativePath) {
       const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
       installedSha = await sha256File(srcPath);
@@ -252,6 +265,12 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
     await fs.mkdir(path.dirname(dstPath), { recursive: true });
     if (filePlan.generatedContent !== undefined) {
       await fs.writeFile(dstPath, filePlan.generatedContent, "utf8");
+    } else if (filePlan.convertPngToDdsFrom) {
+      const ddsBytes = ddsCache.get(filePlan.targetRelativePath);
+      if (!ddsBytes) {
+        throw new Error(`Missing prepared DDS buffer for '${filePlan.targetRelativePath}'`);
+      }
+      await fs.writeFile(dstPath, ddsBytes);
     } else if (filePlan.sourceRelativePath) {
       const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
       await fs.copyFile(srcPath, dstPath);

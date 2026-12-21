@@ -20,6 +20,7 @@ Commands:
     --build <ver>         Expected game_build (default: ${SUPPORTED_GAME_BUILD})
     --vehicle <id>        Expected vehicle_id
     --strict-registry     Reject vehicle_id not listed in VEHICLE_REGISTRY
+    --dds                 Also stage converted RGBA8_SRGB .dds files into VITASHA/<mod_id>/textures/
     --backup-root <path>  Custom backup directory (default: <mods-root>/.itasha_backups)
     --json                Emit machine-readable JSON output
 
@@ -116,6 +117,7 @@ async function main() {
 
     const apply = hasFlag(args, "--apply") && !hasFlag(args, "--dry-run");
     const strictRegistry = hasFlag(args, "--strict-registry");
+    const includeDds = hasFlag(args, "--dds");
     const result = await importExportPackage({
       exportDir,
       runner,
@@ -124,6 +126,7 @@ async function main() {
       expectedGameBuild: getFlagValue(args, "--build"),
       expectedVehicleId: getFlagValue(args, "--vehicle"),
       strictRegistry,
+      includeDds,
       dryRun: !apply,
     });
 

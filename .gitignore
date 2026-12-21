@@ -1,6 +1,7 @@
 node_modules/
 dist/
 studio/dist/
+asi/build/
 .env
 .env.*
 *.log

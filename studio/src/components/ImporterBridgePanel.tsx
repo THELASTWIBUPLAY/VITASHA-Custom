@@ -26,6 +26,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [runner, setRunner] = useState<RunnerKind>(supportedRunners[0] ?? "vodka");
   const [modsRoot, setModsRoot] = useState("./mock_mods/vodka");
   const [strictRegistry, setStrictRegistry] = useState(false);
+  const [includeDds, setIncludeDds] = useState(true);
   const [connected, setConnected] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [lastBackupMetaPath, setLastBackupMetaPath] = useState<string | null>(null);
@@ -64,6 +65,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           modsRoot,
           dryRun,
           strictRegistry,
+          includeDds,
           exportZipBase64,
         }),
       });
@@ -191,14 +193,24 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         />
       </label>
 
-      <label className="checkbox-inline" style={{ fontSize: "11px" }}>
-        <input
-          type="checkbox"
-          checked={strictRegistry}
-          onChange={(e) => setStrictRegistry(e.target.checked)}
-        />
-        Strict Vehicle Registry Check
-      </label>
+      <div className="checkbox-row">
+        <label style={{ fontSize: "11px" }}>
+          <input
+            type="checkbox"
+            checked={strictRegistry}
+            onChange={(e) => setStrictRegistry(e.target.checked)}
+          />
+          Strict Registry
+        </label>
+        <label style={{ fontSize: "11px" }}>
+          <input
+            type="checkbox"
+            checked={includeDds}
+            onChange={(e) => setIncludeDds(e.target.checked)}
+          />
+          Include .dds
+        </label>
+      </div>
 
       <div className="btn-row" style={{ flexWrap: "wrap" }}>
         <button type="button" className="btn-secondary small" disabled={busy} onClick={checkBridge}>

@@ -102,12 +102,12 @@ Fitur Studio:
 
 ---
 
-## Batas Kompatibilitas VODKA / larp
+## Batas Kompatibilitas VODKA / larp & Plugin `.asi`
 
 - Target build tervalidasi: **`1.0.2.1`** (`offline_only: true`). Export dengan `game_build` berbeda atau `offline_only !== true` ditolak pada pre-flight check.
-- Runner `vodka` menata file di `itasha/<vehicle_id>/textures/<slot>_diff.png` + `mod_manifest.json`.
-- Runner `larp` menata file di `liveries/<vehicle_id>/<slot>_diff.png` + `<slot>_manifest.json`.
-- **Cakupan di luar repositori (belum tertutup):** hook native RPF9 archive loader/injector di runtime Xbox Series, validasi shader/material specular-normal khusus game, dan ekstraksi mesh UV kendaraan asli.
+- Baik `vodka` maupun `larp` men-stage decal ke folder seragam `VITASHA/<mod_id>/textures/<slot>_diff.png` (+ `.dds` jika `--dds` aktif), `mod_manifest.json`, dan deskriptor runner (`vodka_slot_<slot>.json` / `larp_slot_<slot>.json`).
+- **Kerangka Plugin `.asi` (`asi/`):** Lihat [asi/README.md](file:///c:/Users/KiriHiro/Documents/VITASHA-Custom/asi/README.md) untuk kerangka C++17 `VITASHA.asi` (first-run pembuatan folder `VITASHA/`, scanner `VITASHA/<Decal>/`, dan interface `IRuntimeTextureHook`).
+- **Cakupan di luar repositori (belum tertutup):** hook native RPF9 archive loader/injector serta header SDK resmi VODKA/larp untuk build `1.0.2.1` (harus disambungkan dengan SDK lokal milik user).
 
 ---
 

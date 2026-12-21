@@ -145,14 +145,14 @@ async function main() {
 
   const vodkaExisting = path.join(
     fixturesRoot,
-    "mock-runner-mods/vodka/itasha/sample_coupe_01/textures/livery_01_diff.png"
+    "mock-runner-mods/vodka/VITASHA/fixture_valid_01/textures/livery_01_diff.png"
   );
   await fs.mkdir(path.dirname(vodkaExisting), { recursive: true });
   await fs.writeFile(vodkaExisting, stockPng);
 
   const larpExisting = path.join(
     fixturesRoot,
-    "mock-runner-mods/larp/liveries/sample_coupe_01/livery_01_diff.png"
+    "mock-runner-mods/larp/VITASHA/fixture_valid_01/textures/livery_01_diff.png"
   );
   await fs.mkdir(path.dirname(larpExisting), { recursive: true });
   await fs.writeFile(larpExisting, stockPng);

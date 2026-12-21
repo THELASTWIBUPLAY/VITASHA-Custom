@@ -1,10 +1,15 @@
 import { SUPPORTED_GAME_BUILD, type ModManifest, type RunnerKind } from "../core/schema/types.js";
 
 export interface PlannedRunnerFile {
-  kind: "diffuse" | "mask" | "manifest" | "descriptor";
+  kind: "diffuse" | "mask" | "manifest" | "descriptor" | "diffuse_dds" | "mask_dds";
   sourceRelativePath?: string;
   generatedContent?: string;
+  convertPngToDdsFrom?: string;
   targetRelativePath: string;
+}
+
+export interface RunnerMapOptions {
+  includeDds?: boolean;
 }
 
 export interface RunnerAdapter {
@@ -13,7 +18,11 @@ export interface RunnerAdapter {
   readonly supportedBuild: string;
   readonly defaultModsSubdir: string;
   readonly layoutPattern: string;
-  mapExportFiles(mod: ModManifest): PlannedRunnerFile[];
+  mapExportFiles(mod: ModManifest, options?: RunnerMapOptions): PlannedRunnerFile[];
+}
+
+function sanitizeModFolder(modId: string): string {
+  return modId.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
 const vodkaAdapter: RunnerAdapter = {
@@ -21,13 +30,13 @@ const vodkaAdapter: RunnerAdapter = {
   displayName: "VODKA (Xbox Series 1.0.2.1)",
   supportedBuild: SUPPORTED_GAME_BUILD,
   defaultModsSubdir: "vodka/mods",
-  layoutPattern: "itasha/<vehicle_id>/textures/<livery_slot>_diff.png",
-  mapExportFiles(mod) {
-    const baseDir = `itasha/${mod.target.vehicle_id}`;
-    const diffTarget = `${baseDir}/textures/${mod.target.livery_slot}_diff.png`;
-    const maskTarget = mod.files.mask
-      ? `${baseDir}/textures/${mod.target.livery_slot}_mask.png`
-      : undefined;
+  layoutPattern: "VITASHA/<mod_id>/textures/<livery_slot>_diff.png",
+  mapExportFiles(mod, options = {}) {
+    const baseDir = `VITASHA/${sanitizeModFolder(mod.mod_id)}`;
+    const diffRel = `textures/${mod.target.livery_slot}_diff.png`;
+    const maskRel = mod.files.mask ? `textures/${mod.target.livery_slot}_mask.png` : undefined;
+    const diffDdsRel = `textures/${mod.target.livery_slot}_diff.dds`;
+    const maskDdsRel = mod.files.mask ? `textures/${mod.target.livery_slot}_mask.dds` : undefined;
 
     const descriptor = {
       schema_version: "1.0.0",
@@ -41,8 +50,10 @@ const vodkaAdapter: RunnerAdapter = {
       texture_resolution: mod.target.texture_resolution,
       color_space: mod.target.color_space,
       textures: {
-        diffuse: `textures/${mod.target.livery_slot}_diff.png`,
-        ...(maskTarget ? { mask: `textures/${mod.target.livery_slot}_mask.png` } : {}),
+        diffuse: diffRel,
+        ...(maskRel ? { mask: maskRel } : {}),
+        ...(options.includeDds ? { diffuse_dds: diffDdsRel } : {}),
+        ...(options.includeDds && maskDdsRel ? { mask_dds: maskDdsRel } : {}),
       },
       source_checksums: mod.checksums,
     };
@@ -51,7 +62,7 @@ const vodkaAdapter: RunnerAdapter = {
       {
         kind: "diffuse",
         sourceRelativePath: mod.files.diffuse,
-        targetRelativePath: diffTarget,
+        targetRelativePath: `${baseDir}/${diffRel}`,
       },
       {
         kind: "manifest",
@@ -64,13 +75,30 @@ const vodkaAdapter: RunnerAdapter = {
         targetRelativePath: `${baseDir}/vodka_slot_${mod.target.livery_slot}.json`,
       },
     ];
-    if (mod.files.mask && maskTarget) {
+
+    if (mod.files.mask && maskRel) {
       files.push({
         kind: "mask",
         sourceRelativePath: mod.files.mask,
-        targetRelativePath: maskTarget,
+        targetRelativePath: `${baseDir}/${maskRel}`,
       });
     }
+
+    if (options.includeDds) {
+      files.push({
+        kind: "diffuse_dds",
+        convertPngToDdsFrom: mod.files.diffuse,
+        targetRelativePath: `${baseDir}/${diffDdsRel}`,
+      });
+      if (mod.files.mask && maskDdsRel) {
+        files.push({
+          kind: "mask_dds",
+          convertPngToDdsFrom: mod.files.mask,
+          targetRelativePath: `${baseDir}/${maskDdsRel}`,
+        });
+      }
+    }
+
     return files;
   },
 };
@@ -80,13 +108,13 @@ const larpAdapter: RunnerAdapter = {
   displayName: "larp (Xbox Series 1.0.2.1)",
   supportedBuild: SUPPORTED_GAME_BUILD,
   defaultModsSubdir: "larp/mods",
-  layoutPattern: "liveries/<vehicle_id>/<livery_slot>_diff.png",
-  mapExportFiles(mod) {
-    const baseDir = `liveries/${mod.target.vehicle_id}`;
-    const diffTarget = `${baseDir}/${mod.target.livery_slot}_diff.png`;
-    const maskTarget = mod.files.mask
-      ? `${baseDir}/${mod.target.livery_slot}_mask.png`
-      : undefined;
+  layoutPattern: "VITASHA/<mod_id>/textures/<livery_slot>_diff.png",
+  mapExportFiles(mod, options = {}) {
+    const baseDir = `VITASHA/${sanitizeModFolder(mod.mod_id)}`;
+    const diffRel = `textures/${mod.target.livery_slot}_diff.png`;
+    const maskRel = mod.files.mask ? `textures/${mod.target.livery_slot}_mask.png` : undefined;
+    const diffDdsRel = `textures/${mod.target.livery_slot}_diff.dds`;
+    const maskDdsRel = mod.files.mask ? `textures/${mod.target.livery_slot}_mask.dds` : undefined;
 
     const descriptor = {
       schema_version: "1.0.0",
@@ -100,8 +128,10 @@ const larpAdapter: RunnerAdapter = {
       resolution: mod.target.texture_resolution,
       color_space: mod.target.color_space,
       assets: {
-        diffuse: `${mod.target.livery_slot}_diff.png`,
-        ...(maskTarget ? { mask: `${mod.target.livery_slot}_mask.png` } : {}),
+        diffuse: diffRel,
+        ...(maskRel ? { mask: maskRel } : {}),
+        ...(options.includeDds ? { diffuse_dds: diffDdsRel } : {}),
+        ...(options.includeDds && maskDdsRel ? { mask_dds: maskDdsRel } : {}),
       },
       source_checksums: mod.checksums,
     };
@@ -110,12 +140,12 @@ const larpAdapter: RunnerAdapter = {
       {
         kind: "diffuse",
         sourceRelativePath: mod.files.diffuse,
-        targetRelativePath: diffTarget,
+        targetRelativePath: `${baseDir}/${diffRel}`,
       },
       {
         kind: "manifest",
         sourceRelativePath: "mod_manifest.json",
-        targetRelativePath: `${baseDir}/${mod.target.livery_slot}_manifest.json`,
+        targetRelativePath: `${baseDir}/mod_manifest.json`,
       },
       {
         kind: "descriptor",
@@ -123,13 +153,30 @@ const larpAdapter: RunnerAdapter = {
         targetRelativePath: `${baseDir}/larp_slot_${mod.target.livery_slot}.json`,
       },
     ];
-    if (mod.files.mask && maskTarget) {
+
+    if (mod.files.mask && maskRel) {
       files.push({
         kind: "mask",
         sourceRelativePath: mod.files.mask,
-        targetRelativePath: maskTarget,
+        targetRelativePath: `${baseDir}/${maskRel}`,
       });
     }
+
+    if (options.includeDds) {
+      files.push({
+        kind: "diffuse_dds",
+        convertPngToDdsFrom: mod.files.diffuse,
+        targetRelativePath: `${baseDir}/${diffDdsRel}`,
+      });
+      if (mod.files.mask && maskDdsRel) {
+        files.push({
+          kind: "mask_dds",
+          convertPngToDdsFrom: mod.files.mask,
+          targetRelativePath: `${baseDir}/${maskDdsRel}`,
+        });
+      }
+    }
+
     return files;
   },
 };

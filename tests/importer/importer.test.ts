@@ -43,7 +43,7 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
   it("defaults to dry-run and does not mutate runner mods directory or create backups", async () => {
     const existingDiff = path.join(
       vodkaMods,
-      "itasha/sample_coupe_01/textures/livery_01_diff.png"
+      "VITASHA/fixture_valid_01/textures/livery_01_diff.png"
     );
     const beforeHash = await sha256File(existingDiff);
 
@@ -51,17 +51,21 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
       exportDir: path.resolve("tests/fixtures/export-valid"),
       runner: "vodka",
       modsRoot: vodkaMods,
+      includeDds: true,
     });
 
     expect(res.status).toBe("dry_run_ok");
     expect(res.dryRun).toBe(true);
     expect(res.backupMetaPath).toBeNull();
-    expect(res.operations.length).toBe(4);
+    expect(res.operations.length).toBe(6);
     expect(res.operations.find((o) => o.relative_target_path.endsWith("_diff.png"))?.action).toBe(
       "overwrote"
     );
     expect(
       res.operations.some((o) => o.relative_target_path.endsWith("vodka_slot_livery_01.json"))
+    ).toBe(true);
+    expect(
+      res.operations.some((o) => o.relative_target_path.endsWith("livery_01_diff.dds"))
     ).toBe(true);
 
     const afterHash = await sha256File(existingDiff);
@@ -69,10 +73,10 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
     expect(await listBackups(vodkaMods)).toEqual([]);
   });
 
-  it("stages files on apply, writes backup_meta.json, reverts 1-click, and blocks double revert", async () => {
+  it("stages files (including .dds) on apply, writes backup_meta.json, reverts 1-click, and blocks double revert", async () => {
     const existingDiff = path.join(
       vodkaMods,
-      "itasha/sample_coupe_01/textures/livery_01_diff.png"
+      "VITASHA/fixture_valid_01/textures/livery_01_diff.png"
     );
     const originalHash = await sha256File(existingDiff);
     const newDiffSrc = path.resolve("tests/fixtures/export-valid/textures/livery_01_diff.png");
@@ -82,6 +86,7 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
       exportDir: path.resolve("tests/fixtures/export-valid"),
       runner: "vodka",
       modsRoot: vodkaMods,
+      includeDds: true,
       dryRun: false,
     });
 
@@ -92,25 +97,32 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
 
     const maskDest = path.join(
       vodkaMods,
-      "itasha/sample_coupe_01/textures/livery_01_mask.png"
+      "VITASHA/fixture_valid_01/textures/livery_01_mask.png"
+    );
+    const diffDdsDest = path.join(
+      vodkaMods,
+      "VITASHA/fixture_valid_01/textures/livery_01_diff.dds"
     );
     const descriptorDest = path.join(
       vodkaMods,
-      "itasha/sample_coupe_01/vodka_slot_livery_01.json"
+      "VITASHA/fixture_valid_01/vodka_slot_livery_01.json"
     );
     await expect(fs.stat(maskDest)).resolves.toBeDefined();
+    await expect(fs.stat(diffDdsDest)).resolves.toBeDefined();
     const descriptorJson = JSON.parse(await fs.readFile(descriptorDest, "utf8"));
     expect(descriptorJson.runner).toBe("vodka");
     expect(descriptorJson.offline_only).toBe(true);
+    expect(descriptorJson.textures.diffuse_dds).toBe("textures/livery_01_diff.dds");
 
     // 1-click revert using modsRoot
     const revertRes = await revertBackup(vodkaMods);
     expect(revertRes.status).toBe("reverted");
     expect(revertRes.restoredCount).toBe(1);
-    expect(revertRes.removedCount).toBe(3);
+    expect(revertRes.removedCount).toBe(5);
     expect(revertRes.backupMeta?.reverted).toBe(true);
     expect(await sha256File(existingDiff)).toBe(originalHash);
     await expect(fs.stat(maskDest)).rejects.toThrow();
+    await expect(fs.stat(diffDdsDest)).rejects.toThrow();
     await expect(fs.stat(descriptorDest)).rejects.toThrow();
 
     // Double-revert guard
@@ -122,7 +134,7 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
   it("supports larp runner staging and 1-click revert", async () => {
     const existingLarpDiff = path.join(
       larpMods,
-      "liveries/sample_coupe_01/livery_01_diff.png"
+      "VITASHA/fixture_valid_01/textures/livery_01_diff.png"
     );
     const originalHash = await sha256File(existingLarpDiff);
 
@@ -138,7 +150,7 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
 
     const larpDescriptor = path.join(
       larpMods,
-      "liveries/sample_coupe_01/larp_slot_livery_01.json"
+      "VITASHA/fixture_valid_01/larp_slot_livery_01.json"
     );
     const larpJson = JSON.parse(await fs.readFile(larpDescriptor, "utf8"));
     expect(larpJson.runner).toBe("larp");
