@@ -9,6 +9,7 @@
     "test:core": "vitest run tests/core tests/importer",
     "typecheck": "tsc --noEmit",
     "importer": "tsx importer/cli.ts",
+    "bridge": "tsx importer/bridge.ts",
     "studio": "vite --config studio/vite.config.ts",
     "studio:build": "vite build --config studio/vite.config.ts"
   },

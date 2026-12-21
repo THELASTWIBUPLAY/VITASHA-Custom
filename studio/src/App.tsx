@@ -35,6 +35,7 @@ import type { ByokOperation, ByokResult } from "../../core/byok/types.js";
 import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
 import { Viewport3D } from "./components/Viewport3D.js";
 import { ByokPanel } from "./components/ByokPanel.js";
+import { ImporterBridgePanel } from "./components/ImporterBridgePanel.js";
 import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
 import { buildPresetAndExportPackages } from "./engine/exporter.js";
 import { getSymmetricPartnerZone, REFERENCE_UV_ZONES, type UvZoneRect } from "./engine/uvZones.js";
@@ -423,90 +424,91 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleBakeAndExport = async (mode: "both" | "preset" | "export") => {
+  const buildPackagesFromCurrentState = async () => {
     if (runners.length === 0) {
-      setExportStatus("Select at least one runner (VODKA or larp) before exporting.");
-      return;
+      throw new Error("Select at least one runner (VODKA or larp) before exporting.");
+    }
+    const bakeCanvas = document.createElement("canvas");
+    renderRecipeTo2dCanvas(
+      bakeCanvas,
+      { ...recipe, project_id: projectId },
+      imagesByRef,
+      { width: resolutionSize, height: resolutionSize },
+      { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
+    );
+    const bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
+
+    const previewCanvas = document.createElement("canvas");
+    renderRecipeTo2dCanvas(
+      previewCanvas,
+      { ...recipe, project_id: projectId },
+      imagesByRef,
+      { width: 512, height: 512 },
+      { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
+    );
+    const previewPng = await canvasToPngBytes(previewCanvas);
+
+    let bakedMaskPng: Uint8Array | undefined;
+    if (includeMaskExport) {
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = resolutionSize;
+      maskCanvas.height = resolutionSize;
+      const mctx = maskCanvas.getContext("2d");
+      if (mctx) {
+        mctx.fillStyle = "#000000";
+        mctx.fillRect(0, 0, resolutionSize, resolutionSize);
+        mctx.fillStyle = "#ffffff";
+        for (const layer of recipe.layers) {
+          if (!layer.visible) continue;
+          const zone = customZones[layer.uv_zone];
+          const bleed = recipe.canvas.bleed_margin;
+          mctx.fillRect(
+            Math.max(0, (zone.x - bleed) * resolutionSize),
+            Math.max(0, (zone.y - bleed) * resolutionSize),
+            (zone.width + bleed * 2) * resolutionSize,
+            (zone.height + bleed * 2) * resolutionSize
+          );
+        }
+        bakedMaskPng = await canvasToPngBytes(maskCanvas);
+      }
     }
 
+    const usedAssets = new Map<string, Uint8Array>();
+    for (const layer of recipe.layers) {
+      if (layer.asset_ref && assetsBytes.has(layer.asset_ref)) {
+        usedAssets.set(layer.asset_ref, assetsBytes.get(layer.asset_ref)!);
+      }
+      if (layer.mask_ref && assetsBytes.has(layer.mask_ref)) {
+        usedAssets.set(layer.mask_ref, assetsBytes.get(layer.mask_ref)!);
+      }
+    }
+
+    return buildPresetAndExportPackages({
+      projectId,
+      name: projectName,
+      author,
+      target: {
+        game_build: SUPPORTED_GAME_BUILD,
+        vehicle_id: vehicleId,
+        livery_slot: liverySlot,
+        uv_template_version: uvTemplateVersion,
+        texture_resolution: { width: resolutionSize, height: resolutionSize },
+        color_space: colorSpace,
+      },
+      runnerCompatibility: runners,
+      recipe: { ...recipe, project_id: projectId },
+      assets: usedAssets,
+      previewPng,
+      bakedDiffusePng,
+      bakedMaskPng,
+    });
+  };
+
+  const handleBakeAndExport = async (mode: "both" | "preset" | "export") => {
     setBusyExport(true);
     setExportStatus("Baking texture & verifying SHA-256 checksums...");
     try {
-      const bakeCanvas = document.createElement("canvas");
-      renderRecipeTo2dCanvas(
-        bakeCanvas,
-        { ...recipe, project_id: projectId },
-        imagesByRef,
-        { width: resolutionSize, height: resolutionSize },
-        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null }
-      );
-      const bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
-
-      const previewCanvas = document.createElement("canvas");
-      renderRecipeTo2dCanvas(
-        previewCanvas,
-        { ...recipe, project_id: projectId },
-        imagesByRef,
-        { width: 512, height: 512 },
-        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null }
-      );
-      const previewPng = await canvasToPngBytes(previewCanvas);
-
-      let bakedMaskPng: Uint8Array | undefined;
-      if (includeMaskExport) {
-        const maskCanvas = document.createElement("canvas");
-        maskCanvas.width = resolutionSize;
-        maskCanvas.height = resolutionSize;
-        const mctx = maskCanvas.getContext("2d");
-        if (mctx) {
-          mctx.fillStyle = "#000000";
-          mctx.fillRect(0, 0, resolutionSize, resolutionSize);
-          mctx.fillStyle = "#ffffff";
-          for (const layer of recipe.layers) {
-            if (!layer.visible) continue;
-            const zone = REFERENCE_UV_ZONES[layer.uv_zone];
-            const bleed = recipe.canvas.bleed_margin;
-            mctx.fillRect(
-              Math.max(0, (zone.x - bleed) * resolutionSize),
-              Math.max(0, (zone.y - bleed) * resolutionSize),
-              (zone.width + bleed * 2) * resolutionSize,
-              (zone.height + bleed * 2) * resolutionSize
-            );
-          }
-          bakedMaskPng = await canvasToPngBytes(maskCanvas);
-        }
-      }
-
-      // Only package assets (and mask_refs) actively referenced by recipe
-      const usedAssets = new Map<string, Uint8Array>();
-      for (const layer of recipe.layers) {
-        if (layer.asset_ref && assetsBytes.has(layer.asset_ref)) {
-          usedAssets.set(layer.asset_ref, assetsBytes.get(layer.asset_ref)!);
-        }
-        if (layer.mask_ref && assetsBytes.has(layer.mask_ref)) {
-          usedAssets.set(layer.mask_ref, assetsBytes.get(layer.mask_ref)!);
-        }
-      }
-
-      const built = await buildPresetAndExportPackages({
-        projectId,
-        name: projectName,
-        author,
-        target: {
-          game_build: SUPPORTED_GAME_BUILD,
-          vehicle_id: vehicleId,
-          livery_slot: liverySlot,
-          uv_template_version: uvTemplateVersion,
-          texture_resolution: { width: resolutionSize, height: resolutionSize },
-          color_space: colorSpace,
-        },
-        runnerCompatibility: runners,
-        recipe: { ...recipe, project_id: projectId },
-        assets: usedAssets,
-        previewPng,
-        bakedDiffusePng,
-        bakedMaskPng,
-      });
+      const built = await buildPackagesFromCurrentState();
 
       if (mode === "both" || mode === "preset") {
         downloadUint8Array(built.g6decalZip, `${projectId}.g6decal`);
@@ -1201,6 +1203,11 @@ export const App: React.FC = () => {
             selectedAssetBytes={
               selectedLayer?.asset_ref ? assetsBytes.get(selectedLayer.asset_ref) : undefined
             }
+          />
+
+          <ImporterBridgePanel
+            supportedRunners={runners}
+            onBuildExportZip={async () => (await buildPackagesFromCurrentState()).exportPackageZip}
           />
         </aside>
       </div>

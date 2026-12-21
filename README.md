@@ -88,6 +88,9 @@ npm run importer -- convert-dds tests/fixtures/export-valid --out ./dds_out --fo
 # Mode pengembangan (http://localhost:5173)
 npm run studio
 
+# Opsional: jalankan Local Importer Bridge (127.0.0.1:47832) untuk 1-klik Dry-Run / Apply / Revert dari UI Studio
+npm run bridge
+
 # Build produksi
 npm run studio:build
 ```
