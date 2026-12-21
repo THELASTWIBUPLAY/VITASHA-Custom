@@ -24,5 +24,14 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, "dist"),
     emptyOutDir: true,
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom", "lucide-react"],
+          "three-vendor": ["three"],
+        },
+      },
+    },
   },
 });

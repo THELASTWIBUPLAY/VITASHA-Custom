@@ -75,7 +75,7 @@ body,
 
 .studio-workspace {
   display: grid;
-  grid-template-columns: 300px 1fr 310px;
+  grid-template-columns: clamp(245px, 20vw, 295px) 1fr clamp(255px, 21vw, 305px);
   flex: 1;
   min-height: 0;
 }
@@ -303,7 +303,8 @@ button.small,
 .viewport-toolbar {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 8px 14px;
   background: var(--bg-1);
   border-bottom: 1px solid var(--border);
@@ -315,6 +316,7 @@ button.small,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -334,6 +336,13 @@ button.small,
 
 .viewport-grid.mode-split {
   grid-template-columns: 1fr 1fr;
+}
+
+@media (max-width: 1380px) {
+  .viewport-grid.mode-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
 }
 
 .viewport-grid.mode-2d,
