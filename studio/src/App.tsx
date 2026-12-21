@@ -120,6 +120,15 @@ function getCanvasImageAspect(img?: CanvasImageSource): number | undefined {
   return undefined;
 }
 
+interface LocalVehiclePreset {
+  id: string;
+  label: string;
+  uv_zones: string;
+  wireframe?: string;
+  glb?: string;
+  projection_mode?: GlbUvProjectionMode;
+}
+
 const BLEND_MODES: BlendMode[] = [
   "normal",
   "multiply",
@@ -212,6 +221,8 @@ export const App: React.FC = () => {
   const [customGlbBytes, setCustomGlbBytes] = useState<Uint8Array | null>(null);
   const [flipGlbUvY, setFlipGlbUvY] = useState(false);
   const [glbProjectionMode, setGlbProjectionMode] = useState<GlbUvProjectionMode>("auto");
+  const [localVehicles, setLocalVehicles] = useState<LocalVehiclePreset[]>([]);
+  const [activeLocalVehicleId, setActiveLocalVehicleId] = useState<string>("");
   const [glbInspectSummary, setGlbInspectSummary] = useState<MeshInspectSummary | null>(null);
   const [templateLabel, setTemplateLabel] = useState("Built-in Reference Coupe");
 
@@ -598,6 +609,70 @@ export const App: React.FC = () => {
     }
   };
 
+  const loadLocalVehiclePreset = useCallback(
+    async (preset: LocalVehiclePreset) => {
+      try {
+        const zonesRes = await fetch(preset.uv_zones);
+        if (!zonesRes.ok) return;
+        const parsed = parseUvZonesConfig(await zonesRes.json());
+        setCustomZones((prevZones) => {
+          setRecipe((prev) => ({
+            ...prev,
+            layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, parsed.zones)),
+          }));
+          return parsed.zones;
+        });
+        if (parsed.vehicleId) {
+          setVehicleId(parsed.vehicleId);
+          setCustomVehicleMode(!VEHICLE_REGISTRY.some((v) => v.vehicle_id === parsed.vehicleId));
+        }
+        if (parsed.uvTemplateVersion) setUvTemplateVersion(parsed.uvTemplateVersion);
+
+        if (preset.wireframe) {
+          const wRes = await fetch(preset.wireframe);
+          if (wRes.ok) {
+            const wBytes = new Uint8Array(await wRes.arrayBuffer());
+            setUvWireframeImg(await bytesToHtmlImage(wBytes, "image/png"));
+          }
+        }
+        if (preset.glb) {
+          const gRes = await fetch(preset.glb);
+          if (gRes.ok) {
+            const gBytes = new Uint8Array(await gRes.arrayBuffer());
+            setFlipGlbUvY(false);
+            setGlbProjectionMode(preset.projection_mode ?? "auto");
+            setCustomGlbBytes(gBytes);
+          }
+        }
+        setActiveLocalVehicleId(preset.id);
+        setTemplateLabel(preset.label);
+        setExportStatus(`Loaded built-in local vehicle: ${preset.label}.`);
+      } catch {
+        // Ignore missing optional local_vehicles assets cleanly
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/local_vehicles/index.json");
+        if (!res.ok) return;
+        const list = (await res.json()) as LocalVehiclePreset[];
+        if (!Array.isArray(list) || list.length === 0 || cancelled) return;
+        setLocalVehicles(list);
+        await loadLocalVehiclePreset(list[0]!);
+      } catch {
+        // No local_vehicles library present
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadLocalVehiclePreset]);
+
   const handleLoadUvZonesJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -878,6 +953,31 @@ export const App: React.FC = () => {
             <p className="muted-note">
               Active: <strong>{templateLabel}</strong>
             </p>
+            {localVehicles.length > 0 && (
+              <label className="field-label">
+                Built-in Local Vehicle
+                <select
+                  value={activeLocalVehicleId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (!id) {
+                      setActiveLocalVehicleId("");
+                      handleResetLocalTemplates();
+                      return;
+                    }
+                    const found = localVehicles.find((v) => v.id === id);
+                    if (found) void loadLocalVehiclePreset(found);
+                  }}
+                >
+                  <option value="">Reference Coupe (Default)</option>
+                  {localVehicles.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="btn-row" style={{ flexWrap: "wrap" }}>
               <label className="btn-secondary small file-btn">
                 <Upload size={12} /> UV JSON

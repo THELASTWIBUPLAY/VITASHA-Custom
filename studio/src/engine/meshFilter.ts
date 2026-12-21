@@ -114,7 +114,8 @@ function isTriangleCollapsedUv(
   const v2 = uvAttr.getY(c);
   const du = Math.max(Math.abs(u1 - u0), Math.abs(u2 - u0));
   const dv = Math.max(Math.abs(v1 - v0), Math.abs(v2 - v0));
-  return du < 0.005 && dv < 0.005;
+  // Only treat truly degenerate single-point/zero-area triangles (<0.4px at 2048px) as collapsed
+  return du < 0.0002 && dv < 0.0002;
 }
 
 function buildUnindexedSubGeometry(
