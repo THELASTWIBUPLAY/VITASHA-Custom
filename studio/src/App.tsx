@@ -794,6 +794,19 @@ export const App: React.FC = () => {
                 Export Mask
               </label>
             </div>
+            <label className="field-label">
+              Canvas Background Color
+              <input
+                type="color"
+                value={recipe.canvas.background_color.slice(0, 7)}
+                onChange={(e) =>
+                  setRecipe((p) => ({
+                    ...p,
+                    canvas: { ...p.canvas, background_color: `${e.target.value}ff` },
+                  }))
+                }
+              />
+            </label>
           </div>
 
           <div className="panel-section">
@@ -1157,6 +1170,51 @@ export const App: React.FC = () => {
                   ))}
                 </select>
               </label>
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  disabled={selectedLayer.locked}
+                  onClick={() => {
+                    const z = customZones[selectedLayer.uv_zone];
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      transform: {
+                        ...l.transform,
+                        x: Number((z.x + z.width / 2).toFixed(4)),
+                        y: Number((z.y + z.height / 2).toFixed(4)),
+                        scale_x: Number((z.width * 0.85).toFixed(4)),
+                        scale_y: Number((z.height * 0.85).toFixed(4)),
+                        rotation_deg: 0,
+                      },
+                    }));
+                  }}
+                >
+                  Fit to Zone
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      uv_zone: "full_uv",
+                      transform: {
+                        ...l.transform,
+                        x: 0.5,
+                        y: 0.5,
+                        scale_x: 1,
+                        scale_y: 1,
+                        rotation_deg: 0,
+                      },
+                    }))
+                  }
+                >
+                  Full Canvas (1:1)
+                </button>
+              </div>
 
               <div className="mirror-box">
                 <label className="checkbox-inline">
