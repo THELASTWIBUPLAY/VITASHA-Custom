@@ -334,11 +334,21 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleApplyAiAsset = async (result: ByokResult, operation: ByokOperation) => {
+  const handleApplyAiAsset = async (
+    result: ByokResult,
+    operation: ByokOperation,
+    maskAsset?: { ref: string; bytes: Uint8Array }
+  ) => {
     const assetRef = `assets/ai_${operation}_${Date.now()}.png`;
     const img = await bytesToHtmlImage(result.imagePng, "image/png");
 
-    setAssetsBytes((prev) => new Map(prev).set(assetRef, result.imagePng));
+    setAssetsBytes((prev) => {
+      const next = new Map(prev).set(assetRef, result.imagePng);
+      if (maskAsset) {
+        next.set(maskAsset.ref, maskAsset.bytes);
+      }
+      return next;
+    });
     setImagesByRef((prev) => new Map(prev).set(assetRef, img));
 
     const newId = `ai_${Date.now().toString(36)}`;
@@ -467,11 +477,14 @@ export const App: React.FC = () => {
         }
       }
 
-      // Only package assets actively referenced by recipe
+      // Only package assets (and mask_refs) actively referenced by recipe
       const usedAssets = new Map<string, Uint8Array>();
       for (const layer of recipe.layers) {
         if (layer.asset_ref && assetsBytes.has(layer.asset_ref)) {
           usedAssets.set(layer.asset_ref, assetsBytes.get(layer.asset_ref)!);
+        }
+        if (layer.mask_ref && assetsBytes.has(layer.mask_ref)) {
+          usedAssets.set(layer.mask_ref, assetsBytes.get(layer.mask_ref)!);
         }
       }
 
@@ -1183,10 +1196,11 @@ export const App: React.FC = () => {
 
           <ByokPanel
             onApplyAiAsset={handleApplyAiAsset}
+            activeZone={customZones[selectedLayer?.uv_zone ?? "hood"]}
+            bleedMargin={recipe.canvas.bleed_margin}
             selectedAssetBytes={
               selectedLayer?.asset_ref ? assetsBytes.get(selectedLayer.asset_ref) : undefined
             }
-            selectedMaskRef={selectedLayer?.mask_ref}
           />
         </aside>
       </div>

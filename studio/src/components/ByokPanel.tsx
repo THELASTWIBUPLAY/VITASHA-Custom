@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { KeyRound, ShieldCheck, Sparkles, Trash2, AlertTriangle } from "lucide-react";
+import { KeyRound, ShieldCheck, Sparkles, Trash2, AlertTriangle, Upload } from "lucide-react";
 import {
   ByokKeyStore,
   createByokAdapter,
@@ -9,13 +9,20 @@ import {
   type ByokProviderId,
   type ByokResult,
 } from "../../../core/byok/index.js";
+import { parsePngHeader } from "../../../core/schema/png.js";
 import { encodeRgbaPng } from "../../../core/schema/pngEncoder.js";
+import { generateZoneMaskPng } from "../engine/uvMask.js";
+import type { UvZoneRect } from "../engine/uvZones.js";
 
 interface ByokPanelProps {
-  onApplyAiAsset: (result: ByokResult, operation: ByokOperation) => void;
+  onApplyAiAsset: (
+    result: ByokResult,
+    operation: ByokOperation,
+    maskAsset?: { ref: string; bytes: Uint8Array }
+  ) => void;
+  activeZone: UvZoneRect;
+  bleedMargin: number;
   selectedAssetBytes?: Uint8Array;
-  selectedMaskBytes?: Uint8Array;
-  selectedMaskRef?: string;
 }
 
 const PROVIDERS: Array<{ id: ByokProviderId; label: string }> = [
@@ -44,18 +51,22 @@ function buildFallbackSamplePng(): Uint8Array {
 
 export const ByokPanel: React.FC<ByokPanelProps> = ({
   onApplyAiAsset,
+  activeZone,
+  bleedMargin,
   selectedAssetBytes,
-  selectedMaskBytes,
-  selectedMaskRef,
 }) => {
   const keyStore = useMemo(() => new ByokKeyStore(window.localStorage), []);
 
   const [providerId, setProviderId] = useState<ByokProviderId>("mock-local");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
+  const [modelName, setModelName] = useState("");
   const [operation, setOperation] = useState<ByokOperation>("remove_background");
   const [prompt, setPrompt] = useState("clean itasha decal edge");
   const [targetHexColor, setTargetHexColor] = useState("#38bdf8");
+  const [maskMode, setMaskMode] = useState<"auto" | "upload">("auto");
+  const [uploadedMask, setUploadedMask] = useState<{ ref: string; bytes: Uint8Array } | null>(null);
+  const [costConfirmed, setCostConfirmed] = useState(false);
   const [connResult, setConnResult] = useState<ByokConnectionTestResult | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,22 +77,54 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
     const saved = keyStore.loadKey(providerId);
     setApiKeyInput(saved?.apiKey ?? "");
     setEndpointUrl(saved?.endpointUrl ?? "");
+    setModelName(saved?.model ?? "");
     setConnResult(null);
+    setCostConfirmed(false);
   }, [providerId, keyStore]);
+
+  useEffect(() => {
+    setCostConfirmed(false);
+  }, [operation]);
 
   const fallbackPng = useMemo(() => buildFallbackSamplePng(), []);
   const activeSourcePng = selectedAssetBytes ?? fallbackPng;
-  const activeMaskPng = selectedMaskBytes ?? fallbackPng;
+
+  const autoMask = useMemo(() => {
+    const bytes = generateZoneMaskPng(activeZone, bleedMargin, 256);
+    return {
+      ref: `assets/uv_mask_${activeZone.id}.png`,
+      bytes,
+    };
+  }, [activeZone, bleedMargin]);
+
+  const effectiveMask = useMemo(() => {
+    if (operation !== "inpaint_outpaint") return null;
+    if (maskMode === "upload" && uploadedMask) return uploadedMask;
+    return autoMask;
+  }, [operation, maskMode, uploadedMask, autoMask]);
+
+  const maskPreviewUrl = useMemo(() => {
+    if (!effectiveMask) return null;
+    const copy = new Uint8Array(effectiveMask.bytes.byteLength);
+    copy.set(effectiveMask.bytes);
+    return URL.createObjectURL(new Blob([copy], { type: "image/png" }));
+  }, [effectiveMask]);
+
+  useEffect(() => {
+    return () => {
+      if (maskPreviewUrl) URL.revokeObjectURL(maskPreviewUrl);
+    };
+  }, [maskPreviewUrl]);
 
   const costEstimate = useMemo(() => {
     return adapter.estimateCost({
       operation,
       sourceImagePng: activeSourcePng,
-      maskImagePng: operation === "inpaint_outpaint" ? activeMaskPng : undefined,
+      maskImagePng: effectiveMask?.bytes,
       prompt,
       targetHexColor,
     });
-  }, [adapter, operation, activeSourcePng, activeMaskPng, prompt, targetHexColor]);
+  }, [adapter, operation, activeSourcePng, effectiveMask, prompt, targetHexColor]);
 
   const handleSaveLocalKey = () => {
     if (!apiKeyInput.trim()) {
@@ -92,6 +135,7 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
       providerId,
       apiKey: apiKeyInput.trim(),
       endpointUrl: endpointUrl.trim() || undefined,
+      model: modelName.trim() || undefined,
     });
     setStatusMessage(`Saved locally in browser storage (${maskApiKey(apiKeyInput)}).`);
   };
@@ -99,8 +143,29 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
   const handleClearKey = () => {
     keyStore.clearKey(providerId);
     setApiKeyInput("");
+    setModelName("");
     setConnResult(null);
+    setCostConfirmed(false);
     setStatusMessage("Cleared local API key.");
+  };
+
+  const handleUploadMask = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const hdr = parsePngHeader(bytes);
+      const safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
+      setUploadedMask({
+        ref: `assets/uv_mask_${Date.now()}_${safeName}`,
+        bytes,
+      });
+      setMaskMode("upload");
+      setStatusMessage(`Loaded custom UV mask '${file.name}' (${hdr.width}x${hdr.height}).`);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleTestConnection = async () => {
@@ -111,6 +176,7 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
         providerId,
         apiKey: apiKeyInput,
         endpointUrl: endpointUrl.trim() || undefined,
+        model: modelName.trim() || undefined,
       });
       setConnResult(res);
     } finally {
@@ -119,6 +185,10 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
   };
 
   const handleRunOperation = async () => {
+    if (adapter.requiresApiKey && !costConfirmed) {
+      setStatusMessage("Confirm the remote BYOK cost notice before sending the request.");
+      return;
+    }
     setBusy(true);
     setStatusMessage(null);
     try {
@@ -126,8 +196,8 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
         {
           operation,
           sourceImagePng: activeSourcePng,
-          maskImagePng: operation === "inpaint_outpaint" ? activeMaskPng : undefined,
-          maskRef: operation === "inpaint_outpaint" ? selectedMaskRef ?? "assets/uv_mask_auto.png" : undefined,
+          maskImagePng: effectiveMask?.bytes,
+          maskRef: effectiveMask?.ref,
           prompt,
           targetHexColor,
           upscaleFactor: 2,
@@ -136,9 +206,10 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
           providerId,
           apiKey: apiKeyInput,
           endpointUrl: endpointUrl.trim() || undefined,
+          model: modelName.trim() || undefined,
         }
       );
-      onApplyAiAsset(res, operation);
+      onApplyAiAsset(res, operation, effectiveMask ?? undefined);
       setStatusMessage(
         `Generated ${res.width}x${res.height} PNG (${res.metadata.asset_sha256.slice(0, 18)}...)`
       );
@@ -190,15 +261,26 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
               onChange={(e) => setApiKeyInput(e.target.value)}
             />
           </label>
-          <label className="field-label">
-            Custom Endpoint URL (optional)
-            <input
-              type="text"
-              value={endpointUrl}
-              placeholder="https://api.openai.com/v1"
-              onChange={(e) => setEndpointUrl(e.target.value)}
-            />
-          </label>
+          <div className="grid-2">
+            <label className="field-label">
+              Endpoint URL (optional)
+              <input
+                type="text"
+                value={endpointUrl}
+                placeholder="https://api.openai.com/v1"
+                onChange={(e) => setEndpointUrl(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Model (optional)
+              <input
+                type="text"
+                value={modelName}
+                placeholder="gpt-image-1"
+                onChange={(e) => setModelName(e.target.value)}
+              />
+            </label>
+          </div>
         </>
       )}
 
@@ -238,6 +320,37 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
         </select>
       </label>
 
+      {operation === "inpaint_outpaint" && (
+        <div className="mask-box">
+          <div className="panel-title-row">
+            <span className="muted-note">
+              UV Mask ({maskMode === "auto" ? activeZone.id : "custom"})
+            </span>
+            <div className="btn-row">
+              <button
+                type="button"
+                className={`btn-secondary small ${maskMode === "auto" ? "active-pill" : ""}`}
+                onClick={() => setMaskMode("auto")}
+              >
+                Auto Zone
+              </button>
+              <label className="btn-secondary small file-btn">
+                <Upload size={11} /> Mask PNG
+                <input type="file" accept=".png,image/png" onChange={handleUploadMask} />
+              </label>
+            </div>
+          </div>
+          {maskPreviewUrl && (
+            <div className="mask-preview-row">
+              <img src={maskPreviewUrl} alt="UV Mask Preview" className="mask-thumb" />
+              <span className="muted-note">
+                <code>{effectiveMask?.ref}</code>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       <label className="field-label">
         Prompt / Guidance
         <input
@@ -271,10 +384,21 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
         <span>{costEstimate.summary}</span>
       </div>
 
+      {adapter.requiresApiKey && (
+        <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+          <input
+            type="checkbox"
+            checked={costConfirmed}
+            onChange={(e) => setCostConfirmed(e.target.checked)}
+          />
+          Confirm direct API request (~${costEstimate.estimatedUsd.toFixed(2)} USD)
+        </label>
+      )}
+
       <button
         type="button"
         className="btn-primary full-width"
-        disabled={busy}
+        disabled={busy || (adapter.requiresApiKey && !costConfirmed)}
         onClick={handleRunOperation}
       >
         <Sparkles size={14} /> {busy ? "Running..." : "Generate AI Layer Asset"}

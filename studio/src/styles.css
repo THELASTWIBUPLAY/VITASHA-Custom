@@ -473,3 +473,33 @@ button.small,
   padding: 6px 8px;
   border-radius: 6px;
 }
+
+.mask-box {
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mask-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mask-thumb {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  object-fit: cover;
+  background: #000;
+}
+
+.active-pill {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
