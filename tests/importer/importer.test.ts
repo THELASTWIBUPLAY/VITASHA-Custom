@@ -56,10 +56,13 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
     expect(res.status).toBe("dry_run_ok");
     expect(res.dryRun).toBe(true);
     expect(res.backupMetaPath).toBeNull();
-    expect(res.operations.length).toBe(3);
+    expect(res.operations.length).toBe(4);
     expect(res.operations.find((o) => o.relative_target_path.endsWith("_diff.png"))?.action).toBe(
       "overwrote"
     );
+    expect(
+      res.operations.some((o) => o.relative_target_path.endsWith("vodka_slot_livery_01.json"))
+    ).toBe(true);
 
     const afterHash = await sha256File(existingDiff);
     expect(afterHash).toBe(beforeHash);
@@ -91,16 +94,24 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
       vodkaMods,
       "itasha/sample_coupe_01/textures/livery_01_mask.png"
     );
+    const descriptorDest = path.join(
+      vodkaMods,
+      "itasha/sample_coupe_01/vodka_slot_livery_01.json"
+    );
     await expect(fs.stat(maskDest)).resolves.toBeDefined();
+    const descriptorJson = JSON.parse(await fs.readFile(descriptorDest, "utf8"));
+    expect(descriptorJson.runner).toBe("vodka");
+    expect(descriptorJson.offline_only).toBe(true);
 
     // 1-click revert using modsRoot
     const revertRes = await revertBackup(vodkaMods);
     expect(revertRes.status).toBe("reverted");
     expect(revertRes.restoredCount).toBe(1);
-    expect(revertRes.removedCount).toBe(2);
+    expect(revertRes.removedCount).toBe(3);
     expect(revertRes.backupMeta?.reverted).toBe(true);
     expect(await sha256File(existingDiff)).toBe(originalHash);
     await expect(fs.stat(maskDest)).rejects.toThrow();
+    await expect(fs.stat(descriptorDest)).rejects.toThrow();
 
     // Double-revert guard
     const secondRevert = await revertBackup(applyRes.backupMetaPath!);
@@ -125,9 +136,18 @@ describe("Importer Pipeline: Pre-flight, Dry-Run, Backup Snapshot & 1-Click Reve
     expect(res.status).toBe("applied");
     expect(res.backupMeta?.runner).toBe("larp");
 
+    const larpDescriptor = path.join(
+      larpMods,
+      "liveries/sample_coupe_01/larp_slot_livery_01.json"
+    );
+    const larpJson = JSON.parse(await fs.readFile(larpDescriptor, "utf8"));
+    expect(larpJson.runner).toBe("larp");
+    expect(larpJson.offline_story_only).toBe(true);
+
     const rev = await revertBackup(res.backupMetaPath!);
     expect(rev.status).toBe("reverted");
     expect(await sha256File(existingLarpDiff)).toBe(originalHash);
+    await expect(fs.stat(larpDescriptor)).rejects.toThrow();
   });
 
   it("rejects corrupt checksum, build mismatch, missing file, bad dimensions, and incompatible runner", async () => {

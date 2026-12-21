@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { sha256Text } from "../core/schema/checksum.js";
+import { validateTargetAgainstRegistry } from "../core/schema/vehicles.js";
 import {
   SCHEMA_VERSION,
   SUPPORTED_GAME_BUILD,
@@ -18,6 +20,7 @@ export interface PreflightOptions {
   runner: RunnerKind;
   expectedGameBuild?: string;
   expectedVehicleId?: string;
+  strictRegistry?: boolean;
 }
 
 export interface PreflightReport {
@@ -115,6 +118,13 @@ export async function runPreflightChecks(
     });
   }
 
+  const registryCheck = validateTargetAgainstRegistry(
+    mod.target,
+    options.strictRegistry ?? false
+  );
+  errors.push(...registryCheck.errors);
+  warnings.push(...registryCheck.warnings);
+
   const adapter = getRunnerAdapter(options.runner);
   const plannedFiles = errors.length === 0 ? adapter.mapExportFiles(mod) : [];
 
@@ -136,6 +146,7 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
     runner: options.runner,
     expectedGameBuild: options.expectedGameBuild,
     expectedVehicleId: options.expectedVehicleId,
+    strictRegistry: options.strictRegistry,
   });
 
   if (!preflight.ok || !preflight.modManifest) {
@@ -153,9 +164,17 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
   const operations: BackupOperation[] = [];
 
   for (const filePlan of preflight.plannedFiles) {
-    const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
     const dstPath = resolveSafePath(modsRoot, filePlan.targetRelativePath);
-    const installedSha = await sha256File(srcPath);
+    let installedSha: string;
+    if (filePlan.generatedContent !== undefined) {
+      installedSha = await sha256Text(filePlan.generatedContent);
+    } else if (filePlan.sourceRelativePath) {
+      const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
+      installedSha = await sha256File(srcPath);
+    } else {
+      throw new Error(`Invalid file plan for '${filePlan.targetRelativePath}': no source or content`);
+    }
+
     const exists = await fileExists(dstPath);
 
     if (exists) {
@@ -229,10 +248,14 @@ export async function importExportPackage(options: ImportOptions): Promise<Impor
     const op = operations[i];
     if (!filePlan || !op) continue;
 
-    const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
     const dstPath = resolveSafePath(modsRoot, filePlan.targetRelativePath);
     await fs.mkdir(path.dirname(dstPath), { recursive: true });
-    await fs.copyFile(srcPath, dstPath);
+    if (filePlan.generatedContent !== undefined) {
+      await fs.writeFile(dstPath, filePlan.generatedContent, "utf8");
+    } else if (filePlan.sourceRelativePath) {
+      const srcPath = resolveSafePath(exportDir, filePlan.sourceRelativePath);
+      await fs.copyFile(srcPath, dstPath);
+    }
 
     // Post-write integrity check
     const writtenHash = await sha256File(dstPath);

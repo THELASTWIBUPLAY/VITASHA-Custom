@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { SUPPORTED_GAME_BUILD, SUPPORTED_RUNNERS, type RunnerKind } from "../core/schema/types.js";
+import { VEHICLE_REGISTRY } from "../core/schema/vehicles.js";
 import { validateExportPackage, validatePresetDirectory } from "../core/schema/validator.node.js";
-import { importExportPackage, listBackups, revertBackup } from "./service.js";
+import { importExportPackage, listBackups, listRunnerAdapters, revertBackup } from "./index.js";
 
 function printHelp() {
   console.log(`ITASHA Custom Importer CLI (GTA 6 Xbox Series ${SUPPORTED_GAME_BUILD} - VODKA / larp)
@@ -17,6 +18,7 @@ Commands:
     --dry-run             Force dry-run mode (default)
     --build <ver>         Expected game_build (default: ${SUPPORTED_GAME_BUILD})
     --vehicle <id>        Expected vehicle_id
+    --strict-registry     Reject vehicle_id not listed in VEHICLE_REGISTRY
     --backup-root <path>  Custom backup directory (default: <mods-root>/.itasha_backups)
     --json                Emit machine-readable JSON output
 
@@ -26,6 +28,8 @@ Commands:
   backups <modsRoot>      List backup snapshots under <modsRoot>/.itasha_backups
     --json                Emit machine-readable JSON output
 
+  vehicles                List registered reference vehicle profiles and livery slots
+  runners                 List supported runner layouts (VODKA / larp)
   validate-preset <dir>   Validate unpacked preset directory (manifest + recipe + checksums)
   validate-export <dir>   Validate export package (mod_manifest + PNG dimensions + checksums)
 `);
@@ -105,6 +109,7 @@ async function main() {
     }
 
     const apply = hasFlag(args, "--apply") && !hasFlag(args, "--dry-run");
+    const strictRegistry = hasFlag(args, "--strict-registry");
     const result = await importExportPackage({
       exportDir,
       runner,
@@ -112,6 +117,7 @@ async function main() {
       backupRoot: getFlagValue(args, "--backup-root"),
       expectedGameBuild: getFlagValue(args, "--build"),
       expectedVehicleId: getFlagValue(args, "--vehicle"),
+      strictRegistry,
       dryRun: !apply,
     });
 
@@ -167,6 +173,39 @@ async function main() {
         console.log(
           `  ${item.meta.backup_id} | ${item.meta.runner} | reverted=${item.meta.reverted} | ${item.path}`
         );
+      }
+    }
+    process.exit(0);
+  }
+
+  if (cmd === "vehicles") {
+    if (jsonMode) {
+      console.log(JSON.stringify(VEHICLE_REGISTRY, null, 2));
+    } else {
+      console.log(`Registered vehicles (${VEHICLE_REGISTRY.length}):`);
+      for (const v of VEHICLE_REGISTRY) {
+        console.log(
+          `  ${v.vehicle_id} | uv=${v.uv_template_version} | slots=[${v.supported_slots.join(", ")}] | ${v.display_name}`
+        );
+      }
+    }
+    process.exit(0);
+  }
+
+  if (cmd === "runners") {
+    const runners = listRunnerAdapters().map((a) => ({
+      runner: a.runner,
+      displayName: a.displayName,
+      supportedBuild: a.supportedBuild,
+      defaultModsSubdir: a.defaultModsSubdir,
+      layoutPattern: a.layoutPattern,
+    }));
+    if (jsonMode) {
+      console.log(JSON.stringify(runners, null, 2));
+    } else {
+      console.log("Supported runners:");
+      for (const r of runners) {
+        console.log(`  ${r.runner} (${r.supportedBuild}): ${r.layoutPattern}`);
       }
     }
     process.exit(0);

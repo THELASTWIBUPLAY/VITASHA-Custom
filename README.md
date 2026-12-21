@@ -40,9 +40,11 @@ npm run test:core
 
 Mode default adalah **`--dry-run`** (tidak menulis file apa pun ke folder `mods` runner).
 
-### 1. Validasi Preset / Export Package
+### 1. Cek Daftar Kendaraan, Runner & Validasi Paket
 
 ```bash
+npm run importer -- vehicles
+npm run importer -- runners
 npm run importer -- validate-preset samples/valid-preset
 npm run importer -- validate-export tests/fixtures/export-valid
 ```
@@ -53,8 +55,8 @@ npm run importer -- validate-export tests/fixtures/export-valid
 # Dry-run (aman, hanya pre-flight & rencana operasi)
 npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka
 
-# Apply ke folder mods runner (otomatis membuat snapshot backup_meta.json sebelum menimpa file)
-npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka --apply
+# Tambah --strict-registry untuk menolak vehicle_id di luar VEHICLE_REGISTRY
+npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka --strict-registry --apply
 npm run importer -- import tests/fixtures/export-valid --runner larp --mods-root ./mock_mods/larp --apply
 ```
 

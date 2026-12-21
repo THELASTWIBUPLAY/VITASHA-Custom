@@ -30,6 +30,7 @@ import {
   type RunnerKind,
   type UvZone,
 } from "../../core/schema/types.js";
+import { getVehicleProfile, VEHICLE_REGISTRY } from "../../core/schema/vehicles.js";
 import type { ByokOperation, ByokResult } from "../../core/byok/types.js";
 import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
 import { Viewport3D } from "./components/Viewport3D.js";
@@ -112,6 +113,8 @@ export const App: React.FC = () => {
   const [author, setAuthor] = useState("Studio Creator");
   const [vehicleId, setVehicleId] = useState("sample_coupe_01");
   const [liverySlot, setLiverySlot] = useState("livery_01");
+  const [uvTemplateVersion, setUvTemplateVersion] = useState("1.0.0");
+  const [customVehicleMode, setCustomVehicleMode] = useState(false);
   const [resolutionSize, setResolutionSize] = useState<2048 | 4096>(2048);
   const [colorSpace, setColorSpace] = useState<ColorSpace>("sRGB");
   const [runners, setRunners] = useState<RunnerKind[]>(["vodka", "larp"]);
@@ -385,6 +388,8 @@ export const App: React.FC = () => {
       setAuthor(manifest.author);
       setVehicleId(manifest.target.vehicle_id);
       setLiverySlot(manifest.target.livery_slot);
+      setUvTemplateVersion(manifest.target.uv_template_version);
+      setCustomVehicleMode(!getVehicleProfile(manifest.target.vehicle_id));
       setResolutionSize(manifest.target.texture_resolution.width >= 4096 ? 4096 : 2048);
       setColorSpace(manifest.target.color_space);
       setRunners(manifest.runner_compatibility);
@@ -468,7 +473,7 @@ export const App: React.FC = () => {
           game_build: SUPPORTED_GAME_BUILD,
           vehicle_id: vehicleId,
           livery_slot: liverySlot,
-          uv_template_version: "1.0.0",
+          uv_template_version: uvTemplateVersion,
           texture_resolution: { width: resolutionSize, height: resolutionSize },
           color_space: colorSpace,
         },
@@ -502,6 +507,25 @@ export const App: React.FC = () => {
     setRunners((prev) =>
       prev.includes(r) ? prev.filter((item) => item !== r) : [...prev, r]
     );
+  };
+
+  const activeVehicleProfile = useMemo(() => getVehicleProfile(vehicleId), [vehicleId]);
+
+  const handleSelectVehiclePreset = (selected: string) => {
+    if (selected === "__custom__") {
+      setCustomVehicleMode(true);
+      return;
+    }
+    setCustomVehicleMode(false);
+    const prof = getVehicleProfile(selected);
+    if (prof) {
+      setVehicleId(prof.vehicle_id);
+      setUvTemplateVersion(prof.uv_template_version);
+      setColorSpace(prof.default_color_space);
+      if (!prof.supported_slots.includes(liverySlot)) {
+        setLiverySlot(prof.supported_slots[0] ?? "livery_01");
+      }
+    }
   };
 
   return (
@@ -581,20 +605,49 @@ export const App: React.FC = () => {
                 />
               </label>
               <label className="field-label">
-                Vehicle ID
-                <input
-                  type="text"
-                  value={vehicleId}
-                  onChange={(e) => setVehicleId(e.target.value)}
-                />
+                Vehicle Profile
+                <select
+                  value={customVehicleMode ? "__custom__" : vehicleId}
+                  onChange={(e) => handleSelectVehiclePreset(e.target.value)}
+                >
+                  {VEHICLE_REGISTRY.map((v) => (
+                    <option key={v.vehicle_id} value={v.vehicle_id}>
+                      {v.vehicle_id} (UV {v.uv_template_version})
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom ID...</option>
+                </select>
               </label>
+              {customVehicleMode && (
+                <label className="field-label">
+                  Custom Vehicle ID
+                  <input
+                    type="text"
+                    value={vehicleId}
+                    onChange={(e) => setVehicleId(e.target.value)}
+                  />
+                </label>
+              )}
               <label className="field-label">
                 Livery Slot
-                <input
-                  type="text"
-                  value={liverySlot}
-                  onChange={(e) => setLiverySlot(e.target.value)}
-                />
+                {activeVehicleProfile && !customVehicleMode ? (
+                  <select
+                    value={liverySlot}
+                    onChange={(e) => setLiverySlot(e.target.value)}
+                  >
+                    {activeVehicleProfile.supported_slots.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={liverySlot}
+                    onChange={(e) => setLiverySlot(e.target.value)}
+                  />
+                )}
               </label>
               <label className="field-label">
                 Bake Resolution
