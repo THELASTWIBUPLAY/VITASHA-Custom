@@ -282,37 +282,43 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       (gltf) => {
         if (cancelled || !modelRootRef.current) return;
         const model = gltf.scene;
-        const candidates: Array<{ mesh: THREE.Mesh; vertexCount: number; hasOwnMap: boolean }> = [];
+        const candidates: Array<{
+          mesh: THREE.Mesh;
+          vertexCount: number;
+          span: number;
+          hasOwnMap: boolean;
+        }> = [];
         model.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             const posAttr = mesh.geometry?.attributes?.position;
             const uvAttr = mesh.geometry?.attributes?.uv;
             if (!posAttr || !uvAttr) return;
+            mesh.geometry.computeBoundingBox();
+            const bbSize = new THREE.Vector3();
+            mesh.geometry.boundingBox?.getSize(bbSize);
+            const span = bbSize.length();
             const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
             const hasOwnMap = Boolean((mat as THREE.MeshStandardMaterial | undefined)?.map);
-            candidates.push({ mesh, vertexCount: posAttr.count, hasOwnMap });
+            candidates.push({ mesh, vertexCount: posAttr.count, span, hasOwnMap });
           }
         });
 
-        // Target body shell meshes only: skip wheel/sub-drawable nodes (_1.._8) when _0 exists,
-        // and skip meshes that already carry their own embedded glTF texture (tires, lights, glass).
-        const hasMainBody = candidates.some((c) => /_0(_skinned)?/i.test(c.mesh.name));
-        const bodyTargets = candidates.filter((c) => {
-          if (c.hasOwnMap) return false;
-          if (hasMainBody && /_[1-9]\d*(_\d+)?$/i.test(c.mesh.name)) return false;
-          if (/(wheel|tire|rim|glass|window|light|mirror|interior|seat)/i.test(c.mesh.name)) {
-            return false;
-          }
-          return true;
-        });
-
-        const maxBodyVerts = bodyTargets.reduce((m, c) => Math.max(m, c.vertexCount), 0);
+        // Target dominant exterior body shell(s) geometrically:
+        // wheels, tires, lights, mirrors, and small interior pieces have much smaller bounding spans or vertex counts.
+        const untextured = candidates.filter((c) => !c.hasOwnMap);
+        const maxGeomSpan = untextured.reduce((m, c) => Math.max(m, c.span), 0);
+        const maxVerts = untextured.reduce((m, c) => Math.max(m, c.vertexCount), 0);
         const appliedTargets = new Set<THREE.Mesh>();
 
-        for (const c of bodyTargets) {
-          // If there's a dominant exterior body shell (e.g. 3903 verts vs 357-vert interior), skip small parts
-          if (bodyTargets.length > 1 && maxBodyVerts >= 1000 && c.vertexCount < maxBodyVerts * 0.25) {
+        for (const c of untextured) {
+          const isSmallPart =
+            untextured.length > 1 &&
+            (c.span < maxGeomSpan * 0.55 || (maxVerts >= 1000 && c.vertexCount < maxVerts * 0.25));
+          const isNamedNonBody = /(wheel|tire|rim|glass|window|light|mirror|interior|seat)/i.test(
+            c.mesh.name
+          );
+          if (isSmallPart || (untextured.length > 1 && isNamedNonBody)) {
             continue;
           }
           c.mesh.material = liveryMat;
@@ -320,12 +326,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
 
         // Fallback if heuristic filtered everything out on a generic custom GLB
-        if (appliedTargets.size === 0) {
-          for (const c of candidates) {
-            if (!c.hasOwnMap) {
-              c.mesh.material = liveryMat;
-              appliedTargets.add(c.mesh);
-            }
+        if (appliedTargets.size === 0 && untextured.length > 0) {
+          const biggest = [...untextured].sort((a, b) => b.vertexCount - a.vertexCount)[0];
+          if (biggest) {
+            biggest.mesh.material = liveryMat;
+            appliedTargets.add(biggest.mesh);
           }
         }
 
@@ -335,9 +340,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const stdMat = (Array.isArray(c.mesh.material)
             ? c.mesh.material[0]
             : c.mesh.material) as THREE.MeshStandardMaterial | undefined;
-          if (stdMat && stdMat.isMeshStandardMaterial && stdMat.color.getHex() === 0xffffff) {
-            stdMat.color.setHex(0x272c36);
-            stdMat.roughness = 0.75;
+          if (stdMat && stdMat.isMeshStandardMaterial) {
+            if (stdMat.color.getHex() === 0xffffff) {
+              stdMat.color.setHex(0x1f242d);
+            }
+            stdMat.roughness = 0.78;
             stdMat.needsUpdate = true;
           }
         }
