@@ -70,6 +70,16 @@ npm run importer -- revert ./mock_mods/vodka
 npm run importer -- revert ./mock_mods/vodka/.itasha_backups/<backup_id>/backup_meta.json
 ```
 
+### 4. Konversi Post-Export ke DDS / DX10
+
+```bash
+# Built-in RGBA8_SRGB DDS packaging (tanpa tool eksternal)
+npm run importer -- convert-dds tests/fixtures/export-valid --out ./dds_out
+
+# Atau delegasikan kompresi BC7_SRGB ke texconv lokal milik user
+npm run importer -- convert-dds tests/fixtures/export-valid --out ./dds_out --format BC7_SRGB --texconv C:\tools\texconv.exe
+```
+
 ---
 
 ## Menjalankan Studio UI

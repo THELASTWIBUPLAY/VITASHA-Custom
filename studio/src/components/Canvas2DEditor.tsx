@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { RecipeDocument, RecipeLayer } from "../../../core/schema/types.js";
+import type { RecipeDocument, RecipeLayer, UvZone } from "../../../core/schema/types.js";
 import { renderRecipeTo2dCanvas } from "../engine/baker.js";
+import type { UvZoneRect } from "../engine/uvZones.js";
 
 interface Canvas2DEditorProps {
   recipe: RecipeDocument;
@@ -8,6 +9,9 @@ interface Canvas2DEditorProps {
   selectedLayerId: string | null;
   showUvOverlay: boolean;
   showBleedMargin: boolean;
+  zones?: Record<UvZone, UvZoneRect>;
+  uvWireframeImage?: CanvasImageSource | null;
+  uvWireframeOpacity?: number;
   onSelectLayer: (id: string) => void;
   onMoveLayer: (id: string, x: number, y: number) => void;
 }
@@ -18,6 +22,9 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
   selectedLayerId,
   showUvOverlay,
   showBleedMargin,
+  zones,
+  uvWireframeImage,
+  uvWireframeOpacity,
   onSelectLayer,
   onMoveLayer,
 }) => {
@@ -36,9 +43,21 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
         showUvOverlay,
         showBleedMargin,
         selectedLayerId,
+        zones,
+        uvWireframeImage,
+        uvWireframeOpacity,
       }
     );
-  }, [recipe, imagesByAssetRef, selectedLayerId, showUvOverlay, showBleedMargin]);
+  }, [
+    recipe,
+    imagesByAssetRef,
+    selectedLayerId,
+    showUvOverlay,
+    showBleedMargin,
+    zones,
+    uvWireframeImage,
+    uvWireframeOpacity,
+  ]);
 
   function getNormalizedPointer(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const rect = e.currentTarget.getBoundingClientRect();

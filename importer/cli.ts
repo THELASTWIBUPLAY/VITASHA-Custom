@@ -2,6 +2,7 @@
 import { SUPPORTED_GAME_BUILD, SUPPORTED_RUNNERS, type RunnerKind } from "../core/schema/types.js";
 import { VEHICLE_REGISTRY } from "../core/schema/vehicles.js";
 import { validateExportPackage, validatePresetDirectory } from "../core/schema/validator.node.js";
+import { convertExportPackageToDds, type DdsDxgiFormat } from "../core/converter/index.js";
 import { importExportPackage, listBackups, listRunnerAdapters, revertBackup } from "./index.js";
 
 function printHelp() {
@@ -30,6 +31,11 @@ Commands:
 
   vehicles                List registered reference vehicle profiles and livery slots
   runners                 List supported runner layouts (VODKA / larp)
+  convert-dds <exportDir> Convert validated PNG export textures to DDS/DX10
+    --out <dir>           Output directory for DDS files (required)
+    --format <fmt>        RGBA8_SRGB (built-in) or BC7_SRGB / BC7_UNORM / BC3_SRGB (with --texconv)
+    --texconv <path>      Optional path to local texconv binary for BC7/BC3 compression
+    --json                Emit machine-readable JSON output
   validate-preset <dir>   Validate unpacked preset directory (manifest + recipe + checksums)
   validate-export <dir>   Validate export package (mod_manifest + PNG dimensions + checksums)
 `);
@@ -209,6 +215,34 @@ async function main() {
       }
     }
     process.exit(0);
+  }
+
+  if (cmd === "convert-dds") {
+    const exportDir = args[1];
+    const outDir = getFlagValue(args, "--out");
+    if (!exportDir || !outDir) {
+      console.error("convert-dds requires <exportDir> and --out <dir>.");
+      process.exit(2);
+    }
+    const format = getFlagValue(args, "--format") as DdsDxgiFormat | undefined;
+    const texconvPath = getFlagValue(args, "--texconv");
+    const res = await convertExportPackageToDds({
+      exportDir,
+      outDir,
+      format,
+      texconvPath,
+    });
+    if (jsonMode) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(`DDS convert ok: ${res.ok}`);
+      for (const err of res.errors) console.error(`  [ERROR] ${err}`);
+      for (const c of res.converted) {
+        console.log(`  ${c.outputDds} (${c.width}x${c.height}, ${c.format}) ${c.sha256}`);
+      }
+      if (res.ddsManifestPath) console.log(`  Manifest: ${res.ddsManifestPath}`);
+    }
+    process.exit(res.ok ? 0 : 1);
   }
 
   console.error(`Unknown command '${cmd}'. Run with --help for usage.`);

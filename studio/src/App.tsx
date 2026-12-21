@@ -37,7 +37,8 @@ import { Viewport3D } from "./components/Viewport3D.js";
 import { ByokPanel } from "./components/ByokPanel.js";
 import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
 import { buildPresetAndExportPackages } from "./engine/exporter.js";
-import { getSymmetricPartnerZone, REFERENCE_UV_ZONES } from "./engine/uvZones.js";
+import { getSymmetricPartnerZone, REFERENCE_UV_ZONES, type UvZoneRect } from "./engine/uvZones.js";
+import { parseUvZonesConfig } from "./engine/uvTemplateLoader.js";
 
 function createDefaultStarterPngBytes(): Uint8Array {
   const w = 256;
@@ -182,6 +183,14 @@ export const App: React.FC = () => {
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [busyExport, setBusyExport] = useState(false);
 
+  // Local bring-your-own UV template & 3D mesh (zero original game assets in repo)
+  const [customZones, setCustomZones] = useState<Record<UvZone, UvZoneRect>>(REFERENCE_UV_ZONES);
+  const [uvWireframeImg, setUvWireframeImg] = useState<CanvasImageSource | null>(null);
+  const [uvWireframeOpacity, setUvWireframeOpacity] = useState(0.45);
+  const [customGlbBytes, setCustomGlbBytes] = useState<Uint8Array | null>(null);
+  const [flipGlbUvY, setFlipGlbUvY] = useState(false);
+  const [templateLabel, setTemplateLabel] = useState("Built-in Reference Coupe");
+
   // Offscreen canvas used as live 3D texture source (1024x1024 preview)
   const preview3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [textureRevision, setTextureRevision] = useState(0);
@@ -224,10 +233,11 @@ export const App: React.FC = () => {
         showUvOverlay: false,
         showBleedMargin,
         selectedLayerId: null,
+        zones: customZones,
       }
     );
     setTextureRevision((r) => r + 1);
-  }, [recipe, imagesByRef, showBleedMargin]);
+  }, [recipe, imagesByRef, showBleedMargin, customZones]);
 
   const selectedLayer = useMemo(
     () => recipe.layers.find((l) => l.id === selectedLayerId) ?? null,
@@ -528,6 +538,59 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleLoadUvZonesJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = parseUvZonesConfig(JSON.parse(await file.text()));
+      setCustomZones(parsed.zones);
+      if (parsed.vehicleId) setVehicleId(parsed.vehicleId);
+      if (parsed.uvTemplateVersion) setUvTemplateVersion(parsed.uvTemplateVersion);
+      setTemplateLabel(`${file.name} (${parsed.loadedZoneCount} zones)`);
+      setExportStatus(`Loaded UV zones from ${file.name} (${parsed.loadedZoneCount} zones).`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLoadUvWireframe = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const img = await bytesToHtmlImage(bytes, file.type || "image/png");
+      setUvWireframeImg(img);
+      setShowUvOverlay(true);
+      setExportStatus(`Loaded local UV wireframe '${file.name}'.`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLoadCustomGlb = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      setCustomGlbBytes(bytes);
+      setTemplateLabel(`GLB: ${file.name}`);
+      setExportStatus(`Loaded local 3D mesh '${file.name}' into Viewport 3D.`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleResetLocalTemplates = () => {
+    setCustomZones(REFERENCE_UV_ZONES);
+    setUvWireframeImg(null);
+    setCustomGlbBytes(null);
+    setTemplateLabel("Built-in Reference Coupe");
+    setExportStatus("Reset UV template & 3D mesh to synthetic reference coupe.");
+  };
+
   return (
     <div className="studio-shell">
       <header className="studio-topbar">
@@ -720,6 +783,63 @@ export const App: React.FC = () => {
 
           <div className="panel-section">
             <div className="panel-title-row">
+              <span className="panel-title">Local UV & 3D Mesh (BYO)</span>
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={handleResetLocalTemplates}
+              >
+                Reset
+              </button>
+            </div>
+            <p className="muted-note">
+              Active: <strong>{templateLabel}</strong>
+            </p>
+            <div className="btn-row" style={{ flexWrap: "wrap" }}>
+              <label className="btn-secondary small file-btn">
+                <Upload size={12} /> UV JSON
+                <input type="file" accept=".json,application/json" onChange={handleLoadUvZonesJson} />
+              </label>
+              <label className="btn-secondary small file-btn">
+                <Upload size={12} /> UV PNG
+                <input
+                  type="file"
+                  accept=".png,.svg,image/png,image/svg+xml"
+                  onChange={handleLoadUvWireframe}
+                />
+              </label>
+              <label className="btn-secondary small file-btn">
+                <Box size={12} /> Mesh .glb
+                <input type="file" accept=".glb,.gltf" onChange={handleLoadCustomGlb} />
+              </label>
+            </div>
+            {uvWireframeImg && (
+              <label className="field-label">
+                Wireframe Opacity ({Math.round(uvWireframeOpacity * 100)}%)
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={uvWireframeOpacity}
+                  onChange={(e) => setUvWireframeOpacity(Number(e.target.value))}
+                />
+              </label>
+            )}
+            {customGlbBytes && (
+              <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+                <input
+                  type="checkbox"
+                  checked={flipGlbUvY}
+                  onChange={(e) => setFlipGlbUvY(e.target.checked)}
+                />
+                Flip Texture Y (glTF UV toggle)
+              </label>
+            )}
+          </div>
+
+          <div className="panel-section">
+            <div className="panel-title-row">
               <span className="panel-title">
                 <Layers size={15} /> Layers ({recipe.layers.length})
               </span>
@@ -841,6 +961,9 @@ export const App: React.FC = () => {
                 selectedLayerId={selectedLayerId}
                 showUvOverlay={showUvOverlay}
                 showBleedMargin={showBleedMargin}
+                zones={customZones}
+                uvWireframeImage={uvWireframeImg}
+                uvWireframeOpacity={uvWireframeOpacity}
                 onSelectLayer={setSelectedLayerId}
                 onMoveLayer={(id, x, y) =>
                   updateLayer(id, (l) => ({
@@ -855,6 +978,10 @@ export const App: React.FC = () => {
                 sourceCanvas={preview3dCanvasRef.current}
                 revision={textureRevision}
                 wireframe={wireframe3d}
+                zones={customZones}
+                customGlbBytes={customGlbBytes}
+                flipTextureY={customGlbBytes ? flipGlbUvY : true}
+                onMeshLoadError={(msg) => setExportStatus(`GLB load error: ${msg}`)}
               />
             )}
           </div>

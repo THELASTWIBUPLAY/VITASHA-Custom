@@ -1,10 +1,18 @@
-import type { BlendMode, RecipeDocument, RecipeLayer, TextureResolution } from "../../../core/schema/types.js";
-import { computeLayerPlacements, REFERENCE_UV_ZONES, type LayerDrawPlacement } from "./uvZones.js";
+import type { BlendMode, RecipeDocument, RecipeLayer, TextureResolution, UvZone } from "../../../core/schema/types.js";
+import {
+  computeLayerPlacements,
+  REFERENCE_UV_ZONES,
+  type LayerDrawPlacement,
+  type UvZoneRect,
+} from "./uvZones.js";
 
 export interface BakeOptions {
   showUvOverlay?: boolean;
   showBleedMargin?: boolean;
   selectedLayerId?: string | null;
+  zones?: Record<UvZone, UvZoneRect>;
+  uvWireframeImage?: CanvasImageSource | null;
+  uvWireframeOpacity?: number;
 }
 
 export function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
@@ -80,6 +88,7 @@ export function renderRecipeTo2dCanvas(
 
   const w = resolution.width;
   const h = resolution.height;
+  const activeZones = options.zones ?? REFERENCE_UV_ZONES;
   ctx.clearRect(0, 0, w, h);
 
   // Base canvas background
@@ -90,16 +99,24 @@ export function renderRecipeTo2dCanvas(
   for (const layer of recipe.layers) {
     if (!layer.visible) continue;
     const img = layer.asset_ref ? imagesByAssetRef.get(layer.asset_ref) : undefined;
-    const placements = computeLayerPlacements(layer, REFERENCE_UV_ZONES);
+    const placements = computeLayerPlacements(layer, activeZones);
     for (const p of placements) {
       drawPlacement(ctx, layer, p, img, w, h);
     }
   }
 
+  // Optional local UV wireframe image overlay (editor only, off during final bake)
+  if (options.uvWireframeImage && options.showUvOverlay) {
+    ctx.save();
+    ctx.globalAlpha = options.uvWireframeOpacity ?? 0.45;
+    ctx.drawImage(options.uvWireframeImage, 0, 0, w, h);
+    ctx.restore();
+  }
+
   // Optional UV & Bleed Margin overlay (editor/3D seam check only, off during final bake)
   if (options.showUvOverlay || options.showBleedMargin) {
     const bleed = recipe.canvas.bleed_margin;
-    for (const zone of Object.values(REFERENCE_UV_ZONES)) {
+    for (const zone of Object.values(activeZones)) {
       if (zone.id === "full_uv") continue;
       const zx = zone.x * w;
       const zy = zone.y * h;
@@ -136,7 +153,7 @@ export function renderRecipeTo2dCanvas(
   if (options.selectedLayerId) {
     const selected = recipe.layers.find((l) => l.id === options.selectedLayerId);
     if (selected) {
-      const [primary] = computeLayerPlacements(selected, REFERENCE_UV_ZONES);
+      const [primary] = computeLayerPlacements(selected, activeZones);
       if (primary) {
         ctx.save();
         ctx.translate(primary.x * w, primary.y * h);

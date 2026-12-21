@@ -1,24 +1,32 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { REFERENCE_UV_ZONES } from "../engine/uvZones.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { REFERENCE_UV_ZONES, type UvZoneRect } from "../engine/uvZones.js";
 import type { UvZone } from "../../../core/schema/types.js";
 
 interface Viewport3DProps {
   sourceCanvas: HTMLCanvasElement | null;
   revision: number;
   wireframe: boolean;
+  zones?: Record<UvZone, UvZoneRect>;
+  customGlbBytes?: Uint8Array | null;
+  flipTextureY?: boolean;
+  onMeshLoadError?: (message: string) => void;
 }
 
 /**
  * Remaps a BoxGeometry's UV coordinates so all faces map cleanly into the target UV zone rectangle.
  */
-function mapBoxUvToZone(geometry: THREE.BoxGeometry, zoneId: UvZone) {
-  const zone = REFERENCE_UV_ZONES[zoneId];
+function mapBoxUvToZone(
+  geometry: THREE.BoxGeometry,
+  zoneId: UvZone,
+  zones: Record<UvZone, UvZoneRect>
+) {
+  const zone = zones[zoneId];
   const uvAttr = geometry.attributes.uv as THREE.BufferAttribute;
   const uMin = zone.x;
   const uMax = zone.x + zone.width;
-  // Canvas Y=0 is top; Three.js CanvasTexture flipY=true maps V=1 to top
   const vMax = 1 - zone.y;
   const vMin = 1 - (zone.y + zone.height);
 
@@ -30,10 +38,12 @@ function mapBoxUvToZone(geometry: THREE.BoxGeometry, zoneId: UvZone) {
   uvAttr.needsUpdate = true;
 }
 
-function buildReferenceCoupeGroup(liveryMaterial: THREE.MeshStandardMaterial): THREE.Group {
+function buildReferenceCoupeGroup(
+  liveryMaterial: THREE.MeshStandardMaterial,
+  zones: Record<UvZone, UvZoneRect>
+): THREE.Group {
   const car = new THREE.Group();
 
-  // Chassis base (dark carbon underbody)
   const underbodyMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
     roughness: 0.7,
@@ -60,65 +70,57 @@ function buildReferenceCoupeGroup(liveryMaterial: THREE.MeshStandardMaterial): T
   chassis.position.set(0, 0.36, 0);
   car.add(chassis);
 
-  // Body Left & Body Right side panels
   const leftGeo = new THREE.BoxGeometry(0.14, 0.54, 3.3);
-  mapBoxUvToZone(leftGeo, "body_left");
+  mapBoxUvToZone(leftGeo, "body_left", zones);
   const leftPanel = new THREE.Mesh(leftGeo, liveryMaterial);
   leftPanel.position.set(-0.88, 0.62, 0.05);
   car.add(leftPanel);
 
   const rightGeo = new THREE.BoxGeometry(0.14, 0.54, 3.3);
-  mapBoxUvToZone(rightGeo, "body_right");
+  mapBoxUvToZone(rightGeo, "body_right", zones);
   const rightPanel = new THREE.Mesh(rightGeo, liveryMaterial);
   rightPanel.position.set(0.88, 0.62, 0.05);
   car.add(rightPanel);
 
-  // Hood (sloped slightly forward)
   const hoodGeo = new THREE.BoxGeometry(1.66, 0.12, 1.35);
-  mapBoxUvToZone(hoodGeo, "hood");
+  mapBoxUvToZone(hoodGeo, "hood", zones);
   const hood = new THREE.Mesh(hoodGeo, liveryMaterial);
   hood.position.set(0, 0.85, 1.15);
   hood.rotation.x = 0.08;
   car.add(hood);
 
-  // Cabin glass shell
   const cabinGeo = new THREE.BoxGeometry(1.42, 0.42, 1.65);
   const cabin = new THREE.Mesh(cabinGeo, glassMat);
   cabin.position.set(0, 1.07, -0.22);
   car.add(cabin);
 
-  // Roof
   const roofGeo = new THREE.BoxGeometry(1.46, 0.08, 1.25);
-  mapBoxUvToZone(roofGeo, "roof");
+  mapBoxUvToZone(roofGeo, "roof", zones);
   const roof = new THREE.Mesh(roofGeo, liveryMaterial);
   roof.position.set(0, 1.3, -0.24);
   car.add(roof);
 
-  // Trunk
   const trunkGeo = new THREE.BoxGeometry(1.64, 0.14, 0.82);
-  mapBoxUvToZone(trunkGeo, "trunk");
+  mapBoxUvToZone(trunkGeo, "trunk", zones);
   const trunk = new THREE.Mesh(trunkGeo, liveryMaterial);
   trunk.position.set(0, 0.89, -1.48);
   trunk.rotation.x = -0.05;
   car.add(trunk);
 
-  // Front Bumper
   const frontGeo = new THREE.BoxGeometry(1.8, 0.34, 0.28);
-  mapBoxUvToZone(frontGeo, "front_bumper");
+  mapBoxUvToZone(frontGeo, "front_bumper", zones);
   const frontBumper = new THREE.Mesh(frontGeo, liveryMaterial);
   frontBumper.position.set(0, 0.5, 1.98);
   car.add(frontBumper);
 
-  // Rear Bumper
   const rearGeo = new THREE.BoxGeometry(1.8, 0.36, 0.26);
-  mapBoxUvToZone(rearGeo, "rear_bumper");
+  mapBoxUvToZone(rearGeo, "rear_bumper", zones);
   const rearBumper = new THREE.Mesh(rearGeo, liveryMaterial);
   rearBumper.position.set(0, 0.52, -1.98);
   car.add(rearBumper);
 
-  // Spoiler wing + struts
   const spoilerGeo = new THREE.BoxGeometry(1.62, 0.06, 0.32);
-  mapBoxUvToZone(spoilerGeo, "spoiler");
+  mapBoxUvToZone(spoilerGeo, "spoiler", zones);
   const spoiler = new THREE.Mesh(spoilerGeo, liveryMaterial);
   spoiler.position.set(0, 1.15, -1.86);
   car.add(spoiler);
@@ -130,7 +132,6 @@ function buildReferenceCoupeGroup(liveryMaterial: THREE.MeshStandardMaterial): T
     car.add(strut);
   }
 
-  // 4 Wheels
   const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 24);
   wheelGeo.rotateZ(Math.PI / 2);
   const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.25, 16);
@@ -158,8 +159,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   sourceCanvas,
   revision,
   wireframe,
+  zones,
+  customGlbBytes,
+  flipTextureY,
+  onMeshLoadError,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const modelRootRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const textureRef = useRef<THREE.CanvasTexture | null>(null);
 
@@ -169,6 +176,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0f19);
+    sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -188,7 +196,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     controls.enableDamping = true;
     controls.target.set(0, 0.65, 0);
 
-    // Studio lighting
     scene.add(new THREE.AmbientLight(0xffffff, 0.85));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
     keyLight.position.set(5, 8, 6);
@@ -208,8 +215,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     });
     materialRef.current = liveryMat;
 
-    const coupe = buildReferenceCoupeGroup(liveryMat);
-    scene.add(coupe);
+    const root = new THREE.Group();
+    scene.add(root);
+    modelRootRef.current = root;
 
     let rafId = 0;
     const animate = () => {
@@ -242,6 +250,65 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
   }, []);
 
+  // Swap between procedural reference coupe and user's local GLB/GLTF mesh
+  useEffect(() => {
+    const root = modelRootRef.current;
+    const liveryMat = materialRef.current;
+    if (!root || !liveryMat) return;
+
+    while (root.children.length > 0) {
+      const child = root.children[0];
+      if (child) root.remove(child);
+    }
+
+    if (!customGlbBytes) {
+      const coupe = buildReferenceCoupeGroup(liveryMat, zones ?? REFERENCE_UV_ZONES);
+      root.add(coupe);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new GLTFLoader();
+    const copy = new Uint8Array(customGlbBytes.byteLength);
+    copy.set(customGlbBytes);
+
+    loader.parse(
+      copy.buffer,
+      "",
+      (gltf) => {
+        if (cancelled || !modelRootRef.current) return;
+        const model = gltf.scene;
+        model.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.geometry?.attributes?.uv) {
+              mesh.material = liveryMat;
+            }
+          }
+        });
+
+        // Auto-normalize bounding box to ~4.0m longest horizontal span on grid y=0
+        const box = new THREE.Box3().setFromObject(model);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxSpan = Math.max(size.x, size.y, size.z, 0.001);
+        const scale = 4.0 / maxSpan;
+        model.scale.setScalar(scale);
+        model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        modelRootRef.current.add(model);
+      },
+      (err) => {
+        onMeshLoadError?.(err instanceof Error ? err.message : String(err));
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customGlbBytes, zones, onMeshLoadError]);
+
   useEffect(() => {
     if (materialRef.current) {
       materialRef.current.wireframe = wireframe;
@@ -251,24 +318,31 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
   useEffect(() => {
     if (!sourceCanvas || !materialRef.current) return;
+    const desiredFlipY = flipTextureY ?? !customGlbBytes;
+
     if (!textureRef.current || textureRef.current.image !== sourceCanvas) {
       textureRef.current?.dispose();
       const tex = new THREE.CanvasTexture(sourceCanvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = desiredFlipY;
       tex.anisotropy = 4;
       textureRef.current = tex;
       materialRef.current.map = tex;
       materialRef.current.needsUpdate = true;
     } else {
+      if (textureRef.current.flipY !== desiredFlipY) {
+        textureRef.current.flipY = desiredFlipY;
+      }
       textureRef.current.needsUpdate = true;
     }
-  }, [sourceCanvas, revision]);
+  }, [sourceCanvas, revision, customGlbBytes, flipTextureY]);
 
   return (
     <div className="viewport-3d-wrapper">
       <div ref={containerRef} className="viewport-3d-canvas" />
       <div className="viewport-3d-hint">
-        Drag to orbit · Scroll to zoom · Synthetic Reference Coupe UV
+        Drag to orbit · Scroll to zoom ·{" "}
+        {customGlbBytes ? "Custom Local GLB Mesh" : "Synthetic Reference Coupe UV"}
       </div>
     </div>
   );
