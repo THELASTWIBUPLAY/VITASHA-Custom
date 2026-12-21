@@ -258,12 +258,33 @@ export const App: React.FC = () => {
     if (!file) return;
 
     const rawBytes = new Uint8Array(await file.arrayBuffer());
-    const safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
-    const assetRef = `assets/${Date.now()}_${safeName}`;
     const img = await bytesToHtmlImage(rawBytes, file.type || "image/png");
-    const sha = await sha256Bytes(rawBytes);
 
-    setAssetsBytes((prev) => new Map(prev).set(assetRef, rawBytes));
+    // Normalize non-PNG uploads (e.g. JPEG/WebP) to lossless PNG so BYOK & exporter always get valid PNGs
+    const isPngSig =
+      rawBytes.length >= 8 &&
+      rawBytes[0] === 0x89 &&
+      rawBytes[1] === 0x50 &&
+      rawBytes[2] === 0x4e &&
+      rawBytes[3] === 0x47;
+    let finalBytes: Uint8Array = rawBytes;
+    let safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, "_");
+    if (!isPngSig && !file.name.toLowerCase().endsWith(".svg")) {
+      const convCanvas = document.createElement("canvas");
+      convCanvas.width = Math.max(1, img.naturalWidth || img.width);
+      convCanvas.height = Math.max(1, img.naturalHeight || img.height);
+      const cctx = convCanvas.getContext("2d");
+      if (cctx) {
+        cctx.drawImage(img, 0, 0);
+        finalBytes = await canvasToPngBytes(convCanvas);
+        safeName = safeName.replace(/\.[^.]+$/, "") + ".png";
+      }
+    }
+
+    const assetRef = `assets/${Date.now()}_${safeName}`;
+    const sha = await sha256Bytes(finalBytes);
+
+    setAssetsBytes((prev) => new Map(prev).set(assetRef, finalBytes));
     setImagesByRef((prev) => new Map(prev).set(assetRef, img));
 
     const newId = `layer_${Date.now().toString(36)}`;

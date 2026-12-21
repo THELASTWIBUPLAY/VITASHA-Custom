@@ -282,14 +282,66 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       (gltf) => {
         if (cancelled || !modelRootRef.current) return;
         const model = gltf.scene;
+        const candidates: Array<{ mesh: THREE.Mesh; vertexCount: number; hasOwnMap: boolean }> = [];
         model.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
-            if (mesh.geometry?.attributes?.uv) {
-              mesh.material = liveryMat;
-            }
+            const posAttr = mesh.geometry?.attributes?.position;
+            const uvAttr = mesh.geometry?.attributes?.uv;
+            if (!posAttr || !uvAttr) return;
+            const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+            const hasOwnMap = Boolean((mat as THREE.MeshStandardMaterial | undefined)?.map);
+            candidates.push({ mesh, vertexCount: posAttr.count, hasOwnMap });
           }
         });
+
+        // Target body shell meshes only: skip wheel/sub-drawable nodes (_1.._8) when _0 exists,
+        // and skip meshes that already carry their own embedded glTF texture (tires, lights, glass).
+        const hasMainBody = candidates.some((c) => /_0(_skinned)?/i.test(c.mesh.name));
+        const bodyTargets = candidates.filter((c) => {
+          if (c.hasOwnMap) return false;
+          if (hasMainBody && /_[1-9]\d*(_\d+)?$/i.test(c.mesh.name)) return false;
+          if (/(wheel|tire|rim|glass|window|light|mirror|interior|seat)/i.test(c.mesh.name)) {
+            return false;
+          }
+          return true;
+        });
+
+        const maxBodyVerts = bodyTargets.reduce((m, c) => Math.max(m, c.vertexCount), 0);
+        const appliedTargets = new Set<THREE.Mesh>();
+
+        for (const c of bodyTargets) {
+          // If there's a dominant exterior body shell (e.g. 3903 verts vs 357-vert interior), skip small parts
+          if (bodyTargets.length > 1 && maxBodyVerts >= 1000 && c.vertexCount < maxBodyVerts * 0.25) {
+            continue;
+          }
+          c.mesh.material = liveryMat;
+          appliedTargets.add(c.mesh);
+        }
+
+        // Fallback if heuristic filtered everything out on a generic custom GLB
+        if (appliedTargets.size === 0) {
+          for (const c of candidates) {
+            if (!c.hasOwnMap) {
+              c.mesh.material = liveryMat;
+              appliedTargets.add(c.mesh);
+            }
+          }
+        }
+
+        // Tone down untextured wheel/chassis materials that default to pure white in glTF exports
+        for (const c of candidates) {
+          if (appliedTargets.has(c.mesh) || c.hasOwnMap) continue;
+          const stdMat = (Array.isArray(c.mesh.material)
+            ? c.mesh.material[0]
+            : c.mesh.material) as THREE.MeshStandardMaterial | undefined;
+          if (stdMat && stdMat.isMeshStandardMaterial && stdMat.color.getHex() === 0xffffff) {
+            stdMat.color.setHex(0x272c36);
+            stdMat.roughness = 0.75;
+            stdMat.needsUpdate = true;
+          }
+        }
+
         liveryMat.needsUpdate = true;
 
         // Auto-normalize bounding box to ~4.0m longest horizontal span on grid y=0
