@@ -95,6 +95,14 @@ export function renderRecipeTo2dCanvas(
   ctx.fillStyle = recipe.canvas.background_color;
   ctx.fillRect(0, 0, w, h);
 
+  // Optional local UV wireframe/reference image underneath layers (editor only, off during final bake)
+  if (options.uvWireframeImage && options.showUvOverlay) {
+    ctx.save();
+    ctx.globalAlpha = options.uvWireframeOpacity ?? 0.45;
+    ctx.drawImage(options.uvWireframeImage, 0, 0, w, h);
+    ctx.restore();
+  }
+
   // Render layers in bottom-to-top order
   for (const layer of recipe.layers) {
     if (!layer.visible) continue;
@@ -103,14 +111,6 @@ export function renderRecipeTo2dCanvas(
     for (const p of placements) {
       drawPlacement(ctx, layer, p, img, w, h);
     }
-  }
-
-  // Optional local UV wireframe image overlay (editor only, off during final bake)
-  if (options.uvWireframeImage && options.showUvOverlay) {
-    ctx.save();
-    ctx.globalAlpha = options.uvWireframeOpacity ?? 0.45;
-    ctx.drawImage(options.uvWireframeImage, 0, 0, w, h);
-    ctx.restore();
   }
 
   // Optional UV & Bleed Margin overlay (editor/3D seam check only, off during final bake)

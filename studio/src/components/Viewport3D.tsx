@@ -169,6 +169,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const modelRootRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const textureRef = useRef<THREE.CanvasTexture | null>(null);
+  const onMeshLoadErrorRef = useRef(onMeshLoadError);
+  onMeshLoadErrorRef.current = onMeshLoadError;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -242,7 +244,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       resizeObs.disconnect();
       controls.dispose();
       textureRef.current?.dispose();
+      textureRef.current = null;
       liveryMat.dispose();
+      materialRef.current = null;
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -286,6 +290,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             }
           }
         });
+        liveryMat.needsUpdate = true;
 
         // Auto-normalize bounding box to ~4.0m longest horizontal span on grid y=0
         const box = new THREE.Box3().setFromObject(model);
@@ -300,14 +305,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         modelRootRef.current.add(model);
       },
       (err) => {
-        onMeshLoadError?.(err instanceof Error ? err.message : String(err));
+        onMeshLoadErrorRef.current?.(err instanceof Error ? err.message : String(err));
       }
     );
 
     return () => {
       cancelled = true;
     };
-  }, [customGlbBytes, zones, onMeshLoadError]);
+  }, [customGlbBytes, zones]);
 
   useEffect(() => {
     if (materialRef.current) {
@@ -326,12 +331,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.flipY = desiredFlipY;
       tex.anisotropy = 4;
+      tex.needsUpdate = true;
       textureRef.current = tex;
       materialRef.current.map = tex;
       materialRef.current.needsUpdate = true;
     } else {
       if (textureRef.current.flipY !== desiredFlipY) {
         textureRef.current.flipY = desiredFlipY;
+      }
+      if (materialRef.current.map !== textureRef.current) {
+        materialRef.current.map = textureRef.current;
+        materialRef.current.needsUpdate = true;
       }
       textureRef.current.needsUpdate = true;
     }
