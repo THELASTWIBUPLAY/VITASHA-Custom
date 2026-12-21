@@ -19,11 +19,37 @@ export interface MeshInspectSummary {
   planarProjectionApplied: boolean;
 }
 
+export interface ProjectedCarBounds {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  zMin: number;
+  zMax: number;
+  frontIsNegZ: boolean;
+  hoodEndZ: number;
+  trunkStartZ: number;
+  bonnetXRange: [number, number];
+  bonnetZRange: [number, number];
+  bootXRange: [number, number];
+  bootZRange: [number, number];
+  sideYRange: [number, number];
+  sideZRange: [number, number];
+  roofXRange: [number, number];
+  roofZRange: [number, number];
+  frontXRange: [number, number];
+  frontYRange: [number, number];
+  rearXRange: [number, number];
+  rearYRange: [number, number];
+}
+
 export interface ProcessMeshOptions {
   zones: Record<UvZone, UvZoneRect>;
   projectionMode: GlbUvProjectionMode;
   flipY: boolean;
   excludeChassisBone?: boolean;
+  /** Optional car-wide bounds shared across multiple GLB sub-primitives so doors/fenders align 1:1. */
+  sharedBounds?: ProjectedCarBounds;
 }
 
 interface TriData {
@@ -195,44 +221,276 @@ function writeZoneUvForTriangle(
   }
 }
 
-/**
- * Splits merged skinned/multi-part GLB body meshes into exterior livery body geometry vs
- * excluded wheels/lights/glass/underbody triangles, detects collapsed vicerpf paint UVs,
- * and optionally projects exterior body triangles cleanly onto normalized UV zones.
- */
-export function processBodyMeshGeometry(
-  mesh: THREE.Mesh,
-  options: ProcessMeshOptions
-): {
-  summary: MeshInspectSummary;
-  usedMultiMaterial: boolean;
-} {
+function computeGroupBoundsFromTris(
+  entries: Array<{ mesh: THREE.Mesh; tris: TriData[]; posAttr: THREE.BufferAttribute }>
+): ProjectedCarBounds {
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  let bonnetZSum = 0;
+  let bonnetCnt = 0;
+  let bootZSum = 0;
+  let bootCnt = 0;
+  let bonnetXMin = Infinity;
+  let bonnetXMax = -Infinity;
+  let bonnetZMin = Infinity;
+  let bonnetZMax = -Infinity;
+  let bootXMin = Infinity;
+  let bootXMax = -Infinity;
+  let bootZMin = Infinity;
+  let bootZMax = -Infinity;
+
+  for (const { tris, posAttr } of entries) {
+    for (const tri of tris) {
+      const isBonnetBone = /bonnet|hood/i.test(tri.primaryBone);
+      const isBootBone = /boot|trunk/i.test(tri.primaryBone);
+      for (const vi of [tri.a, tri.b, tri.c]) {
+        const x = posAttr.getX(vi);
+        const y = posAttr.getY(vi);
+        const z = posAttr.getZ(vi);
+        if (x < xMin) xMin = x;
+        if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y;
+        if (y > yMax) yMax = y;
+        if (z < zMin) zMin = z;
+        if (z > zMax) zMax = z;
+        if (isBonnetBone && tri.ny > 0.25) {
+          if (x < bonnetXMin) bonnetXMin = x;
+          if (x > bonnetXMax) bonnetXMax = x;
+          if (z < bonnetZMin) bonnetZMin = z;
+          if (z > bonnetZMax) bonnetZMax = z;
+        } else if (isBootBone && tri.ny > 0.25) {
+          if (x < bootXMin) bootXMin = x;
+          if (x > bootXMax) bootXMax = x;
+          if (z < bootZMin) bootZMin = z;
+          if (z > bootZMax) bootZMax = z;
+        }
+      }
+      if (isBonnetBone) {
+        bonnetZSum += tri.cz;
+        bonnetCnt++;
+      } else if (isBootBone) {
+        bootZSum += tri.cz;
+        bootCnt++;
+      }
+    }
+  }
+
+  if (!Number.isFinite(xMin)) {
+    return {
+      xMin: -1,
+      xMax: 1,
+      yMin: -1,
+      yMax: 1,
+      zMin: -2,
+      zMax: 2,
+      frontIsNegZ: true,
+      hoodEndZ: -0.5,
+      trunkStartZ: 0.9,
+      bonnetXRange: [-1, 1],
+      bonnetZRange: [-2, -0.5],
+      bootXRange: [-1, 1],
+      bootZRange: [0.9, 2],
+      sideYRange: [-1, 1],
+      sideZRange: [-2, 2],
+      roofXRange: [-1, 1],
+      roofZRange: [-0.5, 0.9],
+      frontXRange: [-1, 1],
+      frontYRange: [-1, 1],
+      rearXRange: [-1, 1],
+      rearYRange: [-1, 1],
+    };
+  }
+
+  const frontIsNegZ =
+    bonnetCnt > 0 && bootCnt > 0 ? bonnetZSum / bonnetCnt < bootZSum / bootCnt : true;
+  const zSpan = Math.max(0.001, zMax - zMin);
+  const hoodEndZ = Number.isFinite(bonnetZMax)
+    ? frontIsNegZ
+      ? bonnetZMax
+      : bonnetZMin
+    : frontIsNegZ
+      ? zMin + zSpan * 0.36
+      : zMax - zSpan * 0.36;
+  const trunkStartZ = Number.isFinite(bootZMin)
+    ? frontIsNegZ
+      ? bootZMin
+      : bootZMax
+    : frontIsNegZ
+      ? zMin + zSpan * 0.72
+      : zMax - zSpan * 0.72;
+
+  if (!Number.isFinite(bonnetXMin)) {
+    bonnetXMin = xMin;
+    bonnetXMax = xMax;
+    bonnetZMin = frontIsNegZ ? zMin : hoodEndZ;
+    bonnetZMax = frontIsNegZ ? hoodEndZ : zMax;
+  }
+  if (!Number.isFinite(bootXMin)) {
+    bootXMin = xMin;
+    bootXMax = xMax;
+    bootZMin = frontIsNegZ ? trunkStartZ : zMin;
+    bootZMax = frontIsNegZ ? zMax : trunkStartZ;
+  }
+
+  let sideYMin = Infinity;
+  let sideYMax = -Infinity;
+  let sideZMin = Infinity;
+  let sideZMax = -Infinity;
+  let roofXMin = Infinity;
+  let roofXMax = -Infinity;
+  let roofZMin = Infinity;
+  let roofZMax = -Infinity;
+  let frontXMin = Infinity;
+  let frontXMax = -Infinity;
+  let frontYMin = Infinity;
+  let frontYMax = -Infinity;
+  let rearXMin = Infinity;
+  let rearXMax = -Infinity;
+  let rearYMin = Infinity;
+  let rearYMax = -Infinity;
+
+  for (const { tris, posAttr } of entries) {
+    for (const tri of tris) {
+      const absX = Math.abs(tri.nx);
+      const absY = Math.abs(tri.ny);
+      const absZ = Math.abs(tri.nz);
+      const isBonnetTop = /bonnet|hood/i.test(tri.primaryBone) && tri.ny > 0.25;
+      const isBootTop = /boot|trunk/i.test(tri.primaryBone) && tri.ny > 0.25;
+      if (isBonnetTop || isBootTop) continue;
+
+      const isFrontBumperBone = /bumper_f/i.test(tri.primaryBone);
+      const isRearBumperBone = /bumper_r/i.test(tri.primaryBone);
+
+      if (isFrontBumperBone || isRearBumperBone) {
+        for (const vi of [tri.a, tri.b, tri.c]) {
+          const x = posAttr.getX(vi);
+          const y = posAttr.getY(vi);
+          if (isFrontBumperBone) {
+            if (x < frontXMin) frontXMin = x;
+            if (x > frontXMax) frontXMax = x;
+            if (y < frontYMin) frontYMin = y;
+            if (y > frontYMax) frontYMax = y;
+          } else {
+            if (x < rearXMin) rearXMin = x;
+            if (x > rearXMax) rearXMax = x;
+            if (y < rearYMin) rearYMin = y;
+            if (y > rearYMax) rearYMax = y;
+          }
+        }
+      } else if (absX >= absY && absX >= absZ) {
+        for (const vi of [tri.a, tri.b, tri.c]) {
+          const y = posAttr.getY(vi);
+          const z = posAttr.getZ(vi);
+          if (y < sideYMin) sideYMin = y;
+          if (y > sideYMax) sideYMax = y;
+          if (z < sideZMin) sideZMin = z;
+          if (z > sideZMax) sideZMax = z;
+        }
+      } else if (tri.ny > 0 && absY >= absZ) {
+        const inHood = frontIsNegZ ? tri.cz < hoodEndZ : tri.cz > hoodEndZ;
+        const inTrunk = frontIsNegZ ? tri.cz > trunkStartZ : tri.cz < trunkStartZ;
+        if (!inHood && !inTrunk) {
+          for (const vi of [tri.a, tri.b, tri.c]) {
+            const x = posAttr.getX(vi);
+            const z = posAttr.getZ(vi);
+            if (x < roofXMin) roofXMin = x;
+            if (x > roofXMax) roofXMax = x;
+            if (z < roofZMin) roofZMin = z;
+            if (z > roofZMax) roofZMax = z;
+          }
+        }
+      } else {
+        const isFront = frontIsNegZ ? tri.nz < 0 : tri.nz > 0;
+        for (const vi of [tri.a, tri.b, tri.c]) {
+          const x = posAttr.getX(vi);
+          const y = posAttr.getY(vi);
+          if (isFront) {
+            if (x < frontXMin) frontXMin = x;
+            if (x > frontXMax) frontXMax = x;
+            if (y < frontYMin) frontYMin = y;
+            if (y > frontYMax) frontYMax = y;
+          } else {
+            if (x < rearXMin) rearXMin = x;
+            if (x > rearXMax) rearXMax = x;
+            if (y < rearYMin) rearYMin = y;
+            if (y > rearYMax) rearYMax = y;
+          }
+        }
+      }
+    }
+  }
+
+  if (!Number.isFinite(sideYMin)) {
+    sideYMin = yMin;
+    sideYMax = yMax;
+    sideZMin = zMin;
+    sideZMax = zMax;
+  }
+  if (!Number.isFinite(roofXMin)) {
+    roofXMin = xMin;
+    roofXMax = xMax;
+    roofZMin = Math.min(hoodEndZ, trunkStartZ);
+    roofZMax = Math.max(hoodEndZ, trunkStartZ);
+  }
+  if (!Number.isFinite(frontYMin)) {
+    frontXMin = xMin;
+    frontXMax = xMax;
+    frontYMin = yMin;
+    frontYMax = yMax;
+  }
+  if (!Number.isFinite(rearYMin)) {
+    rearXMin = xMin;
+    rearXMax = xMax;
+    rearYMin = yMin;
+    rearYMax = yMax;
+  }
+
+  return {
+    xMin,
+    xMax,
+    yMin,
+    yMax,
+    zMin,
+    zMax,
+    frontIsNegZ,
+    hoodEndZ,
+    trunkStartZ,
+    bonnetXRange: [bonnetXMin, bonnetXMax],
+    bonnetZRange: [bonnetZMin, bonnetZMax],
+    bootXRange: [bootXMin, bootXMax],
+    bootZRange: [bootZMin, bootZMax],
+    sideYRange: [sideYMin, sideYMax],
+    sideZRange: [sideZMin, sideZMax],
+    roofXRange: [roofXMin, roofXMax],
+    roofZRange: [roofZMin, roofZMax],
+    frontXRange: [frontXMin, frontXMax],
+    frontYRange: [frontYMin, frontYMax],
+    rearXRange: [rearXMin, rearXMax],
+    rearYRange: [rearYMin, rearYMax],
+  };
+}
+
+function classifyBodyTriangles(mesh: THREE.Mesh, excludeChassisBone?: boolean) {
   const geometry = mesh.geometry;
   const posAttr = geometry.attributes.position as THREE.BufferAttribute | undefined;
   const uvAttr = geometry.attributes.uv as THREE.BufferAttribute | undefined;
+  const bodyTris: TriData[] = [];
+  const excludedTris: TriData[] = [];
+  let collapsedBodyTriangles = 0;
+
   if (!posAttr || !uvAttr) {
-    return {
-      summary: {
-        bodyTriangles: 0,
-        excludedTriangles: 0,
-        collapsedBodyTriangles: 0,
-        collapsedRatio: 0,
-        planarProjectionApplied: false,
-      },
-      usedMultiMaterial: false,
-    };
+    return { posAttr, uvAttr, bodyTris, excludedTris, collapsedBodyTriangles };
   }
 
   geometry.computeBoundingBox();
   const bb = geometry.boundingBox ?? new THREE.Box3();
   const underbodyMaxY = bb.min.y + (bb.max.y - bb.min.y) * 0.35;
-
   const indexAttr = geometry.getIndex();
   const triCount = Math.floor((indexAttr ? indexAttr.count : posAttr.count) / 3);
-
-  const bodyTris: TriData[] = [];
-  const excludedTris: TriData[] = [];
-  let collapsedBodyTriangles = 0;
 
   const p0 = new THREE.Vector3();
   const p1 = new THREE.Vector3();
@@ -258,8 +516,7 @@ export function processBodyMeshGeometry(
     const cz = (p0.z + p1.z + p2.z) / 3;
 
     const { primaryBone, hasAnyNonBodyBone } = resolveTrianglePrimaryBone(mesh, a, b, c);
-    const isExcludedChassis =
-      Boolean(options.excludeChassisBone) && /^chassis$/i.test(primaryBone);
+    const isExcludedChassis = Boolean(excludeChassisBone) && /^chassis$/i.test(primaryBone);
     const isUnderbody = n.y < -0.5 && cy < underbodyMaxY;
     const tri: TriData = {
       a,
@@ -284,6 +541,55 @@ export function processBodyMeshGeometry(
     }
   }
 
+  return { posAttr, uvAttr, bodyTris, excludedTris, collapsedBodyTriangles };
+}
+
+/**
+ * Computes car-wide projection bounds across all exterior body submeshes of a GLB vehicle
+ * so detached door/fender/trim primitives project into one continuous livery space.
+ */
+export function computeCarProjectionBounds(
+  meshes: THREE.Mesh[],
+  excludeChassisBone?: boolean
+): ProjectedCarBounds {
+  const entries: Array<{ mesh: THREE.Mesh; tris: TriData[]; posAttr: THREE.BufferAttribute }> = [];
+  for (const mesh of meshes) {
+    const { posAttr, bodyTris } = classifyBodyTriangles(mesh, excludeChassisBone);
+    if (posAttr && bodyTris.length > 0) {
+      entries.push({ mesh, tris: bodyTris, posAttr });
+    }
+  }
+  return computeGroupBoundsFromTris(entries);
+}
+
+/**
+ * Splits merged skinned/multi-part GLB body meshes into exterior livery body geometry vs
+ * excluded wheels/lights/glass/underbody triangles, detects collapsed vicerpf paint UVs,
+ * and optionally projects exterior body triangles cleanly onto normalized UV zones.
+ */
+export function processBodyMeshGeometry(
+  mesh: THREE.Mesh,
+  options: ProcessMeshOptions
+): {
+  summary: MeshInspectSummary;
+  usedMultiMaterial: boolean;
+} {
+  const geometry = mesh.geometry;
+  const { posAttr, uvAttr, bodyTris, excludedTris, collapsedBodyTriangles } =
+    classifyBodyTriangles(mesh, options.excludeChassisBone);
+  if (!posAttr || !uvAttr) {
+    return {
+      summary: {
+        bodyTriangles: 0,
+        excludedTriangles: 0,
+        collapsedBodyTriangles: 0,
+        collapsedRatio: 0,
+        planarProjectionApplied: false,
+      },
+      usedMultiMaterial: false,
+    };
+  }
+
   const collapsedRatio = bodyTris.length > 0 ? collapsedBodyTriangles / bodyTris.length : 0;
   const planarProjectionApplied =
     bodyTris.length > 0 &&
@@ -291,102 +597,35 @@ export function processBodyMeshGeometry(
       (options.projectionMode === "auto" && collapsedRatio > 0.45));
 
   if (planarProjectionApplied) {
-    // Compute exterior body bounds and detect front (-Z vs +Z) via bonnet/boot bones
-    let xMin = Infinity;
-    let xMax = -Infinity;
-    let yMin = Infinity;
-    let yMax = -Infinity;
-    let zMin = Infinity;
-    let zMax = -Infinity;
-    let bonnetZSum = 0;
-    let bonnetCnt = 0;
-    let bootZSum = 0;
-    let bootCnt = 0;
-
-    for (const tri of bodyTris) {
-      for (const vi of [tri.a, tri.b, tri.c]) {
-        const x = posAttr.getX(vi);
-        const y = posAttr.getY(vi);
-        const z = posAttr.getZ(vi);
-        if (x < xMin) xMin = x;
-        if (x > xMax) xMax = x;
-        if (y < yMin) yMin = y;
-        if (y > yMax) yMax = y;
-        if (z < zMin) zMin = z;
-        if (z > zMax) zMax = z;
-      }
-      if (/bonnet|hood/i.test(tri.primaryBone)) {
-        bonnetZSum += tri.cz;
-        bonnetCnt++;
-      } else if (/boot|trunk/i.test(tri.primaryBone)) {
-        bootZSum += tri.cz;
-        bootCnt++;
-      }
-    }
-
-    const frontIsNegZ =
-      bonnetCnt > 0 && bootCnt > 0 ? bonnetZSum / bonnetCnt < bootZSum / bootCnt : true;
-    const zSpan = Math.max(0.001, zMax - zMin);
-    const hoodEndZ = frontIsNegZ ? zMin + zSpan * 0.36 : zMax - zSpan * 0.36;
-    const trunkStartZ = frontIsNegZ ? zMin + zSpan * 0.72 : zMax - zSpan * 0.72;
-
-    // Tight per-group bounds so side panels & bumpers aren't shrunk by roof height
-    let sideYMin = Infinity;
-    let sideYMax = -Infinity;
-    let sideZMin = Infinity;
-    let sideZMax = -Infinity;
-    let frontYMin = Infinity;
-    let frontYMax = -Infinity;
-    let rearYMin = Infinity;
-    let rearYMax = -Infinity;
-
-    for (const tri of bodyTris) {
-      const absX = Math.abs(tri.nx);
-      const absY = Math.abs(tri.ny);
-      const absZ = Math.abs(tri.nz);
-      const isBonnetOrBootTop =
-        (/bonnet|hood/i.test(tri.primaryBone) || /boot|trunk/i.test(tri.primaryBone)) &&
-        tri.ny > 0.25;
-      if (isBonnetOrBootTop) continue;
-
-      if (absX >= absY && absX >= absZ) {
-        for (const vi of [tri.a, tri.b, tri.c]) {
-          const y = posAttr.getY(vi);
-          const z = posAttr.getZ(vi);
-          if (y < sideYMin) sideYMin = y;
-          if (y > sideYMax) sideYMax = y;
-          if (z < sideZMin) sideZMin = z;
-          if (z > sideZMax) sideZMax = z;
-        }
-      } else if (!(tri.ny > 0 && absY >= absZ)) {
-        const isFront = frontIsNegZ ? tri.nz < 0 : tri.nz > 0;
-        for (const vi of [tri.a, tri.b, tri.c]) {
-          const y = posAttr.getY(vi);
-          if (isFront) {
-            if (y < frontYMin) frontYMin = y;
-            if (y > frontYMax) frontYMax = y;
-          } else {
-            if (y < rearYMin) rearYMin = y;
-            if (y > rearYMax) rearYMax = y;
-          }
-        }
-      }
-    }
-
-    if (!Number.isFinite(sideYMin)) {
-      sideYMin = yMin;
-      sideYMax = yMax;
-      sideZMin = zMin;
-      sideZMax = zMax;
-    }
-    if (!Number.isFinite(frontYMin)) {
-      frontYMin = yMin;
-      frontYMax = yMax;
-    }
-    if (!Number.isFinite(rearYMin)) {
-      rearYMin = yMin;
-      rearYMax = yMax;
-    }
+    const bounds =
+      options.sharedBounds ?? computeGroupBoundsFromTris([{ mesh, tris: bodyTris, posAttr }]);
+    const {
+      zMin,
+      zMax,
+      frontIsNegZ,
+      hoodEndZ,
+      trunkStartZ,
+      bonnetXRange,
+      bonnetZRange,
+      bootXRange,
+      bootZRange,
+      sideYRange,
+      sideZRange,
+      roofXRange,
+      roofZRange,
+      frontXRange,
+      frontYRange,
+      rearXRange,
+      rearYRange,
+    } = bounds;
+    const [sideYMin, sideYMax] = sideYRange;
+    const [sideZMin, sideZMax] = sideZRange;
+    const [roofXMin, roofXMax] = roofXRange;
+    const [roofZMin, roofZMax] = roofZRange;
+    const [frontXMin, frontXMax] = frontXRange;
+    const [frontYMin, frontYMax] = frontYRange;
+    const [rearXMin, rearXMax] = rearXRange;
+    const [rearYMin, rearYMax] = rearYRange;
 
     const allOrdered = [...bodyTris, ...excludedTris];
     const unindexed = buildUnindexedSubGeometry(geometry, allOrdered);
@@ -409,8 +648,8 @@ export function processBodyMeshGeometry(
           options.flipY,
           "x",
           frontIsNegZ ? "z" : "-z",
-          [xMin, xMax],
-          frontIsNegZ ? [zMin, hoodEndZ] : [-zMax, -hoodEndZ]
+          bonnetXRange,
+          frontIsNegZ ? bonnetZRange : [-bonnetZRange[1], -bonnetZRange[0]]
         );
       } else if (/boot|trunk/i.test(tri.primaryBone) && tri.ny > 0.25) {
         writeZoneUvForTriangle(
@@ -422,8 +661,34 @@ export function processBodyMeshGeometry(
           options.flipY,
           "x",
           frontIsNegZ ? "z" : "-z",
-          [xMin, xMax],
-          frontIsNegZ ? [trunkStartZ, zMax] : [-zMax, -trunkStartZ]
+          bootXRange,
+          frontIsNegZ ? bootZRange : [-bootZRange[1], -bootZRange[0]]
+        );
+      } else if (/bumper_f/i.test(tri.primaryBone)) {
+        writeZoneUvForTriangle(
+          newUv,
+          newPos,
+          t * 3,
+          tri,
+          options.zones.front_bumper,
+          options.flipY,
+          "x",
+          "-y",
+          frontXRange,
+          [-frontYMax, -frontYMin]
+        );
+      } else if (/bumper_r/i.test(tri.primaryBone)) {
+        writeZoneUvForTriangle(
+          newUv,
+          newPos,
+          t * 3,
+          tri,
+          options.zones.rear_bumper,
+          options.flipY,
+          "x",
+          "-y",
+          rearXRange,
+          [-rearYMax, -rearYMin]
         );
       } else if (absX >= absY && absX >= absZ) {
         const isLeft = tri.nx < 0;
@@ -452,6 +717,11 @@ export function processBodyMeshGeometry(
           : inTrunk
             ? options.zones.trunk
             : options.zones.roof;
+        const topXRange: [number, number] = inHood
+          ? bonnetXRange
+          : inTrunk
+            ? bootXRange
+            : [roofXMin, roofXMax];
         const vMinZ = inHood
           ? frontIsNegZ
             ? zMin
@@ -461,8 +731,8 @@ export function processBodyMeshGeometry(
               ? trunkStartZ
               : -zMax
             : frontIsNegZ
-              ? hoodEndZ
-              : -hoodEndZ;
+              ? roofZMin
+              : -roofZMax;
         const vMaxZ = inHood
           ? frontIsNegZ
             ? hoodEndZ
@@ -472,8 +742,8 @@ export function processBodyMeshGeometry(
               ? zMax
               : -trunkStartZ
             : frontIsNegZ
-              ? trunkStartZ
-              : -trunkStartZ;
+              ? roofZMax
+              : -roofZMin;
         writeZoneUvForTriangle(
           newUv,
           newPos,
@@ -483,7 +753,7 @@ export function processBodyMeshGeometry(
           options.flipY,
           "x",
           frontIsNegZ ? "z" : "-z",
-          [xMin, xMax],
+          topXRange,
           [Math.min(vMinZ, vMaxZ), Math.max(vMinZ, vMaxZ)]
         );
       } else {
@@ -498,7 +768,7 @@ export function processBodyMeshGeometry(
           options.flipY,
           "x",
           "-y",
-          [xMin, xMax],
+          isFront ? [frontXMin, frontXMax] : [rearXMin, rearXMax],
           isFront ? [-frontYMax, -frontYMin] : [-rearYMax, -rearYMin]
         );
       }

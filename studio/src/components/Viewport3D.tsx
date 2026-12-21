@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { REFERENCE_UV_ZONES, type UvZoneRect } from "../engine/uvZones.js";
 import {
+  computeCarProjectionBounds,
   NON_BODY_PART_REGEX,
   processBodyMeshGeometry,
   type GlbUvProjectionMode,
@@ -359,6 +360,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
         }
 
+        const sharedBounds =
+          selectedCandidates.length > 1
+            ? computeCarProjectionBounds(
+                selectedCandidates.map((c) => c.mesh),
+                hasBodyshellBone
+              )
+            : undefined;
+
         let totalBodyTris = 0;
         let totalExcludedTris = 0;
         let totalCollapsedTris = 0;
@@ -370,6 +379,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             projectionMode,
             flipY: desiredFlipY,
             excludeChassisBone: hasBodyshellBone,
+            sharedBounds,
           });
           totalBodyTris += result.summary.bodyTriangles;
           totalExcludedTris += result.summary.excludedTriangles;
