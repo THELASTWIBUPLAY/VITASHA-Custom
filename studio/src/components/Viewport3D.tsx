@@ -321,16 +321,25 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
         // Target dominant exterior body shell(s) geometrically:
         // wheels, tires, lights, mirrors, and small interior pieces have much smaller bounding spans or vertex counts.
-        const untextured = candidates.filter((c) => !c.hasOwnMap);
-        const maxGeomSpan = untextured.reduce((m, c) => Math.max(m, c.span), 0);
-        const maxVerts = untextured.reduce((m, c) => Math.max(m, c.vertexCount), 0);
-        const hasBodyshellBone = untextured.some((c) => {
+        const hasBodyshellBone = candidates.some((c) => {
           const sk = c.mesh as THREE.SkinnedMesh;
           return (
             sk.isSkinnedMesh &&
             Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name)))
           );
         });
+        const bodyPool = hasBodyshellBone
+          ? candidates.filter((c) => {
+              const sk = c.mesh as THREE.SkinnedMesh;
+              return (
+                !c.hasOwnMap ||
+                (sk.isSkinnedMesh &&
+                  Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name))))
+              );
+            })
+          : candidates.filter((c) => !c.hasOwnMap);
+        const maxGeomSpan = bodyPool.reduce((m, c) => Math.max(m, c.span), 0);
+        const maxVerts = bodyPool.reduce((m, c) => Math.max(m, c.vertexCount), 0);
         const activeZones = zones ?? REFERENCE_UV_ZONES;
         const desiredFlipY = flipTextureY ?? !customGlbBytes;
         const appliedTargets = new Set<THREE.Mesh>();
@@ -341,20 +350,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         });
 
         const selectedCandidates: typeof candidates = [];
-        for (const c of untextured) {
+        for (const c of bodyPool) {
           const isSmallPart =
-            untextured.length > 1 &&
+            bodyPool.length > 1 &&
             (c.span < maxGeomSpan * 0.45 || (maxVerts >= 2000 && c.vertexCount < 500));
           const isNamedNonBody = NON_BODY_PART_REGEX.test(c.mesh.name);
-          if (isSmallPart || (untextured.length > 1 && isNamedNonBody)) {
+          if (isSmallPart || (bodyPool.length > 1 && isNamedNonBody)) {
             continue;
           }
           selectedCandidates.push(c);
         }
 
         // Fallback if heuristic filtered everything out on a generic custom GLB
-        if (selectedCandidates.length === 0 && untextured.length > 0) {
-          const biggest = [...untextured].sort((a, b) => b.vertexCount - a.vertexCount)[0];
+        if (selectedCandidates.length === 0 && bodyPool.length > 0) {
+          const biggest = [...bodyPool].sort((a, b) => b.vertexCount - a.vertexCount)[0];
           if (biggest) {
             selectedCandidates.push(biggest);
           }

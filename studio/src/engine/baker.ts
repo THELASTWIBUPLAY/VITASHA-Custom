@@ -9,10 +9,12 @@ import {
 export interface BakeOptions {
   showUvOverlay?: boolean;
   showBleedMargin?: boolean;
+  showUvHeatmap?: boolean;
   selectedLayerId?: string | null;
   zones?: Record<UvZone, UvZoneRect>;
   uvWireframeImage?: CanvasImageSource | null;
   uvWireframeOpacity?: number;
+  uvHeatmapImage?: CanvasImageSource | null;
 }
 
 export function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
@@ -114,6 +116,13 @@ export function renderRecipeTo2dCanvas(
   }
 
   // Optional UV & Bleed Margin overlay (editor/3D seam check only, off during final bake)
+  if (options.uvHeatmapImage && options.showUvHeatmap) {
+    ctx.save();
+    ctx.globalAlpha = 0.65;
+    ctx.drawImage(options.uvHeatmapImage, 0, 0, w, h);
+    ctx.restore();
+  }
+
   if (options.showUvOverlay || options.showBleedMargin) {
     const bleed = recipe.canvas.bleed_margin;
     for (const zone of Object.values(activeZones)) {

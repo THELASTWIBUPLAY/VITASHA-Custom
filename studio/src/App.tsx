@@ -120,13 +120,21 @@ function getCanvasImageAspect(img?: CanvasImageSource): number | undefined {
   return undefined;
 }
 
+interface LocalVehicleLivery {
+  id: string;
+  label: string;
+  image: string;
+}
+
 interface LocalVehiclePreset {
   id: string;
   label: string;
   uv_zones: string;
   wireframe?: string;
+  heatmap?: string;
   glb?: string;
   projection_mode?: GlbUvProjectionMode;
+  liveries?: LocalVehicleLivery[];
 }
 
 const BLEND_MODES: BlendMode[] = [
@@ -209,6 +217,7 @@ export const App: React.FC = () => {
 
   const [showUvOverlay, setShowUvOverlay] = useState(true);
   const [showBleedMargin, setShowBleedMargin] = useState(true);
+  const [showUvHeatmap, setShowUvHeatmap] = useState(false);
   const [wireframe3d, setWireframe3d] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "2d" | "3d">("split");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -218,6 +227,7 @@ export const App: React.FC = () => {
   const [customZones, setCustomZones] = useState<Record<UvZone, UvZoneRect>>(REFERENCE_UV_ZONES);
   const [uvWireframeImg, setUvWireframeImg] = useState<CanvasImageSource | null>(null);
   const [uvWireframeOpacity, setUvWireframeOpacity] = useState(0.45);
+  const [uvHeatmapImg, setUvHeatmapImg] = useState<CanvasImageSource | null>(null);
   const [customGlbBytes, setCustomGlbBytes] = useState<Uint8Array | null>(null);
   const [flipGlbUvY, setFlipGlbUvY] = useState(false);
   const [glbProjectionMode, setGlbProjectionMode] = useState<GlbUvProjectionMode>("auto");
@@ -634,6 +644,17 @@ export const App: React.FC = () => {
             const wBytes = new Uint8Array(await wRes.arrayBuffer());
             setUvWireframeImg(await bytesToHtmlImage(wBytes, "image/png"));
           }
+        } else {
+          setUvWireframeImg(null);
+        }
+        if (preset.heatmap) {
+          const hRes = await fetch(preset.heatmap);
+          if (hRes.ok) {
+            const hBytes = new Uint8Array(await hRes.arrayBuffer());
+            setUvHeatmapImg(await bytesToHtmlImage(hBytes, "image/png"));
+          }
+        } else {
+          setUvHeatmapImg(null);
         }
         if (preset.glb) {
           const gRes = await fetch(preset.glb);
@@ -726,9 +747,57 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleApplyLocalLivery = async (livery: LocalVehicleLivery) => {
+    try {
+      const res = await fetch(livery.image);
+      if (!res.ok) {
+        setExportStatus(`Failed to load livery '${livery.label}'.`);
+        return;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const img = await bytesToHtmlImage(bytes, "image/png");
+      const assetRef = `livery_${activeLocalVehicleId || "custom"}_${livery.id}.png`;
+      setAssetsBytes((prev) => {
+        const next = new Map(prev);
+        next.set(assetRef, bytes);
+        return next;
+      });
+      setImagesByRef((prev) => {
+        const next = new Map(prev);
+        next.set(assetRef, img);
+        return next;
+      });
+      const layerId = "layer_local_livery_ref";
+      setRecipe((prev) => {
+        const existing = prev.layers.find((l) => l.id === layerId);
+        const updatedLayer: RecipeLayer = existing
+          ? { ...existing, name: livery.label, asset_ref: assetRef, visible: true }
+          : {
+              id: layerId,
+              name: livery.label,
+              type: "image",
+              uv_zone: "full_uv",
+              asset_ref: assetRef,
+              visible: true,
+              locked: false,
+              blend: { mode: "normal", opacity: 1 },
+              mirror: { enabled: false, axis: "horizontal" },
+              transform: { x: 0.5, y: 0.5, scale_x: 1, scale_y: 1, rotation_deg: 0 },
+            };
+        const rest = prev.layers.filter((l) => l.id !== layerId);
+        return { ...prev, layers: [updatedLayer, ...rest] };
+      });
+      setSelectedLayerId(layerId);
+      setExportStatus(`Loaded livery: ${livery.label}`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleResetLocalTemplates = () => {
     setCustomZones(REFERENCE_UV_ZONES);
     setUvWireframeImg(null);
+    setUvHeatmapImg(null);
     setCustomGlbBytes(null);
     setGlbInspectSummary(null);
     setGlbProjectionMode("auto");
@@ -978,6 +1047,29 @@ export const App: React.FC = () => {
                 </select>
               </label>
             )}
+            {(() => {
+              const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
+              if (!activePreset?.liveries || activePreset.liveries.length === 0) return null;
+              return (
+                <div style={{ marginBottom: "8px" }}>
+                  <div className="field-label" style={{ marginBottom: "4px" }}>
+                    Built-in Liveries ({activePreset.id})
+                  </div>
+                  <div className="btn-row" style={{ flexWrap: "wrap", gap: "4px" }}>
+                    {activePreset.liveries.map((liv) => (
+                      <button
+                        key={liv.id}
+                        type="button"
+                        className="btn-secondary small"
+                        onClick={() => void handleApplyLocalLivery(liv)}
+                      >
+                        {liv.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="btn-row" style={{ flexWrap: "wrap" }}>
               <label className="btn-secondary small file-btn">
                 <Upload size={12} /> UV JSON
@@ -1149,6 +1241,16 @@ export const App: React.FC = () => {
               />
               Bleed Margin
             </label>
+            {uvHeatmapImg && (
+              <label title="Green=clean UV, Orange/Red=stretched, Magenta=overlapping UV islands">
+                <input
+                  type="checkbox"
+                  checked={showUvHeatmap}
+                  onChange={(e) => setShowUvHeatmap(e.target.checked)}
+                />
+                UV Heatmap
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -1171,6 +1273,8 @@ export const App: React.FC = () => {
                 zones={customZones}
                 uvWireframeImage={uvWireframeImg}
                 uvWireframeOpacity={uvWireframeOpacity}
+                showUvHeatmap={showUvHeatmap}
+                uvHeatmapImage={uvHeatmapImg}
                 onSelectLayer={setSelectedLayerId}
                 onMoveLayer={(id, x, y) =>
                   updateLayer(id, (l) => ({

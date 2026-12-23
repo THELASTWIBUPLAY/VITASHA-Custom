@@ -114,14 +114,45 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
     if (!folder_name.empty() && folder_name[0] == '.') continue;
 
     const std::filesystem::path manifest_path = dir_entry.path() / "mod_manifest.json";
-    if (!std::filesystem::is_regular_file(manifest_path, ec)) {
-      report.warnings.push_back("Skipping '" + folder_name + "': missing mod_manifest.json");
+    const std::filesystem::path vicerpf_path = dir_entry.path() / "vicerpf-mod.json";
+    const bool has_manifest = std::filesystem::is_regular_file(manifest_path, ec);
+    const bool has_vicerpf = std::filesystem::is_regular_file(vicerpf_path, ec);
+
+    if (!has_manifest && !has_vicerpf) {
+      report.warnings.push_back("Skipping '" + folder_name + "': missing mod_manifest.json and vicerpf-mod.json");
       continue;
     }
 
-    const std::string raw = ReadWholeFile(manifest_path);
     DecalPackageEntry item;
     item.folder_name = folder_name;
+    item.package_dir = dir_entry.path();
+    item.has_vicerpf_mod = has_vicerpf;
+
+    if (has_vicerpf) {
+      const std::string vraw = ReadWholeFile(vicerpf_path);
+      item.vicerpf_mod_name = ExtractJsonStringField(vraw, "name");
+      if (item.vicerpf_mod_name.empty()) {
+        item.vicerpf_mod_name = folder_name;
+      }
+      if (!has_manifest) {
+        item.mod_id = item.vicerpf_mod_name;
+        item.game_build = ExtractJsonStringField(vraw, "build");
+        if (item.game_build.empty()) item.game_build = kSupportedGameBuild;
+        item.vehicle_id = "custom";
+        item.livery_slot = "rpf_mod";
+        item.offline_only = true;
+        if (item.game_build != kSupportedGameBuild) {
+          report.warnings.push_back(
+              "Rejected '" + folder_name + "': vicerpf-mod build '" + item.game_build + "' != '" + kSupportedGameBuild + "'"
+          );
+          continue;
+        }
+        report.valid_entries.push_back(std::move(item));
+        continue;
+      }
+    }
+
+    const std::string raw = ReadWholeFile(manifest_path);
     item.mod_id = ExtractJsonStringField(raw, "mod_id");
     item.game_build = ExtractJsonStringField(raw, "game_build");
     item.vehicle_id = ExtractJsonStringField(raw, "vehicle_id");

@@ -16,9 +16,12 @@ struct DecalPackageEntry {
   std::string vehicle_id;
   std::string livery_slot;
   bool offline_only = false;
+  std::filesystem::path package_dir;
   std::filesystem::path diffuse_path;
   std::filesystem::path mask_path;
   bool has_dds = false;
+  bool has_vicerpf_mod = false;
+  std::string vicerpf_mod_name;
 };
 
 struct ScanReport {

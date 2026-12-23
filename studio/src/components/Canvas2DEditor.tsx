@@ -12,6 +12,8 @@ interface Canvas2DEditorProps {
   zones?: Record<UvZone, UvZoneRect>;
   uvWireframeImage?: CanvasImageSource | null;
   uvWireframeOpacity?: number;
+  showUvHeatmap?: boolean;
+  uvHeatmapImage?: CanvasImageSource | null;
   onSelectLayer: (id: string) => void;
   onMoveLayer: (id: string, x: number, y: number) => void;
 }
@@ -25,6 +27,8 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
   zones,
   uvWireframeImage,
   uvWireframeOpacity,
+  showUvHeatmap,
+  uvHeatmapImage,
   onSelectLayer,
   onMoveLayer,
 }) => {
@@ -46,6 +50,8 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
         zones,
         uvWireframeImage,
         uvWireframeOpacity,
+        showUvHeatmap,
+        uvHeatmapImage,
       }
     );
   }, [
@@ -57,6 +63,8 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
     zones,
     uvWireframeImage,
     uvWireframeOpacity,
+    showUvHeatmap,
+    uvHeatmapImage,
   ]);
 
   function getNormalizedPointer(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
