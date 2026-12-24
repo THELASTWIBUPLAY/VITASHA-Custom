@@ -29,16 +29,6 @@ Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA V
 
 ---
 
-## Preview & In-Game Proof (WIP)
-
-*Early `v0.2.0` test showing 1:1 `UV2` mapping from Web Studio into GTA VI (`Emperor Sultan` via `VODKA` / `vicerpf`):*
-
-| Web Studio (`UV2` + 3D Preview) | In-Game Result (Side) | In-Game Result (Top) |
-| :---: | :---: | :---: |
-| ![Studio v0.2.0 Preview](docs/screenshots/studio-v0.2.0-preview.png) | ![In-Game Sultan Side](docs/screenshots/ingame-sultan-ibuki-side.jpg) | ![In-Game Sultan Top](docs/screenshots/ingame-sultan-ibuki-top.jpg) |
-
----
-
 ## Project Structure
 
 ```text
