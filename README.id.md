@@ -68,3 +68,11 @@ npm run bridge
 # Build produksi
 npm run studio:build
 ```
+
+---
+
+## Kredit & Ucapan Terima Kasih
+
+- **Tool Eksternal:** Menggunakan integrasi CLI eksternal dengan [`vicerpf`](https://github.com/0x000NULL/vicerpf) oleh `0x000NULL` untuk inspeksi arsip lokal, konversi `.zft` → `.glb`, dan pemasangan mod ke `VODKA` / `larp` (`vicerpf-modloader`). Tidak ada file biner maupun source code `vicerpf` yang dibundel di repositori ini.
+- **Aset Game:** Tidak ada model, tekstur, atau file RPF asli milik game yang didistribusikan di sini. Pengguna menyediakan atau mengekstrak mesh lokal dari salinan mereka sendiri.
+- **Kode Studio & Pipeline:** Dibuat oleh `THELASTWIBUPLAY`.

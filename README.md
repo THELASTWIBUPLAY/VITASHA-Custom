@@ -87,3 +87,11 @@ npm run importer -- validate-export tests/fixtures/export-valid
 npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka --apply
 npm run importer -- revert ./mock_mods/vodka
 ```
+
+---
+
+## Credits & Acknowledgments
+
+- **Tooling:** Uses external CLI integration with [`vicerpf`](https://github.com/0x000NULL/vicerpf) by `0x000NULL` for local archive inspection, `.zft` → `.glb` conversion, and `VODKA` / `larp` (`vicerpf-modloader`) mod deployment. No `vicerpf` binaries or source files are bundled in this repository.
+- **Game Assets:** No original game models, textures, or RPF files are distributed here. Users provide or extract local meshes from their own copy.
+- **Studio & Pipeline Code:** Built by `THELASTWIBUPLAY`.
