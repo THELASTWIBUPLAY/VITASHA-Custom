@@ -29,6 +29,16 @@ Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA V
 
 ---
 
+## Preview & Hasil Pemetaan In-Game (WIP)
+
+*Uji coba awal `v0.2.0` yang menunjukkan pemetaan `UV2` 1:1 dari Web Studio langsung ke dalam game (`Emperor Sultan` via `VODKA` / `vicerpf`):*
+
+| Web Studio (`UV2` + Preview 3D) | Hasil In-Game (Samping) | Hasil In-Game (Atas) |
+| :---: | :---: | :---: |
+| ![Studio v0.2.0 Preview](docs/screenshots/studio-v0.2.0-preview.png) | ![Hasil In-Game Sultan Samping](docs/screenshots/ingame-sultan-ibuki-side.jpg) | ![Hasil In-Game Sultan Atas](docs/screenshots/ingame-sultan-ibuki-top.jpg) |
+
+---
+
 ## Struktur Proyek
 
 ```text
