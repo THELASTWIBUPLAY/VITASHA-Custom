@@ -29,6 +29,15 @@ Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA V
 
 ---
 
+## Prerequisites & Current Limitations (WIP)
+
+- **Requires [`vicerpf`](https://github.com/0x000NULL/vicerpf):** You need `vicerpf` installed locally to:
+  1. **Extract & load vehicle assets** (`.zft` → `.glb` + `UV2` templates) into `studio/public/local_vehicles/`, and
+  2. **Pack & install baked mods** into your `VODKA` / `larp` `mods` folder (`vicerpf mod init` + `vicerpf mod install`).
+- **Bake & Pack Pipeline is Still Raw:** In-game rendering works end-to-end, but the bake/pack workflow is still experimental — it currently replaces an existing livery texture by 16-hex target hash (auto-mapped for `sultan`, `elegy`, and `akane`; manual hash input for other vehicles) rather than adding standalone livery slots.
+
+---
+
 ## Project Structure
 
 ```text

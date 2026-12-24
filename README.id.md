@@ -29,6 +29,15 @@ Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA V
 
 ---
 
+## Prasyarat & Batasan Saat Ini (WIP)
+
+- **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf):** Kamu wajib memiliki `vicerpf` terpasang secara lokal untuk:
+  1. **Mengekstrak & memuat aset kendaraan** (`.zft` → `.glb` + template `UV2`) ke `studio/public/local_vehicles/`, dan
+  2. **Mengemas (pack) & memasang mod hasil bake** ke folder `mods` milik `VODKA` / `larp` (`vicerpf mod init` + `vicerpf mod install`).
+- **Pipeline Bake & Pack Masih *Raw* (WIP):** Pemetaan sudah bisa masuk dan ter-render di dalam game, tetapi alur bake/pack masih tahap awal — saat ini masih mengganti tekstur livery yang ada berdasarkan 16-hex target hash (otomatis untuk `sultan`, `elegy`, dan `akane`; mobil lain masih perlu input hash manual), belum menambah slot livery *standalone* baru.
+
+---
+
 ## Struktur Proyek
 
 ```text
