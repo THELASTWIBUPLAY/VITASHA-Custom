@@ -1,8 +1,31 @@
-# ITASHA Custom Studio & Importer Pipeline
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.2.0`)
 
-Web-based decal/livery tuning studio and preset/importer pipeline targeting **GTA 6 Xbox Series build `1.0.2.1`** (**VODKA** and **larp**), for **offline story** mode only.
+[English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Content & Compliance Notice:** This repository does **not** include original game asset dumps, runner binaries, or API keys. All included UV references (`samples/reference-vehicle-uv/`) are synthetic.
+> **Status: Active Development (`v0.2.0` Alpha)**
+> This project is still under active development. Features, schemas, and tooling may change frequently.
+
+> **Disclaimer:**
+> This mod is designed to work on a **NON-OFFICIAL** port of GTA VI on PC.
+> It may be unstable or not work properly.
+>
+> This mod contains:
+> – No files belonging to Rockstar Games
+> – No port or files required for a port
+> – No bypassing of anti-piracy protections
+
+---
+
+## Overview
+
+Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
+
+### What's New in `v0.2.0`
+- **True `TEXCOORD_2` (`UV2`) Support:** Direct `UV2` extraction & patching pipeline for `.zft` → `.glb` models, matching in-game vehicle livery layouts 1:1.
+- **Category & Search Vehicle Browser:** Filter vehicles by in-game RPF category (`Sedan`, `Compact`, `Sport`, `Muscle`, `Coupe`, `SUV`, `Off-Road`, etc.) and search by vehicle name or ID.
+- **Live Body Paint Color & Transparent Decal Masking:** Preview transparent decals over selectable car paint colors in 2D/3D and automatically map Studio alpha masks (`0..255`) to GTA VI's livery opacity mask (`R = 128..255`).
+- **Offline Local BG Remover (`BYOKPanel`):** Instant browser-side flood-fill outer background remover (no API key or cost required) alongside BYOK AI adapters.
+- **1-Click `vicerpf` Bridge Install:** Pack & deploy diffuse + companion mask PNGs cleanly into the `VODKA` / `larp` `mods` layer via `vicerpf mod init` + `vicerpf mod install --mods ...` without modifying original game files.
 
 ---
 
@@ -12,12 +35,14 @@ Web-based decal/livery tuning studio and preset/importer pipeline targeting **GT
 core/
   schema/      # JSON Schemas (manifest, recipe, mod_manifest, backup_meta), TS types, PNG parser/encoder, SHA-256 & validators
   byok/        # Uniform BYOK AI adapters (mock-local, openai-compatible, stability-compatible) + local-only KeyStore
-importer/      # Pre-flight validator, default dry-run, backup_meta.json snapshots, VODKA/larp staging & 1-click revert CLI
-studio/        # Web Studio UI (Normalized 2D canvas, UV mirror, 2048/4096 baker, Three.js 3D previewer, BYOK panel)
+importer/      # Local Importer Bridge (127.0.0.1:47832), vicerpf loose-mod pack/install, dry-run, snapshots & 1-click revert
+studio/        # Web Studio UI (2D UV canvas, UV Heatmap, 3D Wireframe, Three.js 3D previewer, BYOK & Bridge panels)
 asi/           # C++17 VITASHA.asi loader skeleton & runtime texture hook interfaces
 samples/       # Synthetic UV reference + valid & invalid presets for negative testing
 tests/         # Unit & integration tests (core schema, importer + fixtures, byok, studio engine & mesh filter)
 ```
+
+*(Note: `studio/public/local_vehicles/` is gitignored; users supply or extract their own local `.glb` / UV templates from their own legal dump.)*
 
 ---
 
@@ -37,86 +62,28 @@ npm run test:core
 
 ---
 
-## Using the Importer CLI (VODKA & larp)
-
-The default mode is **`--dry-run`** (no files are written to any runner `mods` folder).
-
-### 1. List Vehicles, Runners & Validate Packages
+## Running Studio UI & Bridge
 
 ```bash
-npm run importer -- vehicles
-npm run importer -- runners
-npm run importer -- validate-preset samples/valid-preset
-npm run importer -- validate-export tests/fixtures/export-valid
-```
-
-### 2. Dry-Run & Staging (`--apply`)
-
-```bash
-# Dry-run (safe: runs pre-flight checks & prints planned operations)
-npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka
-
-# Add --strict-registry to reject any vehicle_id outside VEHICLE_REGISTRY
-npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka --strict-registry --apply
-npm run importer -- import tests/fixtures/export-valid --runner larp --mods-root ./mock_mods/larp --apply
-```
-
-### 3. 1-Click Revert
-
-```bash
-# Revert using the latest backup snapshot in <mods-root>/.itasha_backups
-npm run importer -- revert ./mock_mods/vodka
-
-# Or target a specific backup_meta.json file
-npm run importer -- revert ./mock_mods/vodka/.itasha_backups/<backup_id>/backup_meta.json
-```
-
-### 4. Post-Export DDS / DX10 Conversion
-
-```bash
-# Built-in RGBA8_SRGB DDS packaging (no external tool required)
-npm run importer -- convert-dds tests/fixtures/export-valid --out ./dds_out
-
-# Or delegate BC7_SRGB compression to a user-provided local texconv.exe
-npm run importer -- convert-dds tests/fixtures/export-valid --out ./dds_out --format BC7_SRGB --texconv C:\tools\texconv.exe
-```
-
----
-
-## Running Studio UI
-
-```bash
-# Development mode (http://localhost:5173)
+# 1. Start the Web Studio UI (http://localhost:5173)
 npm run studio
 
-# Optional: start Local Importer Bridge (127.0.0.1:47832) for 1-click Dry-Run / Apply / Revert from Studio UI
+# 2. Start the Local Importer Bridge (http://127.0.0.1:47832) for 1-click Dry-Run / Apply / vicerpf Install
 npm run bridge
 
 # Production build
 npm run studio:build
 ```
 
-### Studio Features
-- **Normalized 2D Layer Canvas (`0.0`–`1.0`):** Upload PNG/SVG/WebP decals, drag/scale/rotate, blend modes, opacity, lock/visibility, synchronized slider + numeric transform/blend inputs, aspect-preserving `Fit to Zone`, automatic layer relocation when switching `UV Zone` or loading a new `uv_zones.json`, and symmetric UV mirroring (`body_left` ↔ `body_right`).
-- **3D Previewer & Local BYO Mesh/UV Support:**
-  - Built-in synthetic reference coupe plus local BYO loaders for `uv_zones.json` (with optional `rotation_deg`, `flip_x`, `flip_y`), `UV PNG` wireframe overlays, and `.glb`/`.gltf` meshes.
-  - Supports an optional gitignored local vehicle library (`studio/public/local_vehicles/index.json`) for automatic/one-click loading of user-calibrated local meshes without committing game assets to Git.
-  - Skinned-mesh filtering (`studio/src/engine/meshFilter.ts`) isolates exterior painted body panels from wheels, glass, lights, interior, engine, underbody, and `chassis` tubs, shares unified car-wide bounds across multi-primitive GLBs, and supports `Auto`, `Planar`, and `Raw glTF UV0 (Strict)` modes.
-- **Exporter:** Separates `.g6decal` source projects (`manifest.json`, `recipe.json`, `preview.png`, `assets/`) from export packages (`mod_manifest.json`, `textures/<slot>_diff.png`, optional `_mask.png`), with full `sha256` checksums.
+### Using the Importer CLI (VODKA & larp)
 
----
+The default mode is **`--dry-run`** (no files are written to any runner `mods` folder).
 
-## VODKA / larp Compatibility & `.asi` Skeleton
-
-- Validated target build: **`1.0.2.1`** (`offline_only: true`). Exports targeting a different `game_build` or with `offline_only !== true` are rejected during pre-flight checks.
-- Both `vodka` and `larp` stage decals into a uniform layout: `VITASHA/<mod_id>/textures/<slot>_diff.png` (+ `.dds` when `--dds` is enabled), `mod_manifest.json`, and runner descriptors (`vodka_slot_<slot>.json` / `larp_slot_<slot>.json`).
-- **`.asi` Plugin Skeleton (`asi/`):** See [asi/README.md](asi/README.md) for the C++17 `VITASHA.asi` skeleton (first-run `VITASHA/` folder creation, `VITASHA/<Decal>/` scanner, and `IRuntimeTextureHook` interface).
-- **Out of scope / external:** Native RPF9 archive loader/injector hooks and official VODKA/larp SDK headers for build `1.0.2.1` (must be linked against the user's local SDK).
-
----
-
-## BYOK AI Security
-
-- API keys are stored **strictly locally in the browser (`window.localStorage`)** via `ByokKeyStore`, displayed masked in the UI, and can be cleared at any time with the **Clear** button.
-- No Studio backend ever receives or stores API keys; `openai-compatible` and `stability-compatible` adapters send requests directly from the client to the user's chosen provider endpoint.
-- AI-generated outputs are treated as regular local assets with `sha256` checksums and optional provenance metadata (`ai_assisted`, `prompt_hash`, `mask_ref`, `provider_id`)—API keys are never written into `manifest.json`, `recipe.json`, or `mod_manifest.json`.
+```bash
+npm run importer -- vehicles
+npm run importer -- runners
+npm run importer -- validate-preset samples/valid-preset
+npm run importer -- validate-export tests/fixtures/export-valid
+npm run importer -- import tests/fixtures/export-valid --runner vodka --mods-root ./mock_mods/vodka --apply
+npm run importer -- revert ./mock_mods/vodka
+```

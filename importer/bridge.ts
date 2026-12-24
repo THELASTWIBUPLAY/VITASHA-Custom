@@ -1,9 +1,98 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { deflateSync } from "node:zlib";
 import { unzipSync } from "fflate";
+import { decodePngToRgba } from "../core/converter/dds.js";
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_VICERPF_EXE =
+  process.env.VICERPF_EXE ??
+  "C:\\Games\\gta6-emu\\vicerpf-v0.9.9-windows-x64\\vicerpf-v0.9.9-windows-x64\\vicerpf.exe";
+const DEFAULT_GAME_DIR =
+  process.env.GTA6_GAME_DIR ?? "C:\\Games\\GTA6.Xbox.v1.0.2.1-CYBERLEEK";
+
+const DEFAULT_STOCK_LIVERY_HASH: Record<string, string> = {
+  sultan: "e2cfb6b812f8f892",
+  elegy: "9020be3013f8e83b",
+  akane: "9d7415f7ddac4c1c",
+};
+
+const COMPANION_MASK_TARGET: Record<string, { store: string; hash: string }> = {
+  e2cfb6b812f8f892: { store: "ttdb_vehicles_loose_1_1.ttpf", hash: "2302a2cce5724211" },
+  "9d7415f7ddac4c1c": { store: "ttdb_vehicles_loose_0_1.ttpf", hash: "d88fa86c2a641bbc" },
+};
+
+function crc32(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i]!;
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type: string, data: Uint8Array): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, "ascii");
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+/** Creates a valid RGBA PNG from raw RGBA bytes. */
+function encodeRgbaPng(width: number, height: number, rgba: Uint8Array): Buffer {
+  const rowSize = 1 + width * 4;
+  const raw = Buffer.alloc(rowSize * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * rowSize;
+    raw[rowOff] = 0;
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), rowOff + 1);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const idat = deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    makePngChunk("IHDR", ihdr),
+    makePngChunk("IDAT", idat),
+    makePngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** Converts Studio grayscale mask.png (0=car paint, 255=decal) to GTA VI livery mask (R=128..255, B=24..0). */
+function buildGtaLiveryMaskPng(studioMaskPng?: Uint8Array): Buffer {
+  if (!studioMaskPng) {
+    const solid = new Uint8Array(2048 * 2048 * 4);
+    for (let i = 0; i < solid.length; i += 4) {
+      solid[i] = 255;
+      solid[i + 3] = 255;
+    }
+    return encodeRgbaPng(2048, 2048, solid);
+  }
+  const decoded = decodePngToRgba(studioMaskPng);
+  const out = new Uint8Array(decoded.width * decoded.height * 4);
+  for (let i = 0; i < decoded.width * decoded.height; i++) {
+    const val = decoded.rgba[i * 4] ?? 0;
+    out[i * 4] = Math.round(128 + (val / 255) * 127);
+    out[i * 4 + 1] = 0;
+    out[i * 4 + 2] = val > 12 ? 0 : 24;
+    out[i * 4 + 3] = 255;
+  }
+  return encodeRgbaPng(decoded.width, decoded.height, out);
+}
 import {
   SUPPORTED_GAME_BUILD,
   SUPPORTED_RUNNERS,
@@ -191,6 +280,184 @@ export function createImporterBridgeServer(): http.Server {
         }
         const result = await revertBackup(targetPath);
         sendJson(res, result.status === "rejected" ? 422 : 200, result, allowedOrigin);
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-install") {
+        const body = await readJsonBody(req);
+        const runner = body.runner as RunnerKind;
+        const exportZipBase64 =
+          typeof body.exportZipBase64 === "string" ? body.exportZipBase64 : "";
+        const rawHash = typeof body.targetHash === "string" ? body.targetHash.trim().toLowerCase() : "";
+
+        if (!SUPPORTED_RUNNERS.includes(runner)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
+          return;
+        }
+        if (!exportZipBase64) {
+          sendJson(res, 400, { error: "Missing 'exportZipBase64' payload." }, allowedOrigin);
+          return;
+        }
+        if (rawHash && !/^[0-9a-f]{16}$/.test(rawHash)) {
+          sendJson(res, 400, { error: "Target texture hash must be 16 hex characters." }, allowedOrigin);
+          return;
+        }
+
+        const zipBytes = new Uint8Array(Buffer.from(exportZipBase64, "base64"));
+        const entries = unzipSync(zipBytes);
+        const manifestBytes = entries["mod_manifest.json"];
+        if (!manifestBytes) {
+          sendJson(res, 400, { error: "Missing mod_manifest.json in export ZIP." }, allowedOrigin);
+          return;
+        }
+        const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
+          mod_id?: string;
+          target?: { vehicle_id?: string; livery_slot?: string };
+          files?: { diffuse?: string };
+        };
+        const vehicleId = (manifest.target?.vehicle_id ?? "unknown").toLowerCase();
+        const liverySlot = (manifest.target?.livery_slot ?? "").toLowerCase();
+        const targetHash =
+          rawHash ||
+          (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
+        if (!targetHash) {
+          sendJson(
+            res,
+            400,
+            {
+              error: `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash (e.g. from ttdb_vehicles_loose_0_1.ttpf).`,
+            },
+            allowedOrigin
+          );
+          return;
+        }
+
+        const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
+        const diffuseBytes = entries[diffusePath];
+        if (!diffuseBytes) {
+          sendJson(res, 400, { error: `Missing diffuse PNG '${diffusePath}' in export ZIP.` }, allowedOrigin);
+          return;
+        }
+        const maskBytes = entries[manifest.files?.diffuse?.replace(/_diff\.png$/, "_mask.png") ?? ""] ??
+          Object.entries(entries).find(([k]) => k.endsWith("_mask.png"))?.[1];
+
+        const modName = `vitasha-${vehicleId}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "itasha-vicerpf-"));
+        const modDir = path.join(tmpRoot, modName);
+        const texDst = path.join(
+          modDir,
+          "data",
+          "ttdb",
+          "vehicles",
+          "ttdb_vehicles_loose_0_1.ttpf",
+          `${targetHash}.png`
+        );
+
+        const rawModsRoot = typeof body.modsRoot === "string" ? body.modsRoot.trim() : "";
+        const resolvedVicerpfMods =
+          rawModsRoot && path.isAbsolute(rawModsRoot)
+            ? rawModsRoot
+            : runner === "vodka"
+              ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
+              : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
+
+        try {
+          await fs.mkdir(path.dirname(texDst), { recursive: true });
+          await fs.writeFile(texDst, diffuseBytes);
+
+          // Override companion livery opacity mask from Studio alpha mask (R=128 car paint, R=255 decal)
+          const compMask = COMPANION_MASK_TARGET[targetHash];
+          if (compMask) {
+            const maskDst = path.join(
+              modDir,
+              "data",
+              "ttdb",
+              "vehicles",
+              compMask.store,
+              `${compMask.hash}.png`
+            );
+            await fs.mkdir(path.dirname(maskDst), { recursive: true });
+            const gtaMaskPng = buildGtaLiveryMaskPng(maskBytes);
+            await fs.writeFile(maskDst, gtaMaskPng);
+          }
+
+          await execFileAsync(
+            DEFAULT_VICERPF_EXE,
+            ["mod", "init", "--name", modName, "--game", DEFAULT_GAME_DIR, modDir],
+            { timeout: 60_000 }
+          );
+          const { stdout, stderr } = await execFileAsync(
+            DEFAULT_VICERPF_EXE,
+            [
+              "mod",
+              "install",
+              DEFAULT_GAME_DIR,
+              modDir,
+              "--layer",
+              runner,
+              "--mods",
+              resolvedVicerpfMods,
+            ],
+            { timeout: 120_000 }
+          );
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              modName,
+              vehicleId,
+              targetHash,
+              layer: runner,
+              output: (stdout || stderr || "Installed").trim(),
+            },
+            allowedOrigin
+          );
+        } finally {
+          await fs.rm(tmpRoot, { recursive: true, force: true });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-uninstall") {
+        const body = await readJsonBody(req);
+        const runner = body.runner as RunnerKind;
+        const modName = typeof body.modName === "string" ? body.modName.trim() : "";
+        if (!SUPPORTED_RUNNERS.includes(runner)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
+          return;
+        }
+        if (!modName) {
+          sendJson(res, 400, { error: "Missing 'modName'." }, allowedOrigin);
+          return;
+        }
+        const rawModsRoot = typeof body.modsRoot === "string" ? body.modsRoot.trim() : "";
+        const resolvedVicerpfMods =
+          rawModsRoot && path.isAbsolute(rawModsRoot)
+            ? rawModsRoot
+            : runner === "vodka"
+              ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
+              : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
+        const { stdout, stderr } = await execFileAsync(
+          DEFAULT_VICERPF_EXE,
+          [
+            "mod",
+            "uninstall",
+            DEFAULT_GAME_DIR,
+            modName,
+            "--layer",
+            runner,
+            "--mods",
+            resolvedVicerpfMods,
+          ],
+          { timeout: 120_000 }
+        );
+        sendJson(
+          res,
+          200,
+          { ok: true, modName, layer: runner, output: (stdout || stderr || "Uninstalled").trim() },
+          allowedOrigin
+        );
         return;
       }
 

@@ -319,6 +319,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }
         });
 
+        const hasLiveryUv2Mat = candidates.some((c) => {
+          const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
+          return mat?.name === "livery_uv2";
+        });
+
         // Target dominant exterior body shell(s) geometrically:
         // wheels, tires, lights, mirrors, and small interior pieces have much smaller bounding spans or vertex counts.
         const hasBodyshellBone = candidates.some((c) => {
@@ -328,16 +333,21 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name)))
           );
         });
-        const bodyPool = hasBodyshellBone
+        const bodyPool = hasLiveryUv2Mat
           ? candidates.filter((c) => {
-              const sk = c.mesh as THREE.SkinnedMesh;
-              return (
-                !c.hasOwnMap ||
-                (sk.isSkinnedMesh &&
-                  Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name))))
-              );
+              const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
+              return mat?.name === "livery_uv2";
             })
-          : candidates.filter((c) => !c.hasOwnMap);
+          : hasBodyshellBone
+            ? candidates.filter((c) => {
+                const sk = c.mesh as THREE.SkinnedMesh;
+                return (
+                  !c.hasOwnMap ||
+                  (sk.isSkinnedMesh &&
+                    Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name))))
+                );
+              })
+            : candidates.filter((c) => !c.hasOwnMap);
         const maxGeomSpan = bodyPool.reduce((m, c) => Math.max(m, c.span), 0);
         const maxVerts = bodyPool.reduce((m, c) => Math.max(m, c.vertexCount), 0);
         const activeZones = zones ?? REFERENCE_UV_ZONES;

@@ -20,9 +20,96 @@ interface ByokPanelProps {
     operation: ByokOperation,
     maskAsset?: { ref: string; bytes: Uint8Array }
   ) => void;
+  onReplaceSelectedAsset?: (newBytes: Uint8Array) => Promise<void> | void;
   activeZone: UvZoneRect;
   bleedMargin: number;
   selectedAssetBytes?: Uint8Array;
+}
+
+async function floodFillRemoveOuterBackground(
+  pngBytes: Uint8Array,
+  tolerance = 24
+): Promise<Uint8Array> {
+  const copy = new Uint8Array(pngBytes.byteLength);
+  copy.set(pngBytes);
+  const blob = new Blob([copy], { type: "image/png" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D context unavailable");
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    // Sample corner (0,0) as reference outer background color
+    const bgR = d[0] ?? 0;
+    const bgG = d[1] ?? 0;
+    const bgB = d[2] ?? 0;
+    const isBg = (idx: number) => {
+      const a = d[idx + 3] ?? 0;
+      if (a <= 10) return true;
+      return (
+        Math.abs((d[idx] ?? 0) - bgR) <= tolerance &&
+        Math.abs((d[idx + 1] ?? 0) - bgG) <= tolerance &&
+        Math.abs((d[idx + 2] ?? 0) - bgB) <= tolerance
+      );
+    };
+
+    const visited = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    const push = (x: number, y: number) => {
+      const pos = y * w + x;
+      if (visited[pos]) return;
+      if (!isBg(pos * 4)) return;
+      visited[pos] = 1;
+      queue[tail++] = pos;
+    };
+
+    for (let x = 0; x < w; x++) {
+      push(x, 0);
+      push(x, h - 1);
+    }
+    for (let y = 0; y < h; y++) {
+      push(0, y);
+      push(w - 1, y);
+    }
+
+    while (head < tail) {
+      const pos = queue[head++]!;
+      const x = pos % w;
+      const y = (pos - x) / w;
+      if (x > 0) push(x - 1, y);
+      if (x + 1 < w) push(x + 1, y);
+      if (y > 0) push(x, y - 1);
+      if (y + 1 < h) push(x, y + 1);
+    }
+
+    for (let i = 0; i < w * h; i++) {
+      if (visited[i]) {
+        d[i * 4 + 3] = 0;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    const outBlob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encode failed"))), "image/png")
+    );
+    return new Uint8Array(await outBlob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 const PROVIDERS: Array<{ id: ByokProviderId; label: string }> = [
@@ -51,11 +138,14 @@ function buildFallbackSamplePng(): Uint8Array {
 
 export const ByokPanel: React.FC<ByokPanelProps> = ({
   onApplyAiAsset,
+  onReplaceSelectedAsset,
   activeZone,
   bleedMargin,
   selectedAssetBytes,
 }) => {
   const keyStore = useMemo(() => new ByokKeyStore(window.localStorage), []);
+
+  const [bgTolerance, setBgTolerance] = useState(24);
 
   const [providerId, setProviderId] = useState<ByokProviderId>("mock-local");
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -235,6 +325,45 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
         API keys stay strictly in browser <code>localStorage</code> and are never uploaded to a studio server or exported into <code>.g6decal</code>.
       </p>
 
+      {selectedAssetBytes && onReplaceSelectedAsset && (
+        <div className="mask-box" style={{ marginBottom: "8px" }}>
+          <div className="panel-title-row">
+            <span className="muted-note">Offline Local BG Remover (Free)</span>
+          </div>
+          <label className="field-label" style={{ marginTop: "4px" }}>
+            Edge Tolerance ({bgTolerance})
+            <input
+              type="range"
+              min={5}
+              max={64}
+              step={1}
+              value={bgTolerance}
+              onChange={(e) => setBgTolerance(Number(e.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-secondary small full-width"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setStatusMessage(null);
+              try {
+                const cleaned = await floodFillRemoveOuterBackground(selectedAssetBytes, bgTolerance);
+                await onReplaceSelectedAsset(cleaned);
+                setStatusMessage(`Removed outer background (tolerance ${bgTolerance}).`);
+              } catch (err) {
+                setStatusMessage(err instanceof Error ? err.message : String(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Sparkles size={12} /> Remove Outer Background (Selected Layer)
+          </button>
+        </div>
+      )}
+
       <label className="field-label">
         Provider
         <select
@@ -359,6 +488,22 @@ export const ByokPanel: React.FC<ByokPanelProps> = ({
           onChange={(e) => setPrompt(e.target.value)}
         />
       </label>
+      <div className="btn-row" style={{ flexWrap: "wrap", gap: "4px", marginBottom: "6px" }}>
+        {[
+          "anime itasha character clean lineart",
+          "racing sponsor decals vector",
+          "cyberpunk flames halftone stripe",
+        ].map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            className="btn-secondary small"
+            onClick={() => setPrompt(preset)}
+          >
+            {preset.split(" ").slice(0, 2).join(" ")}
+          </button>
+        ))}
+      </div>
 
       {operation === "color_match" && (
         <label className="field-label">

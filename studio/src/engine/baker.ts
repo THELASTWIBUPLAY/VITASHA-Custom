@@ -15,6 +15,7 @@ export interface BakeOptions {
   uvWireframeImage?: CanvasImageSource | null;
   uvWireframeOpacity?: number;
   uvHeatmapImage?: CanvasImageSource | null;
+  skipBackground?: boolean;
 }
 
 export function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
@@ -94,8 +95,10 @@ export function renderRecipeTo2dCanvas(
   ctx.clearRect(0, 0, w, h);
 
   // Base canvas background
-  ctx.fillStyle = recipe.canvas.background_color;
-  ctx.fillRect(0, 0, w, h);
+  if (!options.skipBackground) {
+    ctx.fillStyle = recipe.canvas.background_color;
+    ctx.fillRect(0, 0, w, h);
+  }
 
   // Optional local UV wireframe/reference image underneath layers (editor only, off during final bake)
   if (options.uvWireframeImage && options.showUvOverlay) {

@@ -30,6 +30,8 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [connected, setConnected] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [lastBackupMetaPath, setLastBackupMetaPath] = useState<string | null>(null);
+  const [targetHash, setTargetHash] = useState("");
+  const [lastVicerpfModName, setLastVicerpfModName] = useState<string | null>(null);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
 
@@ -140,6 +142,77 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     }
   };
 
+  const runVicerpfInstall = async () => {
+    setBusy(true);
+    setStatusText(`Packing & installing via vicerpf (--layer ${runner})...`);
+    try {
+      const zipBytes = await onBuildExportZip();
+      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-install`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          runner,
+          targetHash: targetHash.trim(),
+          exportZipBase64,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        modName?: string;
+        targetHash?: string;
+        layer?: string;
+        error?: string;
+      };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setLastVicerpfModName(result.modName ?? null);
+      setStatusOk(true);
+      setStatusText(
+        `Installed '${result.modName}' (${result.targetHash}) to ${result.layer} mods!`
+      );
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? `${err.message} (run: npm run bridge)` : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVicerpfUninstall = async () => {
+    if (!lastVicerpfModName) return;
+    setBusy(true);
+    setStatusText(`Uninstalling '${lastVicerpfModName}' from ${runner}...`);
+    try {
+      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-uninstall`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runner, modName: lastVicerpfModName }),
+      });
+      const result = (await resp.json()) as { ok?: boolean; error?: string };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setStatusOk(true);
+      setStatusText(`Uninstalled '${lastVicerpfModName}' from ${runner} mods.`);
+      setLastVicerpfModName(null);
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="panel-section">
       <div className="panel-title-row">
@@ -240,6 +313,37 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         >
           <RotateCcw size={12} /> 1-Click Revert
         </button>
+      </div>
+
+      <label className="field-label" style={{ marginTop: "6px" }}>
+        vicerpf Target Texture Hash (16 hex, optional)
+        <input
+          type="text"
+          placeholder="auto (sultan/elegy/akane) or 16-hex"
+          value={targetHash}
+          onChange={(e) => setTargetHash(e.target.value)}
+        />
+      </label>
+
+      <div className="btn-row" style={{ flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn-primary small"
+          disabled={busy}
+          onClick={runVicerpfInstall}
+        >
+          <HardDriveDownload size={12} /> Install to {runner.toUpperCase()} (vicerpf)
+        </button>
+        {lastVicerpfModName && (
+          <button
+            type="button"
+            className="btn-danger-ghost small"
+            disabled={busy}
+            onClick={runVicerpfUninstall}
+          >
+            <RotateCcw size={12} /> Uninstall {lastVicerpfModName}
+          </button>
+        )}
       </div>
 
       {statusText && (

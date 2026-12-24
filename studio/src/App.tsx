@@ -21,7 +21,6 @@ import { encodeRgbaPng } from "../../core/schema/pngEncoder.js";
 import {
   SCHEMA_VERSION,
   SUPPORTED_GAME_BUILD,
-  SUPPORTED_UV_ZONES,
   type BlendMode,
   type ColorSpace,
   type PresetManifest,
@@ -41,7 +40,6 @@ import { buildPresetAndExportPackages } from "./engine/exporter.js";
 import {
   fitTransformInZone,
   getSymmetricPartnerZone,
-  moveLayerToZone,
   REFERENCE_UV_ZONES,
   remapLayerBetweenZones,
   type UvZoneRect,
@@ -129,6 +127,7 @@ interface LocalVehicleLivery {
 interface LocalVehiclePreset {
   id: string;
   label: string;
+  category?: string;
   uv_zones: string;
   wireframe?: string;
   heatmap?: string;
@@ -136,6 +135,16 @@ interface LocalVehiclePreset {
   projection_mode?: GlbUvProjectionMode;
   liveries?: LocalVehicleLivery[];
 }
+
+const PAINT_PRESETS: Array<{ label: string; hex: string }> = [
+  { label: "Midnight", hex: "#161925" },
+  { label: "Purple", hex: "#6b21a8" },
+  { label: "Black", hex: "#111827" },
+  { label: "White", hex: "#f8fafc" },
+  { label: "Red", hex: "#dc2626" },
+  { label: "Blue", hex: "#2563eb" },
+  { label: "Yellow", hex: "#eab308" },
+];
 
 const BLEND_MODES: BlendMode[] = [
   "normal",
@@ -215,10 +224,12 @@ export const App: React.FC = () => {
   const [imagesByRef, setImagesByRef] = useState<Map<string, CanvasImageSource>>(new Map());
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>("layer_side_emblem");
 
-  const [showUvOverlay, setShowUvOverlay] = useState(true);
-  const [showBleedMargin, setShowBleedMargin] = useState(true);
-  const [showUvHeatmap, setShowUvHeatmap] = useState(false);
+  const [showUvOverlay] = useState(false);
+  const [showBleedMargin] = useState(false);
+  const [showUvHeatmap, setShowUvHeatmap] = useState(true);
   const [wireframe3d, setWireframe3d] = useState(false);
+  const [vehicleCategory, setVehicleCategory] = useState<string>("All");
+  const [vehicleSearch, setVehicleSearch] = useState<string>("");
   const [viewMode, setViewMode] = useState<"split" | "2d" | "3d">("split");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [busyExport, setBusyExport] = useState(false);
@@ -519,22 +530,32 @@ export const App: React.FC = () => {
       const maskCanvas = document.createElement("canvas");
       maskCanvas.width = resolutionSize;
       maskCanvas.height = resolutionSize;
+      renderRecipeTo2dCanvas(
+        maskCanvas,
+        recipe,
+        imagesByRef,
+        { width: resolutionSize, height: resolutionSize },
+        {
+          zones: customZones,
+          showUvOverlay: false,
+          showBleedMargin: false,
+          showUvHeatmap: false,
+          selectedLayerId: null,
+          skipBackground: true,
+        }
+      );
       const mctx = maskCanvas.getContext("2d");
       if (mctx) {
-        mctx.fillStyle = "#000000";
-        mctx.fillRect(0, 0, resolutionSize, resolutionSize);
-        mctx.fillStyle = "#ffffff";
-        for (const layer of recipe.layers) {
-          if (!layer.visible) continue;
-          const zone = customZones[layer.uv_zone];
-          const bleed = recipe.canvas.bleed_margin;
-          mctx.fillRect(
-            Math.max(0, (zone.x - bleed) * resolutionSize),
-            Math.max(0, (zone.y - bleed) * resolutionSize),
-            (zone.width + bleed * 2) * resolutionSize,
-            (zone.height + bleed * 2) * resolutionSize
-          );
+        const imgData = mctx.getImageData(0, 0, resolutionSize, resolutionSize);
+        const px = imgData.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const a = px[i + 3] ?? 0;
+          px[i] = a;
+          px[i + 1] = a;
+          px[i + 2] = a;
+          px[i + 3] = 255;
         }
+        mctx.putImageData(imgData, 0, 0);
         bakedMaskPng = await canvasToPngBytes(maskCanvas);
       }
     }
@@ -725,7 +746,7 @@ export const App: React.FC = () => {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const img = await bytesToHtmlImage(bytes, file.type || "image/png");
       setUvWireframeImg(img);
-      setShowUvOverlay(true);
+      setShowUvHeatmap(true);
       setExportStatus(`Loaded local UV wireframe '${file.name}'.`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
@@ -756,7 +777,9 @@ export const App: React.FC = () => {
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       const img = await bytesToHtmlImage(bytes, "image/png");
-      const assetRef = `livery_${activeLocalVehicleId || "custom"}_${livery.id}.png`;
+      const safeVid = (activeLocalVehicleId || "custom").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeLid = livery.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const assetRef = `assets/livery_${safeVid}_${safeLid}.png`;
       setAssetsBytes((prev) => {
         const next = new Map(prev);
         next.set(assetRef, bytes);
@@ -949,22 +972,6 @@ export const App: React.FC = () => {
                   <option value="Linear">Linear</option>
                 </select>
               </label>
-              <label className="field-label">
-                Bleed Margin ({(recipe.canvas.bleed_margin * 100).toFixed(1)}%)
-                <input
-                  type="range"
-                  min={0}
-                  max={0.05}
-                  step={0.005}
-                  value={recipe.canvas.bleed_margin}
-                  onChange={(e) =>
-                    setRecipe((p) => ({
-                      ...p,
-                      canvas: { ...p.canvas, bleed_margin: Number(e.target.value) },
-                    }))
-                  }
-                />
-              </label>
             </div>
 
             <div className="checkbox-row">
@@ -993,24 +1000,52 @@ export const App: React.FC = () => {
                 Export Mask
               </label>
             </div>
-            <label className="field-label">
-              Canvas Background Color
-              <input
-                type="color"
-                value={recipe.canvas.background_color.slice(0, 7)}
-                onChange={(e) =>
-                  setRecipe((p) => ({
-                    ...p,
-                    canvas: { ...p.canvas, background_color: `${e.target.value}ff` },
-                  }))
-                }
-              />
-            </label>
+            <div className="field-label">
+              <span>Body Paint Color ({recipe.canvas.background_color.slice(0, 7)})</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                <input
+                  type="color"
+                  aria-label="Body Paint Color"
+                  value={recipe.canvas.background_color.slice(0, 7)}
+                  onChange={(e) =>
+                    setRecipe((p) => ({
+                      ...p,
+                      canvas: { ...p.canvas, background_color: `${e.target.value}ff` },
+                    }))
+                  }
+                />
+                {PAINT_PRESETS.map((p) => (
+                  <button
+                    key={p.hex}
+                    type="button"
+                    title={p.label}
+                    onClick={() =>
+                      setRecipe((prev) => ({
+                        ...prev,
+                        canvas: { ...prev.canvas, background_color: `${p.hex}ff` },
+                      }))
+                    }
+                    style={{
+                      width: "20px",
+                      height: "20px",
+                      borderRadius: "4px",
+                      background: p.hex,
+                      border:
+                        recipe.canvas.background_color.slice(0, 7).toLowerCase() === p.hex
+                          ? "2px solid #38bdf8"
+                          : "1px solid #475569",
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="panel-section">
             <div className="panel-title-row">
-              <span className="panel-title">Local UV & 3D Mesh (BYO)</span>
+              <span className="panel-title">Vehicles ({localVehicles.length} UV2)</span>
               <button
                 type="button"
                 className="btn-secondary small"
@@ -1022,31 +1057,79 @@ export const App: React.FC = () => {
             <p className="muted-note">
               Active: <strong>{templateLabel}</strong>
             </p>
-            {localVehicles.length > 0 && (
-              <label className="field-label">
-                Built-in Local Vehicle
-                <select
-                  value={activeLocalVehicleId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    if (!id) {
-                      setActiveLocalVehicleId("");
-                      handleResetLocalTemplates();
-                      return;
-                    }
-                    const found = localVehicles.find((v) => v.id === id);
-                    if (found) void loadLocalVehiclePreset(found);
-                  }}
-                >
-                  <option value="">Reference Coupe (Default)</option>
-                  {localVehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {localVehicles.length > 0 && (() => {
+              const catCounts = new Map<string, number>();
+              for (const v of localVehicles) {
+                const c = v.category ?? "Other";
+                catCounts.set(c, (catCounts.get(c) ?? 0) + 1);
+              }
+              const categories = Array.from(catCounts.entries()).sort((a, b) =>
+                a[0].localeCompare(b[0])
+              );
+              const q = vehicleSearch.trim().toLowerCase();
+              const filtered = localVehicles.filter((v) => {
+                const catMatch =
+                  vehicleCategory === "All" || (v.category ?? "Other") === vehicleCategory;
+                const qMatch =
+                  !q ||
+                  v.label.toLowerCase().includes(q) ||
+                  v.id.toLowerCase().includes(q) ||
+                  (v.category ?? "").toLowerCase().includes(q);
+                return catMatch && qMatch;
+              });
+              return (
+                <>
+                  <div className="grid-2">
+                    <label className="field-label">
+                      Category
+                      <select
+                        value={vehicleCategory}
+                        onChange={(e) => setVehicleCategory(e.target.value)}
+                      >
+                        <option value="All">All ({localVehicles.length})</option>
+                        {categories.map(([cat, cnt]) => (
+                          <option key={cat} value={cat}>
+                            {cat} ({cnt})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field-label">
+                      Search Vehicle
+                      <input
+                        type="text"
+                        placeholder="sultan, akane, sedan..."
+                        value={vehicleSearch}
+                        onChange={(e) => setVehicleSearch(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="field-label">
+                    Vehicle ({filtered.length} shown)
+                    <select
+                      value={activeLocalVehicleId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        if (!id) {
+                          setActiveLocalVehicleId("");
+                          handleResetLocalTemplates();
+                          return;
+                        }
+                        const found = localVehicles.find((v) => v.id === id);
+                        if (found) void loadLocalVehiclePreset(found);
+                      }}
+                    >
+                      <option value="">Reference Coupe (Default)</option>
+                      {filtered.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} {v.category ? `[${v.category}]` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              );
+            })()}
             {(() => {
               const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
               if (!activePreset?.liveries || activePreset.liveries.length === 0) return null;
@@ -1070,71 +1153,76 @@ export const App: React.FC = () => {
                 </div>
               );
             })()}
-            <div className="btn-row" style={{ flexWrap: "wrap" }}>
-              <label className="btn-secondary small file-btn">
-                <Upload size={12} /> UV JSON
-                <input type="file" accept=".json,application/json" onChange={handleLoadUvZonesJson} />
-              </label>
-              <label className="btn-secondary small file-btn">
-                <Upload size={12} /> UV PNG
-                <input
-                  type="file"
-                  accept=".png,.svg,image/png,image/svg+xml"
-                  onChange={handleLoadUvWireframe}
-                />
-              </label>
-              <label className="btn-secondary small file-btn">
-                <Box size={12} /> Mesh .glb
-                <input type="file" accept=".glb,.gltf" onChange={handleLoadCustomGlb} />
-              </label>
-            </div>
-            {uvWireframeImg && (
-              <label className="field-label">
-                Wireframe Opacity ({Math.round(uvWireframeOpacity * 100)}%)
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={uvWireframeOpacity}
-                  onChange={(e) => setUvWireframeOpacity(Number(e.target.value))}
-                />
-              </label>
-            )}
-            {customGlbBytes && (
-              <>
-                <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+            <details style={{ marginTop: "6px" }}>
+              <summary className="muted-note" style={{ cursor: "pointer" }}>
+                Advanced BYO Mesh / UV
+              </summary>
+              <div className="btn-row" style={{ flexWrap: "wrap", marginTop: "6px" }}>
+                <label className="btn-secondary small file-btn">
+                  <Upload size={12} /> UV JSON
+                  <input type="file" accept=".json,application/json" onChange={handleLoadUvZonesJson} />
+                </label>
+                <label className="btn-secondary small file-btn">
+                  <Upload size={12} /> UV PNG
                   <input
-                    type="checkbox"
-                    checked={flipGlbUvY}
-                    onChange={(e) => setFlipGlbUvY(e.target.checked)}
+                    type="file"
+                    accept=".png,.svg,image/png,image/svg+xml"
+                    onChange={handleLoadUvWireframe}
                   />
-                  Flip Texture Y (glTF UV toggle)
                 </label>
-                <label className="field-label" style={{ marginTop: "6px" }}>
-                  GLB UV Mapping Mode
-                  <select
-                    value={glbProjectionMode}
-                    onChange={(e) => setGlbProjectionMode(e.target.value as GlbUvProjectionMode)}
-                  >
-                    <option value="auto">Auto (Planar Preview if Collapsed)</option>
-                    <option value="planar">Simulated Zone Projection (Preview)</option>
-                    <option value="raw">Raw glTF UV0 (Strict)</option>
-                  </select>
+                <label className="btn-secondary small file-btn">
+                  <Box size={12} /> Mesh .glb
+                  <input type="file" accept=".glb,.gltf" onChange={handleLoadCustomGlb} />
                 </label>
-                {glbInspectSummary && (
-                  <p className="muted-note" style={{ fontSize: "11px", lineHeight: 1.35 }}>
-                    Body tris: {glbInspectSummary.bodyTriangles} · Excluded wheels/underbody:{" "}
-                    {glbInspectSummary.excludedTriangles}
-                    {glbInspectSummary.planarProjectionApplied
-                      ? ` · Collapsed UV0 (${Math.round(
-                          glbInspectSummary.collapsedRatio * 100
-                        )}%): using simulated Zone UV preview (2D Canvas stays exact).`
-                      : ""}
-                  </p>
-                )}
-              </>
-            )}
+              </div>
+              {uvWireframeImg && (
+                <label className="field-label">
+                  Wireframe Opacity ({Math.round(uvWireframeOpacity * 100)}%)
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={uvWireframeOpacity}
+                    onChange={(e) => setUvWireframeOpacity(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {customGlbBytes && (
+                <>
+                  <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+                    <input
+                      type="checkbox"
+                      checked={flipGlbUvY}
+                      onChange={(e) => setFlipGlbUvY(e.target.checked)}
+                    />
+                    Flip Texture Y (glTF UV toggle)
+                  </label>
+                  <label className="field-label" style={{ marginTop: "6px" }}>
+                    GLB UV Mapping Mode
+                    <select
+                      value={glbProjectionMode}
+                      onChange={(e) => setGlbProjectionMode(e.target.value as GlbUvProjectionMode)}
+                    >
+                      <option value="auto">Auto (Planar Preview if Collapsed)</option>
+                      <option value="planar">Simulated Zone Projection (Preview)</option>
+                      <option value="raw">Raw glTF UV0 (Strict)</option>
+                    </select>
+                  </label>
+                  {glbInspectSummary && (
+                    <p className="muted-note" style={{ fontSize: "11px", lineHeight: 1.35 }}>
+                      Body tris: {glbInspectSummary.bodyTriangles} · Excluded wheels/underbody:{" "}
+                      {glbInspectSummary.excludedTriangles}
+                      {glbInspectSummary.planarProjectionApplied
+                        ? ` · Collapsed UV0 (${Math.round(
+                            glbInspectSummary.collapsedRatio * 100
+                          )}%): using simulated Zone UV preview (2D Canvas stays exact).`
+                        : ""}
+                    </p>
+                  )}
+                </>
+              )}
+            </details>
           </div>
 
           <div className="panel-section">
@@ -1225,24 +1313,8 @@ export const App: React.FC = () => {
         {/* Center Viewport: 2D UV Canvas & 3D Preview */}
         <main className="viewport-area">
           <div className="viewport-toolbar">
-            <label>
-              <input
-                type="checkbox"
-                checked={showUvOverlay}
-                onChange={(e) => setShowUvOverlay(e.target.checked)}
-              />
-              UV Zones
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={showBleedMargin}
-                onChange={(e) => setShowBleedMargin(e.target.checked)}
-              />
-              Bleed Margin
-            </label>
             {uvHeatmapImg && (
-              <label title="Green=clean UV, Orange/Red=stretched, Magenta=overlapping UV islands">
+              <label title="Blue=body shell, Pink=doors/small panels">
                 <input
                   type="checkbox"
                   checked={showUvHeatmap}
@@ -1307,25 +1379,6 @@ export const App: React.FC = () => {
               <div className="panel-title-row">
                 <span className="panel-title">Layer Transform & Blend</span>
               </div>
-
-              <label className="field-label">
-                UV Zone
-                <select
-                  value={selectedLayer.uv_zone}
-                  disabled={selectedLayer.locked}
-                  onChange={(e) =>
-                    updateLayer(selectedLayer.id, (l) =>
-                      moveLayerToZone(l, e.target.value as UvZone, customZones)
-                    )
-                  }
-                >
-                  {SUPPORTED_UV_ZONES.map((z) => (
-                    <option key={z} value={z}>
-                      {z}
-                    </option>
-                  ))}
-                </select>
-              </label>
 
               <div className="grid-2">
                 <label className="field-label">
@@ -1600,30 +1653,6 @@ export const App: React.FC = () => {
                   type="button"
                   className="btn-secondary small"
                   disabled={selectedLayer.locked}
-                  onClick={() => {
-                    const z = customZones[selectedLayer.uv_zone];
-                    updateLayer(selectedLayer.id, (l) => {
-                      const aspect = getCanvasImageAspect(
-                        l.asset_ref ? imagesByRef.get(l.asset_ref) : undefined
-                      );
-                      const fit = fitTransformInZone(z, aspect, 0.85);
-                      return {
-                        ...l,
-                        transform: {
-                          ...l.transform,
-                          ...fit,
-                          rotation_deg: 0,
-                        },
-                      };
-                    });
-                  }}
-                >
-                  Fit to Zone
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary small"
-                  disabled={selectedLayer.locked}
                   onClick={() =>
                     updateLayer(selectedLayer.id, (l) => ({
                       ...l,
@@ -1683,6 +1712,25 @@ export const App: React.FC = () => {
 
           <ByokPanel
             onApplyAiAsset={handleApplyAiAsset}
+            onReplaceSelectedAsset={
+              selectedLayer?.asset_ref
+                ? async (newBytes: Uint8Array) => {
+                    const ref = selectedLayer.asset_ref!;
+                    const img = await bytesToHtmlImage(newBytes, "image/png");
+                    setAssetsBytes((prev) => {
+                      const next = new Map(prev);
+                      next.set(ref, newBytes);
+                      return next;
+                    });
+                    setImagesByRef((prev) => {
+                      const next = new Map(prev);
+                      next.set(ref, img);
+                      return next;
+                    });
+                    setExportStatus(`Removed background on '${selectedLayer.name}'.`);
+                  }
+                : undefined
+            }
             activeZone={customZones[selectedLayer?.uv_zone ?? "hood"]}
             bleedMargin={recipe.canvas.bleed_margin}
             selectedAssetBytes={
