@@ -2,6 +2,7 @@ node_modules/
 dist/
 studio/dist/
 studio/public/local_vehicles/
+dist_templates/
 asi/build/
 .env
 .env.*

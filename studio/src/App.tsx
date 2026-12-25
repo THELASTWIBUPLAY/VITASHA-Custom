@@ -12,6 +12,7 @@ import {
   FlipVertical2,
   FolderArchive,
   Layers,
+  LayoutGrid,
   Lock,
   Plus,
   Redo2,
@@ -40,6 +41,7 @@ import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
 import { Viewport3D } from "./components/Viewport3D.js";
 import { ByokPanel } from "./components/ByokPanel.js";
 import { ImporterBridgePanel } from "./components/ImporterBridgePanel.js";
+import { TemplateGalleryModal } from "./components/TemplateGalleryModal.js";
 import {
   canvasToPngBytes,
   finalizeCutoutMaskAndDiffuse,
@@ -68,6 +70,10 @@ import {
   type UvZoneRect,
 } from "./engine/uvZones.js";
 import { parseUvZonesConfig } from "./engine/uvTemplateLoader.js";
+import {
+  extractClassifiedGlbUvTriangles,
+  renderGfxTemplateCanvas,
+} from "./engine/uvTemplateExport.js";
 import type { GlbUvProjectionMode, MeshInspectSummary } from "./engine/meshFilter.js";
 
 function createDefaultStarterPngBytes(): Uint8Array {
@@ -158,6 +164,7 @@ interface LocalVehiclePreset {
   uv_zones: string;
   wireframe?: string;
   heatmap?: string;
+  template_2048?: string;
   glb?: string;
   projection_mode?: GlbUvProjectionMode;
   defaultTargetHash?: string;
@@ -312,6 +319,7 @@ export const App: React.FC = () => {
   const [activeMaskHash, setActiveMaskHash] = useState<string>("");
   const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
   const [presetSaveName, setPresetSaveName] = useState("");
+  const [galleryOpen, setGalleryOpen] = useState(false);
 
   // Local bring-your-own UV template & 3D mesh (zero original game assets in repo)
   const [customZones, setCustomZones] = useState<Record<UvZone, UvZoneRect>>(REFERENCE_UV_ZONES);
@@ -1091,6 +1099,48 @@ export const App: React.FC = () => {
     setExportStatus("Reset UV template & 3D mesh to synthetic reference coupe.");
   };
 
+  const handleDownloadGfxTemplate = async (
+    targetPreset: Pick<LocalVehiclePreset, "id" | "label" | "glb" | "template_2048"> | null,
+    size: 2048 | 4096
+  ) => {
+    const vid = targetPreset?.id || vehicleId || "custom";
+    const lbl = targetPreset?.label || templateLabel || vid;
+    setExportStatus(`Rendering ${size}x${size} 1:1 GFX template for ${vid}...`);
+    try {
+      if (size === 2048 && targetPreset?.template_2048) {
+        const res = await fetch(targetPreset.template_2048);
+        if (res.ok) {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          downloadUint8Array(bytes, `${vid}_uv_template_2048.png`, "image/png");
+          setExportStatus(`Downloaded 1:1 template '${vid}_uv_template_2048.png'.`);
+          return;
+        }
+      }
+
+      let glbToUse: Uint8Array | null =
+        !targetPreset || targetPreset.id === activeLocalVehicleId ? customGlbBytes : null;
+      if (!glbToUse && targetPreset?.glb) {
+        const res = await fetch(targetPreset.glb);
+        if (res.ok) glbToUse = new Uint8Array(await res.arrayBuffer());
+      }
+
+      const parsedGlb = glbToUse ? extractClassifiedGlbUvTriangles(glbToUse) : null;
+      const tplCanvas = document.createElement("canvas");
+      renderGfxTemplateCanvas(tplCanvas, {
+        size,
+        vehicleId: vid,
+        label: lbl,
+        triangles: parsedGlb?.triangles,
+        zones: parsedGlb?.triangles.length ? undefined : customZones,
+      });
+      const pngBytes = await canvasToPngBytes(tplCanvas);
+      downloadUint8Array(pngBytes, `${vid}_uv_template_${size}.png`, "image/png");
+      setExportStatus(`Downloaded 1:1 template '${vid}_uv_template_${size}.png'.`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="studio-shell">
       <header className="studio-topbar">
@@ -1122,6 +1172,15 @@ export const App: React.FC = () => {
               <Redo2 size={13} /> Redo
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn-secondary small"
+            title="Browse & download 1:1 GFX UV templates"
+            onClick={() => setGalleryOpen(true)}
+          >
+            <LayoutGrid size={13} /> UV Templates
+          </button>
 
           <div className="segmented">
             <button
@@ -1467,6 +1526,37 @@ export const App: React.FC = () => {
                 </div>
               );
             })()}
+            <div className="btn-row" style={{ flexWrap: "wrap", marginTop: "4px" }}>
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={() => {
+                  const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
+                  void handleDownloadGfxTemplate(found, 2048);
+                }}
+              >
+                <Download size={12} /> 1:1 Template 2048
+              </button>
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={() => {
+                  const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
+                  void handleDownloadGfxTemplate(found, 4096);
+                }}
+              >
+                4096
+              </button>
+              {localVehicles.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  onClick={() => setGalleryOpen(true)}
+                >
+                  <LayoutGrid size={12} /> Gallery
+                </button>
+              )}
+            </div>
             <details style={{ marginTop: "6px" }}>
               <summary className="muted-note" style={{ cursor: "pointer" }}>
                 Advanced BYO Mesh / UV
@@ -2234,6 +2324,21 @@ export const App: React.FC = () => {
           />
         </aside>
       </div>
+
+      <TemplateGalleryModal
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        vehicles={localVehicles}
+        activeVehicleId={activeLocalVehicleId}
+        onSelectVehicle={(v) => {
+          const found = localVehicles.find((item) => item.id === v.id);
+          if (found) void loadLocalVehiclePreset(found);
+        }}
+        onDownloadTemplatePng={async (v, sz) => {
+          const found = localVehicles.find((item) => item.id === v.id) ?? v;
+          await handleDownloadGfxTemplate(found, sz);
+        }}
+      />
     </div>
   );
 };

@@ -4,7 +4,10 @@ VITASHA-Custom Local Vehicle & UV2 Livery Extractor
 
 Builds studio/public/local_vehicles/ from a user's local GTA VI dump via vicerpf:
   1. Extracts & converts vehicle *_hi.zft models into UV2-patched model.glb (TEXCOORD_2 -> UV0)
-  2. Renders 1024x1024 UV2 wireframe.png & heatmap.png overlays + uv_zones.json
+  2. Classifies every triangle in 3D (Hood, Roof, Trunk, Left, Right, Bumpers, Spoiler) and renders:
+     - 1024x1024 3D-color-coded heatmap.png & wireframe.png
+     - Optional 2048x2048 transparent GFX Designer Templates (--templates) + GitHub Release Pack (--templates-zip)
+       complete with color-coded panel overlays, wireframe seams, 256px ruler grid, and FRONT orientation arrows
   3. Optionally extracts & matches ttdb_vehicles_loose_*.ttpf textures against UV2 silhouettes
      to auto-map stock diffuse & companion mask 16-hex hashes into index.json
 
@@ -18,6 +21,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -25,11 +29,12 @@ import struct
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 KNOWN_LIVERY_MAP: dict[str, dict[str, Any]] = {
     "sultan": {
@@ -87,6 +92,18 @@ KNOWN_LIVERY_MAP: dict[str, dict[str, Any]] = {
             },
         ],
     },
+}
+
+PANEL_STYLES: dict[str, tuple[str, tuple[int, int, int]]] = {
+    "hood": ("HOOD", (167, 139, 250)),
+    "roof": ("ROOF", (52, 211, 153)),
+    "trunk": ("TRUNK", (251, 191, 36)),
+    "body_left": ("LEFT", (56, 189, 248)),
+    "body_right": ("RIGHT", (244, 114, 182)),
+    "front_bumper": ("FRONT", (251, 113, 133)),
+    "rear_bumper": ("REAR", (96, 165, 250)),
+    "spoiler": ("SPOILER", (20, 184, 166)),
+    "trim": ("TRIM", (148, 163, 184)),
 }
 
 ARCHIVE_CATEGORY_RULES: list[tuple[str, str]] = [
@@ -175,6 +192,259 @@ def find_uv0_offset(zft: bytes, uv0: np.ndarray) -> int:
                         if float(np.abs(chk - uv0).max()) < 0.0025:
                             return cand
     return -1
+
+
+def resolve_joint_names(gltf: dict[str, Any], mesh_idx: int) -> list[str]:
+    nodes = gltf.get("nodes", [])
+    skins = gltf.get("skins", [])
+    for node in nodes:
+        if node.get("mesh") == mesh_idx and "skin" in node:
+            skin = skins[node["skin"]]
+            return [str(nodes[j].get("name", "")) for j in skin.get("joints", [])]
+    return []
+
+
+def classify_triangles_for_prims(
+    prim_batches: list[dict[str, Any]],
+) -> tuple[bool, dict[str, list[np.ndarray]]]:
+    """Classifies all triangles across body primitives into 3D car panels."""
+    all_pos = np.vstack([b["pos"] for b in prim_batches])
+    pmin = all_pos.min(axis=0)
+    pmax = all_pos.max(axis=0)
+    x_mid = float((pmin[0] + pmax[0]) * 0.5)
+    y_min, y_max = float(pmin[1]), float(pmax[1])
+    y_span = max(0.01, y_max - y_min)
+    z_min, z_max = float(pmin[2]), float(pmax[2])
+    z_span = max(0.01, z_max - z_min)
+
+    bonnet_zs: list[float] = []
+    boot_zs: list[float] = []
+    for b in prim_batches:
+        bones = b["bones"]
+        if bones is None:
+            continue
+        pos = b["pos"]
+        tri_idx = b["idx"]
+        jnames = b["joint_names"]
+        for ci, jname in enumerate(jnames):
+            low = jname.lower()
+            if "bonnet" in low or "hood" in low:
+                mask = bones[tri_idx[:, 0]] == ci
+                if np.any(mask):
+                    bonnet_zs.extend(pos[tri_idx[mask, 0], 2].tolist())
+            elif "boot" in low or "trunk" in low:
+                mask = bones[tri_idx[:, 0]] == ci
+                if np.any(mask):
+                    boot_zs.extend(pos[tri_idx[mask, 0], 2].tolist())
+
+    front_is_neg_z = (
+        (sum(bonnet_zs) / len(bonnet_zs)) < (sum(boot_zs) / len(boot_zs))
+        if (bonnet_zs and boot_zs)
+        else True
+    )
+    hood_end_z = (z_min + z_span * 0.36) if front_is_neg_z else (z_max - z_span * 0.36)
+    trunk_start_z = (z_min + z_span * 0.72) if front_is_neg_z else (z_max - z_span * 0.72)
+
+    for b in prim_batches:
+        pos = b["pos"]
+        tri_idx = b["idx"]
+        bones = b["bones"]
+        jnames = b["joint_names"]
+        p0 = pos[tri_idx[:, 0]]
+        p1 = pos[tri_idx[:, 1]]
+        p2 = pos[tri_idx[:, 2]]
+        cent = (p0 + p1 + p2) / 3.0
+        fn = np.cross(p1 - p0, p2 - p0)
+        fl = np.linalg.norm(fn, axis=1, keepdims=True)
+        fn = fn / np.maximum(1e-7, fl)
+
+        n = len(tri_idx)
+        labels = ["trim"] * n
+        bnames: list[str] | None = None
+        if bones is not None and jnames:
+            first_bones = bones[tri_idx[:, 0]]
+            bnames = [jnames[int(bi)] if 0 <= int(bi) < len(jnames) else "" for bi in first_bones]
+
+        abs_x = np.abs(fn[:, 0])
+        abs_y = np.abs(fn[:, 1])
+        abs_z = np.abs(fn[:, 2])
+
+        for ti in range(n):
+            bname = bnames[ti].lower() if bnames is not None else ""
+            nx, ny, nz = float(fn[ti, 0]), float(fn[ti, 1]), float(fn[ti, 2])
+            cx, cy, cz = float(cent[ti, 0]), float(cent[ti, 1]), float(cent[ti, 2])
+            ax, ay, az = float(abs_x[ti]), float(abs_y[ti]), float(abs_z[ti])
+
+            if "spoiler" in bname:
+                labels[ti] = "spoiler"
+            elif "bumper_f" in bname:
+                labels[ti] = "front_bumper"
+            elif "bumper_r" in bname:
+                labels[ti] = "rear_bumper"
+            elif ("bonnet" in bname or "hood" in bname) and ny > 0.2:
+                labels[ti] = "hood"
+            elif ("boot" in bname or "trunk" in bname) and ny > 0.2:
+                labels[ti] = "trunk"
+            elif ax >= ay * 0.75 and ax >= az * 0.75:
+                labels[ti] = "body_left" if (nx < -0.15 or cx < x_mid - 0.1) else "body_right"
+            elif ny > 0.25 and ay >= az:
+                in_hood = cz < hood_end_z if front_is_neg_z else cz > hood_end_z
+                in_trunk = cz > trunk_start_z if front_is_neg_z else cz < trunk_start_z
+                if in_hood:
+                    labels[ti] = "hood"
+                elif in_trunk:
+                    labels[ti] = "trunk"
+                elif cy > y_min + y_span * 0.48:
+                    labels[ti] = "roof"
+                else:
+                    labels[ti] = "body_left" if cx < x_mid else "body_right"
+            else:
+                is_front = nz < 0 if front_is_neg_z else nz > 0
+                in_front_end = cz < hood_end_z if front_is_neg_z else cz > hood_end_z
+                in_rear_end = cz > trunk_start_z if front_is_neg_z else cz < trunk_start_z
+                if is_front or in_front_end:
+                    labels[ti] = "front_bumper"
+                elif not is_front or in_rear_end:
+                    labels[ti] = "rear_bumper"
+                else:
+                    labels[ti] = "body_left" if cx < x_mid else "body_right"
+
+        b["labels"] = labels
+
+    return front_is_neg_z, {}
+
+
+def render_uv_assets(
+    prim_batches: list[dict[str, Any]],
+    front_is_neg_z: bool,
+    vid: str,
+    label: str,
+    wf_out: Path,
+    hm_out: Path,
+    template_2048_out: Path | None = None,
+) -> None:
+    sz_hm = 1024
+    wf_img = Image.new("RGBA", (sz_hm, sz_hm), (0, 0, 0, 0))
+    hm_img = Image.new("RGBA", (sz_hm, sz_hm), (0, 0, 0, 0))
+    wf_draw = ImageDraw.Draw(wf_img)
+    hm_draw = ImageDraw.Draw(hm_img)
+
+    for b in prim_batches:
+        uv2 = b["uv2"]
+        tri_idx = b["idx"]
+        labels = b["labels"]
+        xs = uv2[:, 0] * sz_hm
+        ys = uv2[:, 1] * sz_hm
+        for ti, (ia, ib, ic) in enumerate(tri_idx):
+            rgb = PANEL_STYLES.get(labels[ti], PANEL_STYLES["trim"])[1]
+            p0 = (float(xs[ia]), float(ys[ia]))
+            p1 = (float(xs[ib]), float(ys[ib]))
+            p2 = (float(xs[ic]), float(ys[ic]))
+            hm_draw.polygon([p0, p1, p2], fill=(rgb[0], rgb[1], rgb[2], 82))
+            wf_draw.line([p0, p1, p2, p0], fill=(rgb[0], rgb[1], rgb[2], 210), width=1)
+
+    wf_img.save(wf_out)
+    hm_img.save(hm_out)
+
+    if template_2048_out is None:
+        return
+
+    sz = 2048
+    tpl = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(tpl)
+
+    # Subtle 256px reference pixel grid (transparent-friendly for Photoshop/CSP/ibisPaint overlays)
+    for g in range(256, sz, 256):
+        draw.line([(g, 0), (g, sz)], fill=(148, 163, 184, 34), width=1)
+        draw.line([(0, g), (sz, g)], fill=(148, 163, 184, 34), width=1)
+
+    # Collect per-panel UV centroids, UV triangle area, and forward vector for artist callouts
+    panel_uvs: dict[str, list[tuple[float, float, float, float]]] = {}
+
+    for b in prim_batches:
+        uv2 = b["uv2"]
+        pos = b["pos"]
+        tri_idx = b["idx"]
+        labels = b["labels"]
+        xs = uv2[:, 0] * sz
+        ys = uv2[:, 1] * sz
+        for ti, (ia, ib, ic) in enumerate(tri_idx):
+            lbl = labels[ti]
+            rgb = PANEL_STYLES.get(lbl, PANEL_STYLES["trim"])[1]
+            u0, v0 = float(uv2[ia, 0]), float(uv2[ia, 1])
+            u1, v1 = float(uv2[ib, 0]), float(uv2[ib, 1])
+            u2, v2 = float(uv2[ic, 0]), float(uv2[ic, 1])
+            p0 = (float(xs[ia]), float(ys[ia]))
+            p1 = (float(xs[ib]), float(ys[ib]))
+            p2 = (float(xs[ic]), float(ys[ic]))
+            draw.polygon([p0, p1, p2], fill=(rgb[0], rgb[1], rgb[2], 56))
+            draw.line([p0, p1, p2, p0], fill=(rgb[0], rgb[1], rgb[2], 200), width=1)
+            area_uv = abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5
+            cu = (u0 + u1 + u2) / 3.0
+            cv = (v0 + v1 + v2) / 3.0
+            cz = float((pos[ia, 2] + pos[ib, 2] + pos[ic, 2]) / 3.0)
+            fwd = -cz if front_is_neg_z else cz
+            panel_uvs.setdefault(lbl, []).append((cu, cv, fwd, max(1e-7, area_uv)))
+
+    try:
+        font = ImageFont.load_default(size=18)
+        stamp_font = ImageFont.load_default(size=15)
+    except TypeError:
+        font = ImageFont.load_default()
+        stamp_font = font
+
+    for lbl, pts in panel_uvs.items():
+        if lbl == "trim" or len(pts) < 40:
+            continue
+        arr = np.array(pts, dtype=np.float32)
+        total_area = float(arr[:, 3].sum())
+        if total_area < 0.004:
+            continue
+
+        # Locate the largest UV island peak via area-weighted 16x16 density grid
+        gx = np.clip((arr[:, 0] * 16).astype(int), 0, 15)
+        gy = np.clip((arr[:, 1] * 16).astype(int), 0, 15)
+        grid = np.zeros((16, 16), dtype=np.float32)
+        np.add.at(grid, (gy, gx), arr[:, 3])
+        py, px = np.unravel_index(int(np.argmax(grid)), grid.shape)
+        peak_u = (px + 0.5) / 16.0
+        peak_v = (py + 0.5) / 16.0
+
+        near = arr[(np.abs(arr[:, 0] - peak_u) < 0.16) & (np.abs(arr[:, 1] - peak_v) < 0.16)]
+        if len(near) < 15:
+            near = arr
+        w = near[:, 3]
+        w_sum = float(w.sum())
+        cx_px = float((near[:, 0] * w).sum() / w_sum * sz)
+        cy_px = float((near[:, 1] * w).sum() / w_sum * sz)
+
+        title, rgb = PANEL_STYLES[lbl]
+        fwd_mean = float((near[:, 2] * w).sum() / w_sum)
+        u_mean = cx_px / sz
+        v_mean = cy_px / sz
+        fwd_vals = near[:, 2] - fwd_mean
+        du = float((w * (near[:, 0] - u_mean) * fwd_vals).sum() / w_sum)
+        dv = float((w * (near[:, 1] - v_mean) * fwd_vals).sum() / w_sum)
+        mag = math.hypot(du, dv)
+
+        bw, bh = 136, 38
+        bx0 = int(max(8, min(sz - bw - 8, cx_px - bw * 0.5)))
+        by0 = int(max(8, min(sz - bh - 8, cy_px - bh * 0.5)))
+        draw.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=7, fill=(9, 13, 22, 215), outline=(rgb[0], rgb[1], rgb[2], 245), width=2)
+        draw.text((bx0 + 12, by0 + 9), f"{title}", fill=(241, 245, 249, 255), font=font)
+        if mag > 1e-6:
+            ax, ay = bx0 + bw - 22, by0 + bh // 2
+            ux, uy = du / mag, dv / mag
+            ex, ey = ax + ux * 12, ay + uy * 12
+            draw.line([(ax - ux * 6, ay - uy * 6), (ex, ey)], fill=(rgb[0], rgb[1], rgb[2], 255), width=3)
+            draw.ellipse([ex - 4, ey - 4, ex + 4, ey + 4], fill=(rgb[0], rgb[1], rgb[2], 255))
+
+    # Top-left compact non-destructive canvas stamp
+    draw.rectangle([10, 10, 520, 42], fill=(9, 13, 22, 200), outline=(56, 189, 248, 190), width=1)
+    draw.text((18, 17), f"VITASHA UV 2048x2048 | {vid} | {label[:28]}", fill=(241, 245, 249, 255), font=stamp_font)
+
+    template_2048_out.parent.mkdir(parents=True, exist_ok=True)
+    tpl.save(template_2048_out)
 
 
 def run_vicerpf(vicerpf_exe: str, args: list[str]) -> None:
@@ -284,16 +554,13 @@ def match_vehicle_hashes(
     m_mat = np.stack([x[3] for x in masks]) if masks else np.zeros((0, size * size), dtype=np.float32)
     m_sum = m_mat.sum(axis=1) if masks else np.zeros((0,), dtype=np.float32)
 
-    # First assign best vehicle per mask & per high-confidence diffuse (preventing cross-car theft)
     veh_masks_found: dict[str, list[tuple[float, str, str, np.ndarray, np.ndarray]]] = {v: [] for v in veh_ids}
     for mh, mpath, _, mm0, mm1 in masks:
         msum = float(mm0.sum())
         inter = np.maximum(v_mat @ mm0, v_mat @ mm1)
         iou = inter / np.maximum(1.0, v_sum + msum - inter)
         if len(iou) < 2:
-            bi = 0
-            biou = float(iou[0])
-            margin = biou
+            bi, biou, margin = 0, float(iou[0]), float(iou[0])
         else:
             top2 = np.argsort(iou)[-2:]
             bi, bi2 = int(top2[-1]), int(top2[-2])
@@ -310,9 +577,7 @@ def match_vehicle_hashes(
         iou = inter / np.maximum(1.0, v_sum + dsum - inter)
         prec = inter / max(1.0, dsum)
         if len(iou) < 2:
-            bi = 0
-            biou = float(iou[0])
-            margin = biou
+            bi, biou, margin = 0, float(iou[0]), float(iou[0])
         else:
             top2 = np.argsort(iou)[-2:]
             bi, bi2 = int(top2[-1]), int(top2[-2])
@@ -337,7 +602,6 @@ def match_vehicle_hashes(
             mi = np.maximum(d_mat @ mm0, d_mat @ mm1)
             miou = mi / np.maximum(1.0, d_sum + float(mm0.sum()) - mi)
             di = int(np.argmax(miou))
-            # Guard: diffuse must belong primarily to this vehicle (top vehicle or within 0.04 IoU) & prec >= 0.65
             d_inter = float(max((v_mat[vi] @ diffs[di][3]), (v_mat[vi] @ diffs[di][4])))
             d_iou_this = d_inter / max(1.0, float(v_sum[vi] + diffs[di][3].sum() - d_inter))
             d_prec_this = d_inter / max(1.0, float(diffs[di][3].sum()))
@@ -346,7 +610,7 @@ def match_vehicle_hashes(
                 best_diff = (diffs[di][0], diffs[di][1], d_iou_this)
 
         if best_diff and not best_mask and len(masks) > 0:
-            _, di_idx, _, _, dm0, dm1 = ds[0]
+            _, _, _, _, dm0, dm1 = ds[0]
             mi = np.maximum(m_mat @ dm0, m_mat @ dm1)
             miou = mi / np.maximum(1.0, m_sum + float(dm0.sum()) - mi)
             mi_idx = int(np.argmax(miou))
@@ -367,13 +631,15 @@ def match_vehicle_hashes(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build studio/public/local_vehicles UV2 library from GTA VI dump.")
+    parser = argparse.ArgumentParser(description="Build studio/public/local_vehicles UV2 library & 2048px GFX templates.")
     parser.add_argument("--game", default=os.environ.get("GTA6_GAME_DIR", ""), help="Path to GTA VI game folder")
     parser.add_argument("--vicerpf", default=os.environ.get("VICERPF_EXE", "vicerpf"), help="Path to vicerpf executable")
     parser.add_argument("--out", default="studio/public/local_vehicles", help="Output directory")
     parser.add_argument("--work", default="", help="Scratch working folder for extracted .zft/.glb/.ttpf files")
     parser.add_argument("--skip-convert", action="store_true", help="Reuse already extracted files inside --work without running vicerpf")
-    parser.add_argument("--match-hashes", action="store_true", help="Extract/scan ttdb_vehicles_loose_* to auto-map diffuse & mask 16-hex hashes")
+    parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles_loose_* to auto-map diffuse & mask 16-hex hashes")
+    parser.add_argument("--templates", action="store_true", help="Generate 2048x2048 3D-labeled transparent GFX template PNG per vehicle")
+    parser.add_argument("--templates-zip", default="", help="Optional output ZIP path packing all generated 2048x2048 templates by category (for GitHub Releases)")
     args = parser.parse_args()
 
     out_root = Path(args.out).resolve()
@@ -411,7 +677,6 @@ def main() -> int:
                 if store_path.exists():
                     run_vicerpf(args.vicerpf, ["convert", str(store_path), "-o", str(work_dir / "stores" / store_name)])
 
-    # Load existing index categories/liveries if present so re-runs are idempotent
     existing_index: dict[str, dict[str, Any]] = {}
     existing_index_path = out_root / "index.json"
     if existing_index_path.exists():
@@ -444,11 +709,12 @@ def main() -> int:
         zfts[vid] = z
 
     common = sorted(set(glbs) & set(zfts))
-    print(f"[build] Patching UV2 across {len(common)} GLB+ZFT pairs...", flush=True)
+    print(f"[build] Patching UV2 & 3D panel classification across {len(common)} GLB+ZFT pairs...", flush=True)
 
-    sz = 1024
     built_ids: list[str] = []
     categories: dict[str, str] = {}
+    labels_by_id: dict[str, str] = {}
+    want_tpl = bool(args.templates or args.templates_zip)
     t0 = time.time()
 
     for idx_v, vid in enumerate(common):
@@ -468,22 +734,19 @@ def main() -> int:
             }
         )
 
-        wf_img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        hm_img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        wf_draw = ImageDraw.Draw(wf_img)
-        hm_draw = ImageDraw.Draw(hm_img)
-
-        patched_prims = 0
+        prim_batches: list[dict[str, Any]] = []
         for mi in range(min(2, len(gltf.get("meshes", [])))):
+            joint_names = resolve_joint_names(gltf, mi)
             for pr in gltf["meshes"][mi].get("primitives", []):
                 mat_name = mats[pr["material"]].get("name", "") if "material" in pr else ""
-                if "TEXCOORD_0" not in pr.get("attributes", {}):
+                attrs = pr.get("attributes", {})
+                if "TEXCOORD_0" not in attrs or "POSITION" not in attrs:
                     continue
                 is_target = ("shader0" in mat_name) or (vid == "sultan" and mat_name == "drawable0_shader1")
                 if not is_target:
                     continue
 
-                uv0, uv0_off = read_accessor(gltf, bdata, pr["attributes"]["TEXCOORD_0"])
+                uv0, uv0_off = read_accessor(gltf, bdata, attrs["TEXCOORD_0"])
                 v_cnt = len(uv0)
                 if v_cnt < 100:
                     continue
@@ -507,28 +770,47 @@ def main() -> int:
                 uv2_bytes = uv2.astype("<f4").tobytes()
                 bdata[uv0_off : uv0_off + len(uv2_bytes)] = uv2_bytes
                 pr["material"] = livery_mat_idx
-                patched_prims += 1
 
+                pos, _ = read_accessor(gltf, bdata, attrs["POSITION"])
                 tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
                 tri_idx = tri_idx.flatten().reshape(-1, 3)
-                hm_col = (244, 114, 182, 95) if v_cnt < 8000 else (56, 189, 248, 85)
-                wf_col = (56, 189, 248, 210) if v_cnt >= 8000 else (250, 204, 21, 210)
-                xs = uv2[:, 0] * sz
-                ys = uv2[:, 1] * sz
-                for a, b, c in tri_idx:
-                    p0 = (float(xs[a]), float(ys[a]))
-                    p1 = (float(xs[b]), float(ys[b]))
-                    p2 = (float(xs[c]), float(ys[c]))
-                    hm_draw.polygon([p0, p1, p2], fill=hm_col)
-                    wf_draw.line([p0, p1, p2, p0], fill=wf_col, width=1)
+                bones = None
+                if "JOINTS_0" in attrs:
+                    j_arr, _ = read_accessor(gltf, bdata, attrs["JOINTS_0"])
+                    bones = j_arr[:, 0]
 
-        if patched_prims == 0:
+                prim_batches.append(
+                    {
+                        "uv2": uv2,
+                        "pos": pos,
+                        "idx": tri_idx,
+                        "bones": bones,
+                        "joint_names": joint_names,
+                    }
+                )
+
+        if not prim_batches:
             continue
 
+        known = KNOWN_LIVERY_MAP.get(vid, {})
+        prev = existing_index.get(vid, {})
+        dname = display_names.get(vid)
+        v_label = known.get("display") or prev.get("label") or (f"{dname} ({vid})" if dname else f"{vid.capitalize()} ({vid})")
+        labels_by_id[vid] = v_label
+
+        front_is_neg_z, _ = classify_triangles_for_prims(prim_batches)
         vdir = out_root / vid
         vdir.mkdir(parents=True, exist_ok=True)
-        wf_img.save(vdir / "wireframe.png")
-        hm_img.save(vdir / "heatmap.png")
+        tpl_out = (vdir / "template_2048.png") if want_tpl else None
+        render_uv_assets(
+            prim_batches,
+            front_is_neg_z,
+            vid,
+            v_label,
+            vdir / "wireframe.png",
+            vdir / "heatmap.png",
+            tpl_out,
+        )
 
         c0_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
         while len(c0_bytes) % 4 != 0:
@@ -570,9 +852,8 @@ def main() -> int:
         built_ids.append(vid)
 
         if (idx_v + 1) % 25 == 0:
-            print(f"  [{idx_v+1}/{len(common)}] patched ({time.time()-t0:.1f}s)", flush=True)
+            print(f"  [{idx_v+1}/{len(common)}] built ({time.time()-t0:.1f}s)", flush=True)
 
-    # Match vehicle diffuse + companion mask hashes if stores are available
     matched_hashes: dict[str, dict[str, Any]] = {}
     if args.match_hashes:
         store_dirs = [
@@ -588,8 +869,7 @@ def main() -> int:
     for vid in built_ids:
         known = KNOWN_LIVERY_MAP.get(vid, {})
         prev = existing_index.get(vid, {})
-        dname = display_names.get(vid)
-        label = known.get("display") or prev.get("label") or (f"{dname} ({vid})" if dname else f"{vid.capitalize()} ({vid})")
+        label = labels_by_id.get(vid, vid)
 
         entry: dict[str, Any] = {
             "id": vid,
@@ -601,6 +881,8 @@ def main() -> int:
             "glb": f"/local_vehicles/{vid}/model.glb",
             "projection_mode": "raw",
         }
+        if want_tpl or (out_root / vid / "template_2048.png").exists():
+            entry["template_2048"] = f"/local_vehicles/{vid}/template_2048.png"
 
         liveries = list(known.get("liveries") or [])
         m_info = matched_hashes.get(vid, {})
@@ -614,7 +896,6 @@ def main() -> int:
             entry["defaultMaskHash"] = default_mask
             entry["defaultMaskStore"] = store_for_hash(default_mask)
 
-        # Save auto-discovered stock diffuse preview locally if not already listed
         diff_hash = m_info.get("diff_hash")
         diff_path = m_info.get("diff_path")
         if diff_hash and diff_path and Path(diff_path).exists():
@@ -647,7 +928,52 @@ def main() -> int:
     entries.sort(key=lambda e: (priority.get(e["id"], 99), e["label"].lower()))
 
     (out_root / "index.json").write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
-    print(f"DONE! Built {len(entries)} vehicles into {out_root} in {time.time()-t0:.1f}s.", flush=True)
+
+    if args.templates_zip:
+        zip_path = Path(args.templates_zip).resolve()
+        zip_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            readme_txt = (
+                "VITASHA-Custom 1:1 UV2 GFX Templates Pack (2048x2048 Transparent PNG)\n"
+                "======================================================================\n\n"
+                "Color Guide:\n"
+                "  - HOOD   : Violet (#a78bfa)\n"
+                "  - ROOF   : Emerald (#34d399)\n"
+                "  - LEFT   : Cyan (#38bdf8)\n"
+                "  - RIGHT  : Pink (#f472b6)\n"
+                "  - TRUNK  : Amber (#fbbf24)\n"
+                "  - FRONT  : Coral (#fb7185)\n"
+                "  - REAR   : Blue (#60a5fa)\n"
+                "  - Arrow  : Points toward the FRONT (-Z) of the vehicle inside each panel\n\n"
+                "How to use:\n"
+                "  1. Open <Category>/<vehicle_id>_uv_2048.png in Photoshop, Clip Studio Paint, GIMP, or ibisPaint.\n"
+                "  2. Keep this template layer on top at ~35% opacity as your placement guide.\n"
+                "  3. Paint your itasha decal artwork on layers underneath on a transparent canvas.\n"
+                "  4. Hide the template layer and export a 2048x2048 transparent PNG.\n"
+                "  5. Load it in VITASHA Custom Studio (+ Decal -> Full 1:1) to preview in 3D and pack for VODKA/larp.\n"
+            )
+            zf.writestr("README.txt", readme_txt)
+            catalog_list = [
+                {
+                    "id": e["id"],
+                    "label": e["label"],
+                    "category": e["category"],
+                    "file": f"{re.sub(r'[^a-zA-Z0-9_-]', '_', e['category'])}/{e['id']}_uv_2048.png",
+                    "defaultTargetHash": e.get("defaultTargetHash"),
+                    "defaultMaskHash": e.get("defaultMaskHash"),
+                }
+                for e in entries
+            ]
+            zf.writestr("templates_manifest.json", json.dumps(catalog_list, indent=2) + "\n")
+            for e in entries:
+                vid = e["id"]
+                tpl_file = out_root / vid / "template_2048.png"
+                if tpl_file.exists():
+                    cat_dir = re.sub(r"[^a-zA-Z0-9_-]", "_", str(e["category"]))
+                    zf.write(tpl_file, arcname=f"{cat_dir}/{vid}_uv_2048.png")
+        print(f"[zip] Packaged {len(entries)} GFX templates -> {zip_path}", flush=True)
+
+    print(f"DONE! Built {len(entries)} vehicles in {time.time()-t0:.1f}s.", flush=True)
     return 0
 
 

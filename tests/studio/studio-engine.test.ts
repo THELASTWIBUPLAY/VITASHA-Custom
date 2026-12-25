@@ -24,6 +24,10 @@ import {
   listStudioPresets,
   saveStudioPreset,
 } from "../../studio/src/engine/presets.js";
+import {
+  classifyTrianglePanel,
+  extractClassifiedGlbUvTriangles,
+} from "../../studio/src/engine/uvTemplateExport.js";
 import type { RecipeDocument, RecipeLayer } from "../../core/schema/types.js";
 
 describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
@@ -247,5 +251,83 @@ describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
     expect(list.some((p) => p.id === "preset_unit_1")).toBe(true);
     await deleteStudioPreset("preset_unit_1");
     expect((await listStudioPresets()).some((p) => p.id === "preset_unit_1")).toBe(false);
+  });
+
+  it("classifies 3D GLB car panels (hood/roof/left/right) for GFX UV template generation", () => {
+    const bounds = {
+      xMid: 0,
+      yMin: -0.2,
+      ySpan: 1.2,
+      frontIsNegZ: true,
+      hoodEndZ: -0.5,
+      trunkStartZ: 0.9,
+    };
+    expect(classifyTrianglePanel(0, 0.5, -1.3, 0, 0.9, -0.2, "bonnet", bounds)).toBe("hood");
+    expect(classifyTrianglePanel(0, 0.95, 0.1, 0, 0.95, 0, "", bounds)).toBe("roof");
+    expect(classifyTrianglePanel(-0.85, 0.4, 0, -0.95, 0.1, 0, "", bounds)).toBe("body_left");
+    expect(classifyTrianglePanel(0.85, 0.4, 0, 0.95, 0.1, 0, "", bounds)).toBe("body_right");
+    expect(classifyTrianglePanel(0, 0.1, -2.0, 0, 0.1, -0.9, "bumper_f", bounds)).toBe("front_bumper");
+
+    // Build a valid minimal binary GLB with 2 triangles (left side & hood) using livery_uv2 material
+    const pos = new Float32Array([
+      -0.9, 0.2, -0.4,  -0.9, 0.7, 0.0,  -0.9, 0.2, 0.4,
+      -0.3, 0.5, -1.6,   0.0, 0.5, -1.0,  0.3, 0.5, -1.6,
+    ]);
+    const uv = new Float32Array([
+      0.1, 0.8,  0.2, 0.9,  0.3, 0.8,
+      0.1, 0.5,  0.15, 0.6,  0.2, 0.5,
+    ]);
+    const idx = new Uint16Array([0, 1, 2, 3, 4, 5]);
+    const binLen = pos.byteLength + uv.byteLength + idx.byteLength;
+    const binBuf = new Uint8Array(Math.ceil(binLen / 4) * 4);
+    binBuf.set(new Uint8Array(pos.buffer), 0);
+    binBuf.set(new Uint8Array(uv.buffer), pos.byteLength);
+    binBuf.set(new Uint8Array(idx.buffer), pos.byteLength + uv.byteLength);
+
+    const gltf = {
+      asset: { version: "2.0" },
+      materials: [{ name: "livery_uv2" }],
+      meshes: [
+        {
+          primitives: [
+            { attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 },
+          ],
+        },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 6, type: "VEC3" },
+        { bufferView: 1, componentType: 5126, count: 6, type: "VEC2" },
+        { bufferView: 2, componentType: 5123, count: 6, type: "SCALAR" },
+      ],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: pos.byteLength },
+        { buffer: 0, byteOffset: pos.byteLength, byteLength: uv.byteLength },
+        { buffer: 0, byteOffset: pos.byteLength + uv.byteLength, byteLength: idx.byteLength },
+      ],
+      buffers: [{ byteLength: binBuf.byteLength }],
+    };
+    const rawJson = new TextEncoder().encode(JSON.stringify(gltf));
+    const jsonPad = Math.ceil(rawJson.length / 4) * 4;
+    const jsonBytes = new Uint8Array(jsonPad).fill(0x20);
+    jsonBytes.set(rawJson);
+
+    const totalLen = 12 + 8 + jsonBytes.length + 8 + binBuf.length;
+    const glb = new Uint8Array(totalLen);
+    const dv = new DataView(glb.buffer);
+    dv.setUint32(0, 0x46546c67, true);
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, totalLen, true);
+    dv.setUint32(12, jsonBytes.length, true);
+    dv.setUint32(16, 0x4e4f534a, true);
+    glb.set(jsonBytes, 20);
+    const binHdrOff = 20 + jsonBytes.length;
+    dv.setUint32(binHdrOff, binBuf.length, true);
+    dv.setUint32(binHdrOff + 4, 0x004e4942, true);
+    glb.set(binBuf, binHdrOff + 8);
+
+    const parsed = extractClassifiedGlbUvTriangles(glb);
+    expect(parsed.triangles).toHaveLength(2);
+    expect(parsed.triangles[0]?.panel).toBe("body_left");
+    expect(parsed.triangles[1]?.panel).toBe("hood");
   });
 });
