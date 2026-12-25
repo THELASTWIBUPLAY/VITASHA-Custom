@@ -1,4 +1,6 @@
+import { strToU8, zipSync } from "fflate";
 import type { UvZone } from "../../../core/schema/types.js";
+import { canvasToPngBytes } from "./baker.js";
 import type { UvZoneRect } from "./uvZones.js";
 
 export type PanelKind =
@@ -331,9 +333,109 @@ export interface GfxTemplateRenderOptions {
   vehicleId: string;
   label: string;
   includeGrid?: boolean;
+  includeFill?: boolean;
+  includeWireframe?: boolean;
   includeLabels?: boolean;
+  includeBanner?: boolean;
   triangles?: ClassifiedUvTriangle[];
   zones?: Record<UvZone, UvZoneRect>;
+}
+
+interface PanelCallout {
+  panel: PanelKind;
+  title: string;
+  hex: string;
+  rgb: [number, number, number];
+  meanU: number;
+  meanV: number;
+  dirU: number;
+  dirV: number;
+  hasArrow: boolean;
+}
+
+function computePanelCallouts(tris: ClassifiedUvTriangle[]): PanelCallout[] {
+  const byPanel = new Map<
+    PanelKind,
+    Array<{ cu: number; cv: number; fwd: number; area: number }>
+  >();
+
+  for (const t of tris) {
+    const area = Math.max(
+      1e-7,
+      Math.abs((t.u1 - t.u0) * (t.v2 - t.v0) - (t.u2 - t.u0) * (t.v1 - t.v0)) * 0.5
+    );
+    let list = byPanel.get(t.panel);
+    if (!list) {
+      list = [];
+      byPanel.set(t.panel, list);
+    }
+    list.push({
+      cu: (t.u0 + t.u1 + t.u2) / 3,
+      cv: (t.v0 + t.v1 + t.v2) / 3,
+      fwd: t.forwardCoord,
+      area,
+    });
+  }
+
+  const callouts: PanelCallout[] = [];
+  for (const [panel, pts] of byPanel.entries()) {
+    if (panel === "trim" || pts.length < 40) continue;
+    const totalArea = pts.reduce((s, p) => s + p.area, 0);
+    if (totalArea < 0.004) continue;
+
+    const grid = new Float32Array(256);
+    for (const p of pts) {
+      const gx = Math.min(15, Math.max(0, Math.floor(p.cu * 16)));
+      const gy = Math.min(15, Math.max(0, Math.floor(p.cv * 16)));
+      grid[gy * 16 + gx]! += p.area;
+    }
+    let bestCell = 0;
+    for (let ci = 1; ci < 256; ci++) {
+      if (grid[ci]! > grid[bestCell]!) bestCell = ci;
+    }
+    const peakU = ((bestCell % 16) + 0.5) / 16;
+    const peakV = (Math.floor(bestCell / 16) + 0.5) / 16;
+    const near = pts.filter(
+      (p) => Math.abs(p.cu - peakU) < 0.16 && Math.abs(p.cv - peakV) < 0.16
+    );
+    const sample = near.length >= 15 ? near : pts;
+
+    const wSum = sample.reduce((s, p) => s + p.area, 0);
+    const meanU = sample.reduce((s, p) => s + p.cu * p.area, 0) / wSum;
+    const meanV = sample.reduce((s, p) => s + p.cv * p.area, 0) / wSum;
+    const meanF = sample.reduce((s, p) => s + p.fwd * p.area, 0) / wSum;
+    let du = 0;
+    let dv = 0;
+    for (const p of sample) {
+      const df = p.fwd - meanF;
+      du += p.area * (p.cu - meanU) * df;
+      dv += p.area * (p.cv - meanV) * df;
+    }
+    du /= wSum;
+    dv /= wSum;
+    const mag = Math.hypot(du, dv);
+    const st = PANEL_STYLES[panel];
+    callouts.push({
+      panel,
+      title: st.title,
+      hex: st.hex,
+      rgb: st.rgb,
+      meanU,
+      meanV,
+      dirU: mag > 1e-6 ? du / mag : 0,
+      dirV: mag > 1e-6 ? dv / mag : 0,
+      hasArrow: mag > 1e-6,
+    });
+  }
+  return callouts;
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /**
@@ -352,8 +454,13 @@ export function renderGfxTemplateCanvas(
 
   ctx.clearRect(0, 0, sz, sz);
   const scaleFactor = sz / 2048;
+  const wantGrid = options.includeGrid !== false;
+  const wantFill = options.includeFill !== false;
+  const wantWire = options.includeWireframe !== false;
+  const wantLabels = options.includeLabels !== false;
+  const wantBanner = options.includeBanner !== false;
 
-  if (options.includeGrid !== false) {
+  if (wantGrid) {
     const step = 256 * scaleFactor;
     ctx.save();
     ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
@@ -373,88 +480,36 @@ export function renderGfxTemplateCanvas(
 
   const tris = options.triangles ?? [];
   if (tris.length > 0) {
-    const byPanel = new Map<
-      PanelKind,
-      Array<{ cu: number; cv: number; fwd: number; area: number }>
-    >();
-
-    ctx.save();
-    ctx.lineWidth = Math.max(1, scaleFactor * 0.9);
-    for (const t of tris) {
-      const st = PANEL_STYLES[t.panel];
-      const [r, g, b] = st.rgb;
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
-      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.78)`;
-      ctx.beginPath();
-      ctx.moveTo(t.u0 * sz, t.v0 * sz);
-      ctx.lineTo(t.u1 * sz, t.v1 * sz);
-      ctx.lineTo(t.u2 * sz, t.v2 * sz);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      const area = Math.max(
-        1e-7,
-        Math.abs((t.u1 - t.u0) * (t.v2 - t.v0) - (t.u2 - t.u0) * (t.v1 - t.v0)) * 0.5
-      );
-      let list = byPanel.get(t.panel);
-      if (!list) {
-        list = [];
-        byPanel.set(t.panel, list);
-      }
-      list.push({
-        cu: (t.u0 + t.u1 + t.u2) / 3,
-        cv: (t.v0 + t.v1 + t.v2) / 3,
-        fwd: t.forwardCoord,
-        area,
-      });
-    }
-    ctx.restore();
-
-    if (options.includeLabels !== false) {
-      for (const [panel, pts] of byPanel.entries()) {
-        if (panel === "trim" || pts.length < 40) continue;
-        const totalArea = pts.reduce((s, p) => s + p.area, 0);
-        if (totalArea < 0.004) continue;
-
-        const grid = new Float32Array(256);
-        for (const p of pts) {
-          const gx = Math.min(15, Math.max(0, Math.floor(p.cu * 16)));
-          const gy = Math.min(15, Math.max(0, Math.floor(p.cv * 16)));
-          grid[gy * 16 + gx]! += p.area;
-        }
-        let bestCell = 0;
-        for (let ci = 1; ci < 256; ci++) {
-          if (grid[ci]! > grid[bestCell]!) bestCell = ci;
-        }
-        const peakU = ((bestCell % 16) + 0.5) / 16;
-        const peakV = (Math.floor(bestCell / 16) + 0.5) / 16;
-        const near = pts.filter(
-          (p) => Math.abs(p.cu - peakU) < 0.16 && Math.abs(p.cv - peakV) < 0.16
-        );
-        const sample = near.length >= 15 ? near : pts;
-
-        const wSum = sample.reduce((s, p) => s + p.area, 0);
-        const meanU = sample.reduce((s, p) => s + p.cu * p.area, 0) / wSum;
-        const meanV = sample.reduce((s, p) => s + p.cv * p.area, 0) / wSum;
-        const meanF = sample.reduce((s, p) => s + p.fwd * p.area, 0) / wSum;
-        let du = 0;
-        let dv = 0;
-        for (const p of sample) {
-          const df = p.fwd - meanF;
-          du += p.area * (p.cu - meanU) * df;
-          dv += p.area * (p.cv - meanV) * df;
-        }
-        du /= wSum;
-        dv /= wSum;
-        const mag = Math.hypot(du, dv);
-        const st = PANEL_STYLES[panel];
+    if (wantFill || wantWire) {
+      ctx.save();
+      ctx.lineWidth = Math.max(1, scaleFactor * 0.9);
+      for (const t of tris) {
+        const st = PANEL_STYLES[t.panel];
         const [r, g, b] = st.rgb;
+        ctx.beginPath();
+        ctx.moveTo(t.u0 * sz, t.v0 * sz);
+        ctx.lineTo(t.u1 * sz, t.v1 * sz);
+        ctx.lineTo(t.u2 * sz, t.v2 * sz);
+        ctx.closePath();
+        if (wantFill) {
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+          ctx.fill();
+        }
+        if (wantWire) {
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.78)`;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
 
+    if (wantLabels) {
+      for (const c of computePanelCallouts(tris)) {
+        const [r, g, b] = c.rgb;
         const bw = 136 * scaleFactor;
         const bh = 38 * scaleFactor;
-        const bx = Math.max(8, Math.min(sz - bw - 8, meanU * sz - bw / 2));
-        const by = Math.max(8, Math.min(sz - bh - 8, meanV * sz - bh / 2));
+        const bx = Math.max(8, Math.min(sz - bw - 8, c.meanU * sz - bw / 2));
+        const by = Math.max(8, Math.min(sz - bh - 8, c.meanV * sz - bh / 2));
 
         ctx.save();
         ctx.fillStyle = "rgba(9, 13, 22, 0.84)";
@@ -465,22 +520,20 @@ export function renderGfxTemplateCanvas(
 
         ctx.fillStyle = "#f1f5f9";
         ctx.font = `bold ${Math.round(14 * scaleFactor)}px monospace`;
-        ctx.fillText(st.title, bx + 10 * scaleFactor, by + 24 * scaleFactor);
+        ctx.fillText(c.title, bx + 10 * scaleFactor, by + 24 * scaleFactor);
 
-        if (mag > 1e-6) {
-          const ux = du / mag;
-          const uy = dv / mag;
+        if (c.hasArrow) {
           const ax = bx + bw - 22 * scaleFactor;
           const ay = by + bh / 2;
-          const ex = ax + ux * 11 * scaleFactor;
-          const ey = ay + uy * 11 * scaleFactor;
-          ctx.strokeStyle = st.hex;
+          const ex = ax + c.dirU * 11 * scaleFactor;
+          const ey = ay + c.dirV * 11 * scaleFactor;
+          ctx.strokeStyle = c.hex;
           ctx.lineWidth = 2.2 * scaleFactor;
           ctx.beginPath();
-          ctx.moveTo(ax - ux * 6 * scaleFactor, ay - uy * 6 * scaleFactor);
+          ctx.moveTo(ax - c.dirU * 6 * scaleFactor, ay - c.dirV * 6 * scaleFactor);
           ctx.lineTo(ex, ey);
           ctx.stroke();
-          ctx.fillStyle = st.hex;
+          ctx.fillStyle = c.hex;
           ctx.beginPath();
           ctx.arc(ex, ey, 3.2 * scaleFactor, 0, Math.PI * 2);
           ctx.fill();
@@ -497,12 +550,16 @@ export function renderGfxTemplateCanvas(
       const zy = zone.y * sz;
       const zw = zone.width * sz;
       const zh = zone.height * sz;
-      ctx.fillStyle = `${zone.color}33`;
-      ctx.strokeStyle = zone.color;
-      ctx.lineWidth = 3 * scaleFactor;
-      ctx.fillRect(zx, zy, zw, zh);
-      ctx.strokeRect(zx, zy, zw, zh);
-      if (options.includeLabels !== false) {
+      if (wantFill) {
+        ctx.fillStyle = `${zone.color}33`;
+        ctx.fillRect(zx, zy, zw, zh);
+      }
+      if (wantWire) {
+        ctx.strokeStyle = zone.color;
+        ctx.lineWidth = 3 * scaleFactor;
+        ctx.strokeRect(zx, zy, zw, zh);
+      }
+      if (wantLabels) {
         ctx.fillStyle = zone.color;
         ctx.font = `bold ${Math.round(24 * scaleFactor)}px monospace`;
         ctx.fillText(zone.label.toUpperCase(), zx + 12 * scaleFactor, zy + 32 * scaleFactor);
@@ -511,18 +568,215 @@ export function renderGfxTemplateCanvas(
     ctx.restore();
   }
 
-  ctx.save();
-  ctx.fillStyle = "rgba(9, 13, 22, 0.82)";
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
-  ctx.lineWidth = scaleFactor;
-  ctx.fillRect(10 * scaleFactor, 10 * scaleFactor, 480 * scaleFactor, 32 * scaleFactor);
-  ctx.strokeRect(10 * scaleFactor, 10 * scaleFactor, 480 * scaleFactor, 32 * scaleFactor);
-  ctx.fillStyle = "#f1f5f9";
-  ctx.font = `bold ${Math.round(13 * scaleFactor)}px monospace`;
-  ctx.fillText(
-    `VITASHA UV ${sz}x${sz} | ${options.vehicleId} | ${options.label.slice(0, 26)}`,
-    18 * scaleFactor,
-    30 * scaleFactor
+  if (wantBanner) {
+    ctx.save();
+    ctx.fillStyle = "rgba(9, 13, 22, 0.82)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
+    ctx.lineWidth = scaleFactor;
+    ctx.fillRect(10 * scaleFactor, 10 * scaleFactor, 480 * scaleFactor, 32 * scaleFactor);
+    ctx.strokeRect(10 * scaleFactor, 10 * scaleFactor, 480 * scaleFactor, 32 * scaleFactor);
+    ctx.fillStyle = "#f1f5f9";
+    ctx.font = `bold ${Math.round(13 * scaleFactor)}px monospace`;
+    ctx.fillText(
+      `VITASHA UV ${sz}x${sz} | ${options.vehicleId} | ${options.label.slice(0, 26)}`,
+      18 * scaleFactor,
+      30 * scaleFactor
+    );
+    ctx.restore();
+  }
+}
+
+/**
+ * Generates a layered vector SVG GFX template (grouped <g> layers for Grid, Panel Tints,
+ * UV Wireframe Seams, and Labels/FRONT Arrows) compatible with Illustrator, Inkscape, and Photopea.
+ */
+export function buildGfxTemplateSvg(options: GfxTemplateRenderOptions): string {
+  const sz = options.size;
+  const scaleFactor = sz / 2048;
+  const wantGrid = options.includeGrid !== false;
+  const wantFill = options.includeFill !== false;
+  const wantWire = options.includeWireframe !== false;
+  const wantLabels = options.includeLabels !== false;
+  const wantBanner = options.includeBanner !== false;
+
+  const lines: string[] = [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}">`,
+    `  <title>VITASHA UV ${sz}x${sz} - ${escapeXml(options.vehicleId)}</title>`,
+  ];
+
+  if (wantGrid) {
+    const step = 256 * scaleFactor;
+    lines.push(`  <g id="layer_01_grid_256px" stroke="rgba(148,163,184,0.22)" stroke-width="${Math.max(1, Math.round(scaleFactor))}" fill="none">`);
+    for (let g = step; g < sz; g += step) {
+      lines.push(`    <line x1="${g}" y1="0" x2="${g}" y2="${sz}" />`);
+      lines.push(`    <line x1="0" y1="${g}" x2="${sz}" y2="${g}" />`);
+    }
+    lines.push(`  </g>`);
+  }
+
+  const tris = options.triangles ?? [];
+  const f = (n: number) => n.toFixed(1);
+
+  if (tris.length > 0) {
+    const panelPathMap = new Map<PanelKind, string[]>();
+    for (const t of tris) {
+      let arr = panelPathMap.get(t.panel);
+      if (!arr) {
+        arr = [];
+        panelPathMap.set(t.panel, arr);
+      }
+      arr.push(`M${f(t.u0 * sz)} ${f(t.v0 * sz)}L${f(t.u1 * sz)} ${f(t.v1 * sz)}L${f(t.u2 * sz)} ${f(t.v2 * sz)}Z`);
+    }
+
+    if (wantFill) {
+      lines.push(`  <g id="layer_02_panel_zone_tints">`);
+      for (const [panel, paths] of panelPathMap.entries()) {
+        const st = PANEL_STYLES[panel];
+        lines.push(`    <path id="fill_${panel}" d="${paths.join("")}" fill="${st.hex}" fill-opacity="0.22" stroke="none" />`);
+      }
+      lines.push(`  </g>`);
+    }
+
+    if (wantWire) {
+      lines.push(`  <g id="layer_03_uv_wireframe_seams" fill="none" stroke-linejoin="round">`);
+      for (const [panel, paths] of panelPathMap.entries()) {
+        const st = PANEL_STYLES[panel];
+        lines.push(
+          `    <path id="wire_${panel}" d="${paths.join("")}" stroke="${st.hex}" stroke-opacity="0.78" stroke-width="${Math.max(0.9, scaleFactor * 0.9).toFixed(2)}" />`
+        );
+      }
+      lines.push(`  </g>`);
+    }
+
+    if (wantLabels) {
+      lines.push(`  <g id="layer_04_panel_labels_and_arrows">`);
+      for (const c of computePanelCallouts(tris)) {
+        const bw = 136 * scaleFactor;
+        const bh = 38 * scaleFactor;
+        const bx = Math.max(8, Math.min(sz - bw - 8, c.meanU * sz - bw / 2));
+        const by = Math.max(8, Math.min(sz - bh - 8, c.meanV * sz - bh / 2));
+        lines.push(
+          `    <g id="badge_${c.panel}">`,
+          `      <rect x="${f(bx)}" y="${f(by)}" width="${f(bw)}" height="${f(bh)}" rx="${f(6 * scaleFactor)}" fill="#090d16" fill-opacity="0.86" stroke="${c.hex}" stroke-width="${f(2 * scaleFactor)}" />`,
+          `      <text x="${f(bx + 10 * scaleFactor)}" y="${f(by + 24 * scaleFactor)}" fill="#f1f5f9" font-family="monospace" font-weight="bold" font-size="${Math.round(14 * scaleFactor)}">${c.title}</text>`
+        );
+        if (c.hasArrow) {
+          const ax = bx + bw - 22 * scaleFactor;
+          const ay = by + bh / 2;
+          const ex = ax + c.dirU * 11 * scaleFactor;
+          const ey = ay + c.dirV * 11 * scaleFactor;
+          lines.push(
+            `      <line x1="${f(ax - c.dirU * 6 * scaleFactor)}" y1="${f(ay - c.dirV * 6 * scaleFactor)}" x2="${f(ex)}" y2="${f(ey)}" stroke="${c.hex}" stroke-width="${f(2.2 * scaleFactor)}" />`,
+            `      <circle cx="${f(ex)}" cy="${f(ey)}" r="${f(3.2 * scaleFactor)}" fill="${c.hex}" />`
+          );
+        }
+        lines.push(`    </g>`);
+      }
+      lines.push(`  </g>`);
+    }
+  } else if (options.zones) {
+    lines.push(`  <g id="layer_02_zone_rects">`);
+    for (const zone of Object.values(options.zones)) {
+      if (zone.id === "full_uv") continue;
+      const zx = zone.x * sz;
+      const zy = zone.y * sz;
+      const zw = zone.width * sz;
+      const zh = zone.height * sz;
+      lines.push(
+        `    <rect id="zone_${zone.id}" x="${f(zx)}" y="${f(zy)}" width="${f(zw)}" height="${f(zh)}" fill="${wantFill ? zone.color : "none"}" fill-opacity="0.20" stroke="${wantWire ? zone.color : "none"}" stroke-width="${f(3 * scaleFactor)}" />`
+      );
+      if (wantLabels) {
+        lines.push(
+          `    <text x="${f(zx + 12 * scaleFactor)}" y="${f(zy + 32 * scaleFactor)}" fill="${zone.color}" font-family="monospace" font-weight="bold" font-size="${Math.round(24 * scaleFactor)}">${escapeXml(zone.label.toUpperCase())}</text>`
+        );
+      }
+    }
+    lines.push(`  </g>`);
+  }
+
+  if (wantBanner) {
+    lines.push(
+      `  <g id="layer_05_header_stamp">`,
+      `    <rect x="${f(10 * scaleFactor)}" y="${f(10 * scaleFactor)}" width="${f(480 * scaleFactor)}" height="${f(32 * scaleFactor)}" fill="#090d16" fill-opacity="0.82" stroke="#38bdf8" stroke-width="${f(scaleFactor)}" />`,
+      `    <text x="${f(18 * scaleFactor)}" y="${f(30 * scaleFactor)}" fill="#f1f5f9" font-family="monospace" font-weight="bold" font-size="${Math.round(13 * scaleFactor)}">VITASHA UV ${sz}x${sz} | ${escapeXml(options.vehicleId)} | ${escapeXml(options.label.slice(0, 26))}</text>`,
+      `  </g>`
+    );
+  }
+
+  lines.push(`</svg>`, "");
+  return lines.join("\n");
+}
+
+/**
+ * Packages a multi-layer GFX template ZIP (separated PNG layers for grid, panel tints,
+ * UV wireframe seams, callout labels + composite PNG + layered vector SVG + guide README).
+ */
+export async function buildLayeredGfxTemplateZip(
+  options: GfxTemplateRenderOptions
+): Promise<Uint8Array> {
+  const sz = options.size;
+  const safeVid = options.vehicleId.replace(/[^a-zA-Z0-9_-]/g, "_") || "custom";
+
+  const renderLayerPng = async (layerOpts: Partial<GfxTemplateRenderOptions>): Promise<Uint8Array> => {
+    const canvas = document.createElement("canvas");
+    renderGfxTemplateCanvas(canvas, {
+      ...options,
+      includeGrid: false,
+      includeFill: false,
+      includeWireframe: false,
+      includeLabels: false,
+      includeBanner: false,
+      ...layerOpts,
+    });
+    return canvasToPngBytes(canvas);
+  };
+
+  const [gridPng, fillPng, wirePng, labelsPng, compositePng] = await Promise.all([
+    renderLayerPng({ includeGrid: true }),
+    renderLayerPng({ includeFill: true }),
+    renderLayerPng({ includeWireframe: true }),
+    renderLayerPng({ includeLabels: true, includeBanner: true }),
+    renderLayerPng({
+      includeGrid: true,
+      includeFill: true,
+      includeWireframe: true,
+      includeLabels: true,
+      includeBanner: true,
+    }),
+  ]);
+
+  const svgText = buildGfxTemplateSvg(options);
+  const readmeText = [
+    `VITASHA-Custom Layered UV2 Template Pack (${sz}x${sz})`,
+    `Vehicle: ${options.label} (${options.vehicleId})`,
+    "==========================================================",
+    "",
+    "Included Files (Photoshop / Clip Studio Paint / GIMP / ibisPaint / Inkscape):",
+    "  01_grid_256px.png         - 256px snap grid overlay",
+    "  02_panel_zones_tint.png   - Color-coded panel fills (Hood/Roof/Trunk/Left/Right/Bumpers)",
+    "  03_uv_wireframe_seams.png - Crisp mesh UV seam wireframe",
+    "  04_panel_labels_arrows.png- Panel callout badges + FRONT orientation arrows",
+    `  ${safeVid}_composite_${sz}.png - Combined guide PNG`,
+    `  ${safeVid}_uv_template_${sz}.svg - Layered Vector SVG (<g> layer groups)`,
+    "",
+    "Workflow:",
+    "  1. Stack 02/03/04 PNGs above your artwork layers (or open the .svg directly).",
+    "  2. Draw your decal art on transparent layers underneath.",
+    "  3. Hide guide layers and export a transparent PNG for VITASHA Custom Studio!",
+    "",
+  ].join("\n");
+
+  return zipSync(
+    {
+      "README.txt": strToU8(readmeText),
+      "01_grid_256px.png": gridPng,
+      "02_panel_zones_tint.png": fillPng,
+      "03_uv_wireframe_seams.png": wirePng,
+      "04_panel_labels_arrows.png": labelsPng,
+      [`${safeVid}_composite_${sz}.png`]: compositePng,
+      [`${safeVid}_uv_template_${sz}.svg`]: strToU8(svgText),
+    },
+    { level: 6 }
   );
-  ctx.restore();
 }

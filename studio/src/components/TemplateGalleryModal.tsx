@@ -21,6 +21,8 @@ interface TemplateGalleryModalProps {
   activeVehicleId: string;
   onSelectVehicle: (vehicle: TemplateGalleryVehicle) => void;
   onDownloadTemplatePng: (vehicle: TemplateGalleryVehicle, size: 2048 | 4096) => Promise<void>;
+  onDownloadTemplateSvg?: (vehicle: TemplateGalleryVehicle, size: 2048 | 4096) => Promise<void>;
+  onDownloadLayeredZip?: (vehicle: TemplateGalleryVehicle, size: 2048 | 4096) => Promise<void>;
 }
 
 const LEGEND_PANELS = [
@@ -40,6 +42,8 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
   activeVehicleId,
   onSelectVehicle,
   onDownloadTemplatePng,
+  onDownloadTemplateSvg,
+  onDownloadLayeredZip,
 }) => {
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
@@ -123,6 +127,58 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
         </div>
 
         <div className="template-grid">
+          {vehicles.length === 0 && (
+            <div className="template-card" style={{ gridColumn: "1 / -1" }}>
+              <strong>Static Demo Mode (No Local Vehicles Indexed)</strong>
+              <p className="muted-note" style={{ margin: "4px 0" }}>
+                Game <code>.glb</code> models are excluded from Git for copyright compliance. Run{" "}
+                <code>npm run extract-vehicles</code> locally with <code>vicerpf</code> to populate
+                all 114 vehicles, or download the <strong>Reference Coupe</strong> layered guide pack below.
+              </p>
+              <div className="btn-row" style={{ flexWrap: "wrap", marginTop: "6px" }}>
+                <button
+                  type="button"
+                  className="btn-primary small"
+                  onClick={() =>
+                    void onDownloadTemplatePng(
+                      { id: "reference_coupe", label: "Synthetic Reference Coupe" },
+                      2048
+                    )
+                  }
+                >
+                  <Download size={11} /> PNG 2048
+                </button>
+                {onDownloadTemplateSvg && (
+                  <button
+                    type="button"
+                    className="btn-secondary small"
+                    onClick={() =>
+                      void onDownloadTemplateSvg(
+                        { id: "reference_coupe", label: "Synthetic Reference Coupe" },
+                        2048
+                      )
+                    }
+                  >
+                    SVG Vector
+                  </button>
+                )}
+                {onDownloadLayeredZip && (
+                  <button
+                    type="button"
+                    className="btn-secondary small"
+                    onClick={() =>
+                      void onDownloadLayeredZip(
+                        { id: "reference_coupe", label: "Synthetic Reference Coupe" },
+                        2048
+                      )
+                    }
+                  >
+                    Layered ZIP
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {filtered.map((v) => {
             const isActive = v.id === activeVehicleId;
             const previewSrc = v.template_2048 || v.heatmap || v.wireframe;
@@ -186,6 +242,42 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
                   >
                     4096
                   </button>
+                  {onDownloadTemplateSvg && (
+                    <button
+                      type="button"
+                      className="btn-secondary small"
+                      disabled={isBusy}
+                      title="Download layered vector SVG (opens with layer groups in Illustrator/Inkscape/Photopea)"
+                      onClick={async () => {
+                        setBusyId(v.id);
+                        try {
+                          await onDownloadTemplateSvg(v, 2048);
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                    >
+                      SVG
+                    </button>
+                  )}
+                  {onDownloadLayeredZip && (
+                    <button
+                      type="button"
+                      className="btn-secondary small"
+                      disabled={isBusy}
+                      title="Download multi-layer PNG + vector SVG + README ZIP pack"
+                      onClick={async () => {
+                        setBusyId(v.id);
+                        try {
+                          await onDownloadLayeredZip(v, 2048);
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                    >
+                      Layered ZIP
+                    </button>
+                  )}
                 </div>
               </div>
             );

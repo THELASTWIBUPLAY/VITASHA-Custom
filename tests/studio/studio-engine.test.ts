@@ -25,9 +25,12 @@ import {
   saveStudioPreset,
 } from "../../studio/src/engine/presets.js";
 import {
+  buildGfxTemplateSvg,
   classifyTrianglePanel,
   extractClassifiedGlbUvTriangles,
 } from "../../studio/src/engine/uvTemplateExport.js";
+import { PAINT_FINISH_PRESETS } from "../../studio/src/components/Viewport3D.js";
+import { REFERENCE_UV_ZONES } from "../../studio/src/engine/uvZones.js";
 import type { RecipeDocument, RecipeLayer } from "../../core/schema/types.js";
 
 describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
@@ -329,5 +332,39 @@ describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
     expect(parsed.triangles).toHaveLength(2);
     expect(parsed.triangles[0]?.panel).toBe("body_left");
     expect(parsed.triangles[1]?.panel).toBe("hood");
+
+    const svgTri = buildGfxTemplateSvg({
+      size: 2048,
+      vehicleId: "test_car",
+      label: "Test Car (v0.4.0)",
+      triangles: parsed.triangles,
+    });
+    expect(svgTri).toContain('<g id="layer_01_grid_256px"');
+    expect(svgTri).toContain('<g id="layer_02_panel_zone_tints"');
+    expect(svgTri).toContain('<g id="layer_03_uv_wireframe_seams"');
+    expect(svgTri).toContain('id="fill_body_left"');
+    expect(svgTri).toContain('id="wire_hood"');
+
+    const svgZones = buildGfxTemplateSvg({
+      size: 2048,
+      vehicleId: "reference_coupe",
+      label: "Reference Coupe",
+      zones: REFERENCE_UV_ZONES,
+    });
+    expect(svgZones).toContain('<g id="layer_02_zone_rects">');
+    expect(svgZones).toContain('id="zone_hood"');
+
+    expect(Object.keys(PAINT_FINISH_PRESETS)).toEqual([
+      "glossy",
+      "satin",
+      "matte",
+      "metallic",
+    ]);
+    expect(PAINT_FINISH_PRESETS.matte.roughness).toBeGreaterThan(
+      PAINT_FINISH_PRESETS.glossy.roughness
+    );
+    expect(PAINT_FINISH_PRESETS.metallic.metalness).toBeGreaterThan(
+      PAINT_FINISH_PRESETS.matte.metalness
+    );
   });
 });

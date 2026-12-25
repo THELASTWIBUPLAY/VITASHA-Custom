@@ -118,6 +118,9 @@ struct ActiveRpfJob {
   int job_id = -1;
   std::string label;
   bool is_list = false;
+  bool silent_notify = false;
+  std::string chained_install_dir;
+  std::string chained_install_label;
 };
 
 HMODULE g_module = nullptr;
@@ -131,6 +134,7 @@ std::vector<std::unique_ptr<std::string>> g_menu_strings;
 std::vector<std::size_t> g_pkg_indices;
 std::mutex g_job_mutex;
 std::vector<ActiveRpfJob> g_active_jobs;
+std::vector<std::string> g_installed_vitasha_mods;
 
 const char* KeepStr(std::string s) {
   g_menu_strings.push_back(std::make_unique<std::string>(std::move(s)));
@@ -204,16 +208,37 @@ VhEntity GetCurrentPlayerVehicle() {
   return veh;
 }
 
-void QueueRpfJob(int job_id, const std::string& label, bool is_list = false) {
+void QueueRpfJob(int job_id, const std::string& label, bool is_list = false, bool silent_notify = false,
+                 std::string chained_install_dir = {}, std::string chained_install_label = {}) {
   if (job_id < 0) {
     NotifyAndLog(label + ": failed to start ViceHook job");
     return;
   }
   {
     std::lock_guard<std::mutex> lock(g_job_mutex);
-    g_active_jobs.push_back({job_id, label, is_list});
+    g_active_jobs.push_back(
+        {job_id, label, is_list, silent_notify, std::move(chained_install_dir), std::move(chained_install_label)});
   }
-  NotifyAndLog(label + ": started (job #" + std::to_string(job_id) + ")...");
+  if (!silent_notify) {
+    NotifyAndLog(label + ": started (job #" + std::to_string(job_id) + ")...");
+  }
+}
+
+std::string FindConflictingInstalledMod(const vitasha::DecalPackageEntry& entry) {
+  if (!g_report.config.auto_uninstall_conflicts) return {};
+  std::lock_guard<std::mutex> lock(g_job_mutex);
+  const std::string& self_mod = entry.vicerpf_mod_name;
+  for (const auto& installed : g_installed_vitasha_mods) {
+    if (installed == self_mod) continue;
+    if (!entry.target_hash.empty()) {
+      const std::string short_hash = entry.target_hash.substr(0, 8);
+      if (installed.find(entry.target_hash) != std::string::npos ||
+          installed.find(short_hash) != std::string::npos) {
+        return installed;
+      }
+    }
+  }
+  return {};
 }
 
 void OnInstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
@@ -228,9 +253,18 @@ void OnInstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
     NotifyAndLog("'" + entry.folder_name + "' needs vicerpf-mod.json + data/ to install via RPF");
     return;
   }
+
   const std::string path_utf8 = entry.package_dir.u8string();
+  const std::string install_label = "Install '" + entry.folder_name + "'";
+  const std::string conflict = FindConflictingInstalledMod(entry);
+  if (!conflict.empty() && g_vh.rpfModUninstall) {
+    const int uninstall_job = g_vh.rpfModUninstall(conflict.c_str());
+    QueueRpfJob(uninstall_job, "Uninstall conflict '" + conflict + "'", false, false, path_utf8, install_label);
+    return;
+  }
+
   const int job = g_vh.rpfModInstall(path_utf8.c_str());
-  QueueRpfJob(job, "Install '" + entry.folder_name + "'");
+  QueueRpfJob(job, install_label);
 }
 
 void OnUninstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
@@ -244,6 +278,43 @@ void OnUninstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
   const std::string& mod_name = entry.vicerpf_mod_name.empty() ? entry.folder_name : entry.vicerpf_mod_name;
   const int job = g_vh.rpfModUninstall(mod_name.c_str());
   QueueRpfJob(job, "Uninstall '" + mod_name + "'");
+}
+
+void OnUninstallAllVitasha(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
+  if (!g_vh.rpfModUninstall) {
+    NotifyAndLog("rpfModUninstall export unavailable");
+    return;
+  }
+  std::vector<std::string> targets;
+  {
+    std::lock_guard<std::mutex> lock(g_job_mutex);
+    targets = g_installed_vitasha_mods;
+  }
+  if (targets.empty()) {
+    NotifyAndLog("No active vitasha-* RPF mods cached yet; run List Installed RPF Mods first.");
+    return;
+  }
+  for (const auto& mod_name : targets) {
+    const int job = g_vh.rpfModUninstall(mod_name.c_str());
+    QueueRpfJob(job, "Uninstall '" + mod_name + "'");
+  }
+}
+
+void OnRescanPackages(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
+  const vitasha::ScanReport scanned = vitasha::ScanVitashaPackages(g_runner_root);
+  vitasha::AppendLogLine(scanned.vitasha_root,
+                         "[VITASHA.asi] Manual rescan: " + std::to_string(scanned.valid_entries.size()) +
+                             " valid packages (" + std::to_string(scanned.warnings.size()) + " warnings).");
+  for (const auto& entry : scanned.valid_entries) {
+    vitasha::AppendLogLine(scanned.vitasha_root,
+                           "  - " + entry.folder_name + " [" + entry.vehicle_id +
+                               (entry.target_hash.empty() ? "" : (" #" + entry.target_hash)) + "]");
+  }
+  if (g_vh.rpfModList) {
+    QueueRpfJob(g_vh.rpfModList(), "Refresh RPF Mod Registry", true, true);
+  }
+  NotifyAndLog("Rescanned VITASHA/: " + std::to_string(scanned.valid_entries.size()) +
+               " packages (restart/reload plugin if new folders added).");
 }
 
 void OnInspectVehicleParts(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
@@ -296,7 +367,7 @@ void BuildVitashaMenu() {
     return;
   }
 
-  AddMenuItem(root_page, VH_ITEM_INFO, "Folder: VITASHA/ | Build " + std::string(vitasha::kSupportedGameBuild));
+  AddMenuItem(root_page, VH_ITEM_INFO, "Folder: VITASHA/ | Build " + g_report.config.expected_game_build);
   AddMenuItem(root_page, VH_ITEM_INFO, "Discovered packages: " + std::to_string(g_report.valid_entries.size()));
 
   g_pkg_indices.resize(g_report.valid_entries.size());
@@ -307,13 +378,18 @@ void BuildVitashaMenu() {
     const int sub_page = g_vh.menuPageAdd(g_module, KeepStr(sub_title));
     if (sub_page > 0) {
       AddMenuItem(sub_page, VH_ITEM_INFO, "Vehicle: " + entry.vehicle_id + " | Slot: " + entry.livery_slot);
+      if (!entry.target_hash.empty()) {
+        AddMenuItem(sub_page, VH_ITEM_INFO, "Target Hash: " + entry.target_hash);
+      }
       AddMenuItem(sub_page, VH_ITEM_INFO,
                   entry.has_vicerpf_mod ? ("RPF Package: " + entry.vicerpf_mod_name)
                                         : "Mode: Studio Decal (needs vicerpf-mod.json + data/)");
       if (!entry.diffuse_path.empty()) {
         AddMenuItem(sub_page, VH_ITEM_INFO, "Texture: " + entry.diffuse_path.filename().string());
       }
-      AddMenuItem(sub_page, VH_ITEM_ACTION, "Install / Activate Livery", OnInstallPackage, &g_pkg_indices[i]);
+      AddMenuItem(sub_page, VH_ITEM_ACTION,
+                  g_report.config.auto_uninstall_conflicts ? "Activate Livery (Auto-Switch)" : "Install / Activate Livery",
+                  OnInstallPackage, &g_pkg_indices[i]);
       if (entry.has_vicerpf_mod) {
         AddMenuItem(sub_page, VH_ITEM_ACTION, "Uninstall Livery", OnUninstallPackage, &g_pkg_indices[i]);
       }
@@ -325,8 +401,10 @@ void BuildVitashaMenu() {
     AddMenuItem(root_page, VH_ITEM_INFO, "Drop packages into VITASHA/<Name>/");
   }
 
+  AddMenuItem(root_page, VH_ITEM_ACTION, "Rescan VITASHA/ & Refresh Mods (Log)", OnRescanPackages);
   AddMenuItem(root_page, VH_ITEM_ACTION, "Inspect Current Vehicle Parts (Log)", OnInspectVehicleParts);
   AddMenuItem(root_page, VH_ITEM_ACTION, "List Installed RPF Mods (Log)", OnListRpfMods);
+  AddMenuItem(root_page, VH_ITEM_ACTION, "Uninstall All Active VITASHA Mods", OnUninstallAllVitasha);
 }
 
 void PollActiveRpfJobs() {
@@ -339,6 +417,7 @@ void PollActiveRpfJobs() {
   }
 
   std::vector<ActiveRpfJob> still_running;
+  bool should_refresh_registry = false;
   for (const auto& job : pending) {
     const int st = g_vh.rpfModJobState(job.job_id);
     if (st == VH_RPFMOD_QUEUED || st == VH_RPFMOD_RUNNING) {
@@ -352,8 +431,21 @@ void PollActiveRpfJobs() {
                                std::string(out_buf));
     if (st == VH_RPFMOD_DONE) {
       if (job.is_list) {
-        NotifyAndLog(job.label + " complete (see VITASHA/vitasha.log)");
+        std::vector<std::string> found = vitasha::ParseInstalledVitashaModNames(out_buf);
+        {
+          std::lock_guard<std::mutex> lock(g_job_mutex);
+          g_installed_vitasha_mods = found;
+        }
+        vitasha::AppendLogLine(g_report.vitasha_root,
+                               "[VITASHA.asi] Cached active vitasha-* RPF mods: " + std::to_string(found.size()));
+        if (!job.silent_notify) {
+          NotifyAndLog(job.label + " complete (" + std::to_string(found.size()) + " vitasha-* active)");
+        }
+      } else if (!job.chained_install_dir.empty() && g_vh.rpfModInstall) {
+        const int next_job = g_vh.rpfModInstall(job.chained_install_dir.c_str());
+        QueueRpfJob(next_job, job.chained_install_label);
       } else {
+        should_refresh_registry = true;
         NotifyAndLog(job.label + " done! Restart game to load updated RPF.");
       }
     } else {
@@ -364,6 +456,9 @@ void PollActiveRpfJobs() {
   if (!still_running.empty()) {
     std::lock_guard<std::mutex> lock(g_job_mutex);
     g_active_jobs.insert(g_active_jobs.end(), still_running.begin(), still_running.end());
+  }
+  if (should_refresh_registry && g_vh.rpfModList) {
+    QueueRpfJob(g_vh.rpfModList(), "Refresh RPF Mod Registry", true, true);
   }
 }
 
@@ -378,6 +473,9 @@ void ScriptMain() {
   }
 
   BuildVitashaMenu();
+  if (g_vh.rpfModList) {
+    QueueRpfJob(g_vh.rpfModList(), "Initial RPF Mod Registry Scan", true, true);
+  }
 
   while (g_running.load()) {
     PollActiveRpfJobs();

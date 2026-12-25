@@ -140,6 +140,17 @@ def store_for_hash(tex_hash: str) -> str:
     return f"ttdb_vehicles_loose_{lsb & 1}_1.ttpf"
 
 
+def infer_store_from_path(file_path: str, tex_hash: str) -> str:
+    norm = file_path.lower().replace("\\", "/")
+    if "ttdb_vehicles_loose_0_1" in norm or "/ttdb_loose0/" in norm:
+        return "ttdb_vehicles_loose_0_1.ttpf"
+    if "ttdb_vehicles_loose_1_1" in norm or "/ttdb_loose1/" in norm:
+        return "ttdb_vehicles_loose_1_1.ttpf"
+    if "ttdb_vehicles.ttpf" in norm or "/ttdb_base/" in norm:
+        return "ttdb_vehicles.ttpf"
+    return store_for_hash(tex_hash)
+
+
 def read_glb(path: str) -> tuple[dict[str, Any], bytearray]:
     with open(path, "rb") as f:
         f.read(12)
@@ -455,7 +466,16 @@ def run_vicerpf(vicerpf_exe: str, args: list[str]) -> None:
         raise RuntimeError(f"vicerpf exited with code {res.returncode}: {' '.join(cmd)}")
 
 
-def classify_and_extract_feature(file_path: str, size: int = 64) -> tuple[Any, ...] | None:
+TARGET_PNG_DIMS: set[tuple[int, int]] = {
+    (2048, 2048),
+    (1024, 1024),
+    (2048, 1024),
+    (1024, 2048),
+}
+
+
+def classify_and_extract_feature(item: tuple[str, int, int], size: int = 64) -> tuple[Any, ...] | None:
+    file_path, orig_w, orig_h = item
     try:
         with Image.open(file_path) as im:
             arr = np.array(im.convert("RGBA").resize((size, size), Image.Resampling.NEAREST))
@@ -494,6 +514,9 @@ def classify_and_extract_feature(file_path: str, size: int = 64) -> tuple[Any, .
         is_mask,
         fg.reshape(-1).astype(np.float32),
         fg[::-1].reshape(-1).astype(np.float32),
+        orig_w,
+        orig_h,
+        infer_store_from_path(file_path, tex_hash),
     )
 
 
@@ -522,28 +545,36 @@ def match_vehicle_hashes(
     v_mat = np.stack(veh_masks).astype(np.float32)
     v_sum = v_mat.sum(axis=1)
 
-    cands: list[str] = []
+    seen_paths: set[str] = set()
+    cands: list[tuple[str, int, int]] = []
     for sdir in store_dirs:
         if not sdir.exists():
             continue
         for f in glob.glob(str(sdir / "**" / "*.png"), recursive=True):
+            rf = os.path.normcase(os.path.abspath(f))
+            if rf in seen_paths:
+                continue
             try:
                 with open(f, "rb") as fp:
                     hdr = fp.read(24)
                 if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
                     w, h = struct.unpack(">II", hdr[16:24])
-                    if (w, h) == (2048, 2048):
-                        cands.append(f)
+                    if (w, h) in TARGET_PNG_DIMS:
+                        seen_paths.add(rf)
+                        cands.append((f, int(w), int(h)))
             except OSError:
                 continue
 
     if not cands:
         return {}
 
-    print(f"[match] Scanning {len(cands)} 2048x2048 store PNGs against {len(veh_ids)} UV2 vehicles...", flush=True)
+    print(
+        f"[match] Scanning {len(cands)} PNGs (2048x2048 & 1024x1024 across {len(store_dirs)} stores) against {len(veh_ids)} UV2 vehicles...",
+        flush=True,
+    )
     feats: list[tuple[Any, ...]] = []
     with ThreadPoolExecutor(max_workers=max(4, min(12, os.cpu_count() or 8))) as ex:
-        for r in ex.map(lambda p: classify_and_extract_feature(p, size), cands, chunksize=32):
+        for r in ex.map(lambda item: classify_and_extract_feature(item, size), cands, chunksize=32):
             if r is not None:
                 feats.append(r)
 
@@ -554,8 +585,8 @@ def match_vehicle_hashes(
     m_mat = np.stack([x[3] for x in masks]) if masks else np.zeros((0, size * size), dtype=np.float32)
     m_sum = m_mat.sum(axis=1) if masks else np.zeros((0,), dtype=np.float32)
 
-    veh_masks_found: dict[str, list[tuple[float, str, str, np.ndarray, np.ndarray]]] = {v: [] for v in veh_ids}
-    for mh, mpath, _, mm0, mm1 in masks:
+    veh_masks_found: dict[str, list[tuple[Any, ...]]] = {v: [] for v in veh_ids}
+    for mi_idx, (mh, mpath, _, mm0, mm1, mw, mh_dim, mstore) in enumerate(masks):
         msum = float(mm0.sum())
         inter = np.maximum(v_mat @ mm0, v_mat @ mm1)
         iou = inter / np.maximum(1.0, v_sum + msum - inter)
@@ -567,11 +598,11 @@ def match_vehicle_hashes(
             biou = float(iou[bi])
             margin = biou - float(iou[bi2])
         if (biou >= 0.70 and margin >= 0.05) or (biou >= 0.62 and margin >= 0.10):
-            veh_masks_found[veh_ids[bi]].append((biou, mh, mpath, mm0, mm1))
+            veh_masks_found[veh_ids[bi]].append((biou, mi_idx, mh, mpath, mm0, mm1, mw, mh_dim, mstore))
 
     diff_best_veh: dict[int, tuple[int, float, float]] = {}
-    veh_diffs_found: dict[str, list[tuple[float, int, str, str, np.ndarray, np.ndarray]]] = {v: [] for v in veh_ids}
-    for di, (dh, dpath, _, dm0, dm1) in enumerate(diffs):
+    veh_diffs_found: dict[str, list[tuple[Any, ...]]] = {v: [] for v in veh_ids}
+    for di, (dh, dpath, _, dm0, dm1, dw, dh_dim, dstore) in enumerate(diffs):
         dsum = float(dm0.sum())
         inter = np.maximum(v_mat @ dm0, v_mat @ dm1)
         iou = inter / np.maximum(1.0, v_sum + dsum - inter)
@@ -585,7 +616,7 @@ def match_vehicle_hashes(
             margin = biou - float(iou[bi2])
         diff_best_veh[di] = (bi, biou, float(prec[bi]))
         if (biou >= 0.64 and margin >= 0.05) or (biou >= 0.56 and margin >= 0.09):
-            veh_diffs_found[veh_ids[bi]].append((biou, di, dh, dpath, dm0, dm1))
+            veh_diffs_found[veh_ids[bi]].append((biou, di, dh, dpath, dm0, dm1, dw, dh_dim, dstore))
 
     matched: dict[str, dict[str, Any]] = {}
     for vi, vid in enumerate(veh_ids):
@@ -594,12 +625,55 @@ def match_vehicle_hashes(
         if not ms and not ds:
             continue
 
-        best_diff: tuple[str, str, float] | None = (ds[0][2], ds[0][3], ds[0][0]) if ds else None
-        best_mask: tuple[str, str, float] | None = (ms[0][1], ms[0][2], ms[0][0]) if ms else None
+        candidates: list[dict[str, Any]] = []
+        seen_diff_hashes: set[str] = set()
 
-        if best_mask and not best_diff and len(diffs) > 0:
-            mm0, mm1 = ms[0][3], ms[0][4]
-            mi = np.maximum(d_mat @ mm0, d_mat @ mm1)
+        def find_best_mask_for_diff(dm0: np.ndarray) -> tuple[str, str, float, str] | None:
+            if len(masks) == 0:
+                return None
+            mi = m_mat @ dm0
+            mi_flip = m_mat @ dm0[::-1]
+            best_m = np.maximum(mi, mi_flip)
+            miou = best_m / np.maximum(1.0, m_sum + float(dm0.sum()) - best_m)
+            mi_idx = int(np.argmax(miou))
+            m_inter = float(max((v_mat[vi] @ masks[mi_idx][3]), (v_mat[vi] @ masks[mi_idx][4])))
+            m_prec = m_inter / max(1.0, float(masks[mi_idx][3].sum()))
+            if float(miou[mi_idx]) >= 0.72 and m_prec >= 0.65:
+                return (masks[mi_idx][0], masks[mi_idx][1], float(miou[mi_idx]), masks[mi_idx][7])
+            return None
+
+        # Prefer high-res candidates slightly over tiny diffs, while keeping strong scores ordered first
+        def cand_rank(row: tuple[Any, ...]) -> tuple[float, int]:
+            return (round(float(row[0]), 2), int(row[6]) * int(row[7]))
+
+        for row in sorted(ds, key=cand_rank, reverse=True)[:6]:
+            biou, _, dh, dpath, dm0, _, dw, dh_dim, dstore = row
+            if dh in seen_diff_hashes:
+                continue
+            seen_diff_hashes.add(dh)
+            paired = find_best_mask_for_diff(dm0)
+            pm_hash = paired[0] if paired else (ms[0][2] if ms else None)
+            pm_store = paired[3] if paired else (ms[0][8] if ms else None)
+            candidates.append(
+                {
+                    "id": f"slot_{dh[:8]}",
+                    "label": f"Diffuse {dh[:8]} ({dw}x{dh_dim} · {dstore.replace('.ttpf', '')})",
+                    "targetHash": dh,
+                    "targetStore": dstore,
+                    "targetPath": dpath,
+                    "maskHash": pm_hash,
+                    "maskStore": pm_store,
+                    "width": dw,
+                    "height": dh_dim,
+                    "score": round(float(biou), 3),
+                    "kind": "diffuse",
+                }
+            )
+
+        # Fallback: when a mask matched cleanly, synthesize paired diffuse candidate
+        if ms and not candidates and len(diffs) > 0:
+            mm0 = ms[0][4]
+            mi = np.maximum(d_mat @ mm0, d_mat @ ms[0][5])
             miou = mi / np.maximum(1.0, d_sum + float(mm0.sum()) - mi)
             di = int(np.argmax(miou))
             d_inter = float(max((v_mat[vi] @ diffs[di][3]), (v_mat[vi] @ diffs[di][4])))
@@ -607,25 +681,59 @@ def match_vehicle_hashes(
             d_prec_this = d_inter / max(1.0, float(diffs[di][3].sum()))
             _, top_biou, _ = diff_best_veh[di]
             if float(miou[di]) >= 0.62 and d_prec_this >= 0.65 and (top_biou - d_iou_this) <= 0.04:
-                best_diff = (diffs[di][0], diffs[di][1], d_iou_this)
+                dh = diffs[di][0]
+                candidates.append(
+                    {
+                        "id": f"slot_{dh[:8]}",
+                        "label": f"Paired {dh[:8]} ({diffs[di][5]}x{diffs[di][6]} · {diffs[di][7].replace('.ttpf', '')})",
+                        "targetHash": dh,
+                        "targetStore": diffs[di][7],
+                        "targetPath": diffs[di][1],
+                        "maskHash": ms[0][2],
+                        "maskStore": ms[0][8],
+                        "width": diffs[di][5],
+                        "height": diffs[di][6],
+                        "score": round(float(d_iou_this), 3),
+                        "kind": "diffuse",
+                    }
+                )
 
-        if best_diff and not best_mask and len(masks) > 0:
-            _, _, _, _, dm0, dm1 = ds[0]
-            mi = np.maximum(m_mat @ dm0, m_mat @ dm1)
-            miou = mi / np.maximum(1.0, m_sum + float(dm0.sum()) - mi)
-            mi_idx = int(np.argmax(miou))
-            m_inter = float(max((v_mat[vi] @ masks[mi_idx][3]), (v_mat[vi] @ masks[mi_idx][4])))
-            m_prec = m_inter / max(1.0, float(masks[mi_idx][3].sum()))
-            if float(miou[mi_idx]) >= 0.72 and m_prec >= 0.65:
-                best_mask = (masks[mi_idx][0], masks[mi_idx][1], float(miou[mi_idx]))
+        # Include standalone mask candidates for manual inspection / slot override
+        for _, _, mh, _, _, _, mw, mh_dim, mstore in ms[:3]:
+            candidates.append(
+                {
+                    "id": f"mask_{mh[:8]}",
+                    "label": f"Mask Only {mh[:8]} ({mw}x{mh_dim} · {mstore.replace('.ttpf', '')})",
+                    "targetHash": mh,
+                    "targetStore": mstore,
+                    "maskHash": mh,
+                    "maskStore": mstore,
+                    "width": mw,
+                    "height": mh_dim,
+                    "score": round(float(ms[0][0]), 3),
+                    "kind": "mask",
+                }
+            )
+
+        best_diff_c = next((c for c in candidates if c["kind"] == "diffuse"), None)
+        best_mask = (ms[0][2], ms[0][3], ms[0][0], ms[0][8]) if ms else None
+        if not best_mask and best_diff_c and best_diff_c.get("maskHash"):
+            best_mask = (
+                str(best_diff_c["maskHash"]),
+                "",
+                float(best_diff_c["score"]),
+                str(best_diff_c.get("maskStore") or store_for_hash(str(best_diff_c["maskHash"]))),
+            )
 
         matched[vid] = {
-            "diff_hash": best_diff[0] if best_diff else None,
-            "diff_path": best_diff[1] if best_diff else None,
-            "diff_score": round(best_diff[2], 3) if best_diff else 0.0,
+            "diff_hash": best_diff_c["targetHash"] if best_diff_c else None,
+            "diff_path": best_diff_c.get("targetPath") if best_diff_c else None,
+            "diff_store": best_diff_c["targetStore"] if best_diff_c else None,
+            "diff_score": best_diff_c["score"] if best_diff_c else 0.0,
             "mask_hash": best_mask[0] if best_mask else None,
-            "mask_path": best_mask[1] if best_mask else None,
-            "mask_score": round(best_mask[2], 3) if best_mask else 0.0,
+            "mask_store": best_mask[3] if best_mask else None,
+            "mask_score": round(float(best_mask[2]), 3) if best_mask else 0.0,
+            "candidates": candidates,
         }
     return matched
 
@@ -636,8 +744,10 @@ def main() -> int:
     parser.add_argument("--vicerpf", default=os.environ.get("VICERPF_EXE", "vicerpf"), help="Path to vicerpf executable")
     parser.add_argument("--out", default="studio/public/local_vehicles", help="Output directory")
     parser.add_argument("--work", default="", help="Scratch working folder for extracted .zft/.glb/.ttpf files")
+    parser.add_argument("--store-dir", action="append", default=[], help="Extra store PNG directories to include during --match-hashes")
     parser.add_argument("--skip-convert", action="store_true", help="Reuse already extracted files inside --work without running vicerpf")
-    parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles_loose_* to auto-map diffuse & mask 16-hex hashes")
+    parser.add_argument("--match-only", action="store_true", help="Reuse existing --out vehicle directories and only re-run hash matching")
+    parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles*.ttpf (2048x2048 & 1024x1024) to auto-map diffuse & mask hashes")
     parser.add_argument("--templates", action="store_true", help="Generate 2048x2048 3D-labeled transparent GFX template PNG per vehicle")
     parser.add_argument("--templates-zip", default="", help="Optional output ZIP path packing all generated 2048x2048 templates by category (for GitHub Releases)")
     args = parser.parse_args()
@@ -647,9 +757,9 @@ def main() -> int:
     work_dir = Path(args.work).resolve() if args.work else (out_root.parent / ".extract_work")
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    if not args.skip_convert:
+    if not args.skip_convert and not args.match_only:
         if not args.game:
-            print("Error: --game <GTA6_GAME_DIR> (or env GTA6_GAME_DIR) is required unless --skip-convert is set.", file=sys.stderr)
+            print("Error: --game <GTA6_GAME_DIR> (or env GTA6_GAME_DIR) is required unless --skip-convert or --match-only is set.", file=sys.stderr)
             return 2
         levels_rpf = Path(args.game) / "levels.rpf"
         if not levels_rpf.exists():
@@ -671,8 +781,8 @@ def main() -> int:
         run_vicerpf(args.vicerpf, ["convert", str(levels_rpf), "--glob", "levels/americas/vehicles/*/*_hi.zft", "-o", str(glb_dir)])
 
         if args.match_hashes:
-            print("[3/4] Converting ttdb_vehicles_loose_*.ttpf for hash matching...", flush=True)
-            for store_name in ("ttdb_vehicles_loose_0_1.ttpf", "ttdb_vehicles_loose_1_1.ttpf"):
+            print("[3/4] Converting ttdb_vehicles*.ttpf for hash matching...", flush=True)
+            for store_name in ("ttdb_vehicles.ttpf", "ttdb_vehicles_loose_0_1.ttpf", "ttdb_vehicles_loose_1_1.ttpf"):
                 store_path = Path(args.game) / "data" / "ttdb" / "vehicles" / store_name
                 if store_path.exists():
                     run_vicerpf(args.vicerpf, ["convert", str(store_path), "-o", str(work_dir / "stores" / store_name)])
@@ -708,14 +818,24 @@ def main() -> int:
         vid = os.path.basename(z).replace("_hi.zft", "").lower()
         zfts[vid] = z
 
-    common = sorted(set(glbs) & set(zfts))
-    print(f"[build] Patching UV2 & 3D panel classification across {len(common)} GLB+ZFT pairs...", flush=True)
+    common = [] if args.match_only else sorted(set(glbs) & set(zfts))
+    print(
+        f"[build] {'Reusing existing out_root vehicles (--match-only)' if args.match_only else f'Patching UV2 & 3D panel classification across {len(common)} GLB+ZFT pairs'}...",
+        flush=True,
+    )
 
     built_ids: list[str] = []
     categories: dict[str, str] = {}
     labels_by_id: dict[str, str] = {}
     want_tpl = bool(args.templates or args.templates_zip)
     t0 = time.time()
+
+    if args.match_only:
+        for vid, prev in existing_index.items():
+            if (out_root / vid / "heatmap.png").exists():
+                built_ids.append(vid)
+                categories[vid] = str(prev.get("category") or "Other")
+                labels_by_id[vid] = str(prev.get("label") or vid)
 
     for idx_v, vid in enumerate(common):
         gltf, bdata = read_glb(glbs[vid])
@@ -856,11 +976,12 @@ def main() -> int:
 
     matched_hashes: dict[str, dict[str, Any]] = {}
     if args.match_hashes:
-        store_dirs = [
-            Path(p)
-            for p in glob.glob(str(work_dir / "**" / "ttdb_vehicles_loose_*.ttpf"), recursive=True)
-            if Path(p).is_dir()
-        ]
+        store_dirs: list[Path] = [Path(p).resolve() for p in args.store_dir if Path(p).is_dir()]
+        for pat in ("ttdb_vehicles*.ttpf", "ttdb_loose*", "ttdb_base*"):
+            for p in glob.glob(str(work_dir / "**" / pat), recursive=True):
+                pd = Path(p)
+                if pd.is_dir() and pd not in store_dirs:
+                    store_dirs.append(pd)
         if store_dirs:
             matched_hashes = match_vehicle_hashes(out_root, built_ids, store_dirs)
             print(f"[match] Mapped stock hashes for {len(matched_hashes)}/{len(built_ids)} vehicles.", flush=True)
@@ -891,36 +1012,81 @@ def main() -> int:
 
         if default_diff:
             entry["defaultTargetHash"] = default_diff
-            entry["defaultTargetStore"] = store_for_hash(default_diff)
+            entry["defaultTargetStore"] = (
+                m_info.get("diff_store")
+                if m_info.get("diff_hash") == default_diff and m_info.get("diff_store")
+                else store_for_hash(default_diff)
+            )
         if default_mask:
             entry["defaultMaskHash"] = default_mask
-            entry["defaultMaskStore"] = store_for_hash(default_mask)
+            entry["defaultMaskStore"] = (
+                m_info.get("mask_store")
+                if m_info.get("mask_hash") == default_mask and m_info.get("mask_store")
+                else store_for_hash(default_mask)
+            )
 
-        diff_hash = m_info.get("diff_hash")
-        diff_path = m_info.get("diff_path")
-        if diff_hash and diff_path and Path(diff_path).exists():
-            if not any(l.get("targetHash") == diff_hash for l in liveries):
-                ldir = out_root / vid / "liveries"
-                ldir.mkdir(parents=True, exist_ok=True)
-                dst_png = ldir / f"stock_{diff_hash[:8]}.png"
-                if not dst_png.exists():
-                    shutil.copy2(diff_path, dst_png)
-                liv_entry: dict[str, Any] = {
-                    "id": f"stock_{diff_hash[:8]}",
-                    "label": f"Auto-Matched Stock ({diff_hash[:8]})",
-                    "image": f"/local_vehicles/{vid}/liveries/{dst_png.name}",
-                    "targetHash": diff_hash,
-                    "targetStore": store_for_hash(diff_hash),
-                }
-                if default_mask:
-                    liv_entry["maskHash"] = default_mask
-                    liv_entry["maskStore"] = store_for_hash(default_mask)
-                liveries.append(liv_entry)
-        elif not liveries and prev.get("liveries"):
+        candidates_out: list[dict[str, Any]] = []
+        seen_cand_hashes: set[str] = set()
+        known_mask_hashes: set[str] = {h for h in [default_mask] if isinstance(h, str) and len(h) == 16}
+        for kl in liveries:
+            kh = kl.get("targetHash")
+            kmask = kl.get("maskHash")
+            if isinstance(kmask, str) and len(kmask) == 16:
+                known_mask_hashes.add(kmask)
+            if isinstance(kh, str) and len(kh) == 16 and kh not in seen_cand_hashes:
+                seen_cand_hashes.add(kh)
+                kstore = str(kl.get("targetStore") or store_for_hash(kh))
+                candidates_out.append(
+                    {
+                        "id": str(kl.get("id") or f"preset_{kh[:8]}"),
+                        "label": str(kl.get("label") or f"Preset {kh[:8]}"),
+                        "targetHash": kh,
+                        "targetStore": kstore,
+                        **({"maskHash": kmask, "maskStore": kl.get("maskStore") or store_for_hash(kmask)} if kmask else {}),
+                        "kind": "preset",
+                    }
+                )
+
+        copied_stock = 0
+        for cand in m_info.get("candidates") or []:
+            ch = str(cand.get("targetHash") or "")
+            if not ch or ch in seen_cand_hashes:
+                continue
+            if cand.get("kind") == "diffuse" and ch in known_mask_hashes:
+                continue
+            seen_cand_hashes.add(ch)
+            clean_cand = {k: v for k, v in cand.items() if k != "targetPath"}
+            candidates_out.append(clean_cand)
+            cpath = cand.get("targetPath")
+            if cand.get("kind") == "diffuse" and copied_stock < 3 and cpath and Path(cpath).exists():
+                if not any(l.get("targetHash") == ch for l in liveries):
+                    ldir = out_root / vid / "liveries"
+                    ldir.mkdir(parents=True, exist_ok=True)
+                    dst_png = ldir / f"stock_{ch[:8]}.png"
+                    if not dst_png.exists():
+                        shutil.copy2(cpath, dst_png)
+                    copied_stock += 1
+                    liv_entry: dict[str, Any] = {
+                        "id": f"stock_{ch[:8]}",
+                        "label": f"Auto-Matched {cand.get('width', 2048)}px ({ch[:8]})",
+                        "image": f"/local_vehicles/{vid}/liveries/{dst_png.name}",
+                        "targetHash": ch,
+                        "targetStore": cand.get("targetStore") or store_for_hash(ch),
+                    }
+                    if cand.get("maskHash"):
+                        liv_entry["maskHash"] = cand["maskHash"]
+                        liv_entry["maskStore"] = cand.get("maskStore") or store_for_hash(cand["maskHash"])
+                    liveries.append(liv_entry)
+
+        if not m_info and prev.get("hashCandidates"):
+            candidates_out = list(prev["hashCandidates"])
+        if not liveries and prev.get("liveries"):
             liveries = list(prev["liveries"])
 
         if liveries:
             entry["liveries"] = liveries
+        if candidates_out:
+            entry["hashCandidates"] = candidates_out
 
         entries.append(entry)
 

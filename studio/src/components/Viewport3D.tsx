@@ -12,10 +12,23 @@ import {
 } from "../engine/meshFilter.js";
 import type { UvZone } from "../../../core/schema/types.js";
 
+export type PaintFinishPreset = "glossy" | "satin" | "matte" | "metallic";
+
+export const PAINT_FINISH_PRESETS: Record<
+  PaintFinishPreset,
+  { label: string; roughness: number; metalness: number }
+> = {
+  glossy: { label: "Glossy", roughness: 0.14, metalness: 0.15 },
+  satin: { label: "Satin", roughness: 0.34, metalness: 0.25 },
+  matte: { label: "Matte", roughness: 0.82, metalness: 0.06 },
+  metallic: { label: "Metallic", roughness: 0.22, metalness: 0.85 },
+};
+
 interface Viewport3DProps {
   sourceCanvas: HTMLCanvasElement | null;
   revision: number;
   wireframe: boolean;
+  paintFinish?: PaintFinishPreset;
   zones?: Record<UvZone, UvZoneRect>;
   customGlbBytes?: Uint8Array | null;
   flipTextureY?: boolean;
@@ -168,6 +181,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   sourceCanvas,
   revision,
   wireframe,
+  paintFinish = "satin",
   zones,
   customGlbBytes,
   flipTextureY,
@@ -463,10 +477,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
   useEffect(() => {
     if (materialRef.current) {
+      const cfg = PAINT_FINISH_PRESETS[paintFinish] ?? PAINT_FINISH_PRESETS.satin;
       materialRef.current.wireframe = wireframe;
+      materialRef.current.roughness = cfg.roughness;
+      materialRef.current.metalness = cfg.metalness;
       materialRef.current.needsUpdate = true;
     }
-  }, [wireframe]);
+  }, [wireframe, paintFinish]);
 
   useEffect(() => {
     if (!sourceCanvas || !materialRef.current) return;

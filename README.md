@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.3.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.4.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.3.0` Alpha)**
+> **Status: Active Development (`v0.4.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,12 +20,15 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.3.0`
-- **Local Vehicle UV2 Extractor + Auto-Hash Matcher (`npm run extract-vehicles`):** Portable Python CLI extracting `*_hi.zft` → UV2-patched `.glb`, color-coded 3D-panel wireframes/heatmaps (`Hood`, `Roof`, `Left`, `Right`, `Trunk`, `Front`, `Rear`), printable `2048x2048` GFX template packs (`--templates --templates-zip ...`), and automatic 16-hex diffuse + companion mask hash mapping from `ttdb_vehicles_loose_*.ttpf` (with automatic even/odd `_0_1` / `_1_1` parity store routing in the bridge).
-- **1:1 GFX Template Gallery & 1-Click PNG Download:** Browse all loaded vehicles in the **UV Templates** modal with color-coded panel legends + **FRONT** orientation arrows, and export clean transparent `2048×2048` or `4096×4096` guide PNGs directly for Photoshop, Clip Studio Paint, GIMP, or ibisPaint.
-- **Anti-Fringe Bake Polish & Shareable Mod `.zip` Export:** Clean cutout mask baking with **Mask Cutoff** + **Anti-Fringe RGB Edge Bleed** dilation, live **Mask Preview** toggle in 2D/3D, and 1-click **Export Mod `.zip`** (`vicerpf mod zip`) ready to share/install.
-- **Installed Mod Manager & Preset Library:** View & uninstall any installed `vicerpf` mod right from the Studio Bridge (`GET /api/vicerpf-mods`), plus IndexedDB **Saved Presets** gallery with thumbnails for 1-click design switching. *(Note: `vehicleinfo.zmt` modkit livery records live in changeset-mounted `packs.rpf` using un-named joaat refs, so `v0.3.0` prioritizes fast multi-preset switching and `vicerpf` mod management.)*
-- **Pro Editor UX:** **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`), **Center Snap & Alignment Guides**, **Arrow Key Nudging**, **Duplicate Layer**, **Flip H / Flip V**, **Fit Zone**, **UV Zone Reassign**, and inline **Layer Rename**.
+### What's New in `v0.4.0`
+- **Pro 2D Canvas Manipulation & 3D Paint Finish Presets:** Scroll-wheel **2D Zoom** (`100%–800%`), **Space+Drag / Middle-Drag Pan**, interactive **On-Canvas Corner Resize Handles** & **Rotation Knob** (`Shift` snaps `15°`), **Aspect Ratio Lock** toggle (`Scale X ↔ Scale Y`), quick **Center in Zone**, and live **3D Finish** presets (**Glossy**, **Satin**, **Matte**, **Metallic**).
+- **Layered SVG & Multi-Layer PNG Template Packs:** Download layered vector **`.svg`** templates (`layer_01_grid_256px`, `layer_02_panel_zone_tints`, `layer_03_uv_wireframe_seams`, `layer_04_panel_labels_and_arrows`) or full **Layered `.zip`** packs (separated grid, zone tint, wireframe seams, callout labels, composite PNG, vector SVG + guide README) directly from the sidebar or **UV Templates Gallery**—including built-in Reference Coupe templates when offline/static.
+- **Expanded Auto-Hash Coverage & Multi-Slot Override:** `npm run extract-vehicles -- --match-hashes` now scans both **`2048×2048` and `1024×1024`** textures across `ttdb_vehicles.ttpf` + `ttdb_vehicles_loose_*.ttpf` (matching 30 vehicles / 50 candidate slots across the local dump) with a **Stock Livery Hash Slot** dropdown in the Bridge panel for 1-click slot selection.
+- **`VITASHA.asi` C++17 ViceHook Upgrades:** Deterministic alphabetical package sorting, `vitasha_config.json` `auto_uninstall_conflicts` preference, automatic `16-hex` hash inference from `data/`, **Activate Livery (Auto-Switch)** to uninstall conflicting `vitasha-*` mods before `rpfModInstall`, plus **Rescan VITASHA/ & Refresh Mods** and **Uninstall All Active VITASHA Mods** actions in ViceMenu (`asi/build/Release/VITASHA.asi`).
+
+### Highlights from `v0.3.0`
+- **Local Vehicle UV2 Extractor (`npm run extract-vehicles`):** Extracts `*_hi.zft` → UV2-patched `.glb`, color-coded 3D-panel wireframes/heatmaps (`Hood`, `Roof`, `Left`, `Right`, `Trunk`, `Front`, `Rear`), and `2048×2048` / `4096×4096` transparent GFX templates.
+- **Anti-Fringe Bake Polish & Shareable Mod `.zip` Export:** **Mask Cutoff**, **Anti-Fringe RGB Edge Bleed**, live **Mask Preview**, **Undo / Redo**, **Saved Presets** (IndexedDB), and `vicerpf mod zip` / `list` / `uninstall` management.
 
 ### Prerequisites & Current Limitations (WIP)
 

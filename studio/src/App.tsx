@@ -38,9 +38,12 @@ import {
 import { getVehicleProfile, VEHICLE_REGISTRY } from "../../core/schema/vehicles.js";
 import type { ByokOperation, ByokResult } from "../../core/byok/types.js";
 import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
-import { Viewport3D } from "./components/Viewport3D.js";
+import { Viewport3D, PAINT_FINISH_PRESETS, type PaintFinishPreset } from "./components/Viewport3D.js";
 import { ByokPanel } from "./components/ByokPanel.js";
-import { ImporterBridgePanel } from "./components/ImporterBridgePanel.js";
+import {
+  ImporterBridgePanel,
+  type StockHashCandidate,
+} from "./components/ImporterBridgePanel.js";
 import { TemplateGalleryModal } from "./components/TemplateGalleryModal.js";
 import {
   canvasToPngBytes,
@@ -71,6 +74,8 @@ import {
 } from "./engine/uvZones.js";
 import { parseUvZonesConfig } from "./engine/uvTemplateLoader.js";
 import {
+  buildGfxTemplateSvg,
+  buildLayeredGfxTemplateZip,
   extractClassifiedGlbUvTriangles,
   renderGfxTemplateCanvas,
 } from "./engine/uvTemplateExport.js";
@@ -172,6 +177,7 @@ interface LocalVehiclePreset {
   defaultMaskHash?: string;
   defaultMaskStore?: string;
   liveries?: LocalVehicleLivery[];
+  hashCandidates?: StockHashCandidate[];
 }
 
 const INITIAL_RECIPE: RecipeDocument = {
@@ -310,13 +316,17 @@ export const App: React.FC = () => {
   const [showBleedMargin] = useState(false);
   const [showUvHeatmap, setShowUvHeatmap] = useState(true);
   const [wireframe3d, setWireframe3d] = useState(false);
+  const [paintFinish, setPaintFinish] = useState<PaintFinishPreset>("satin");
+  const [aspectLocked, setAspectLocked] = useState(true);
   const [vehicleCategory, setVehicleCategory] = useState<string>("All");
   const [vehicleSearch, setVehicleSearch] = useState<string>("");
   const [viewMode, setViewMode] = useState<"split" | "2d" | "3d">("split");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [busyExport, setBusyExport] = useState(false);
   const [activeTargetHash, setActiveTargetHash] = useState<string>("");
+  const [activeTargetStore, setActiveTargetStore] = useState<string>("");
   const [activeMaskHash, setActiveMaskHash] = useState<string>("");
+  const [activeMaskStore, setActiveMaskStore] = useState<string>("");
   const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
   const [presetSaveName, setPresetSaveName] = useState("");
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -925,7 +935,9 @@ export const App: React.FC = () => {
         }
         if (parsed.uvTemplateVersion) setUvTemplateVersion(parsed.uvTemplateVersion);
         setActiveTargetHash(preset.defaultTargetHash ?? "");
+        setActiveTargetStore(preset.defaultTargetStore ?? "");
         setActiveMaskHash(preset.defaultMaskHash ?? "");
+        setActiveMaskStore(preset.defaultMaskStore ?? "");
 
         if (preset.wireframe) {
           const wRes = await fetch(preset.wireframe);
@@ -1081,7 +1093,9 @@ export const App: React.FC = () => {
       setSelectedLayerId(layerId);
       const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
       setActiveTargetHash(livery.targetHash ?? activePreset?.defaultTargetHash ?? "");
+      setActiveTargetStore(livery.targetStore ?? activePreset?.defaultTargetStore ?? "");
       setActiveMaskHash(livery.maskHash ?? activePreset?.defaultMaskHash ?? "");
+      setActiveMaskStore(livery.maskStore ?? activePreset?.defaultMaskStore ?? "");
       setExportStatus(`Loaded livery: ${livery.label}`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
@@ -1101,13 +1115,15 @@ export const App: React.FC = () => {
 
   const handleDownloadGfxTemplate = async (
     targetPreset: Pick<LocalVehiclePreset, "id" | "label" | "glb" | "template_2048"> | null,
-    size: 2048 | 4096
+    size: 2048 | 4096,
+    format: "png" | "svg" | "zip" = "png"
   ) => {
     const vid = targetPreset?.id || vehicleId || "custom";
     const lbl = targetPreset?.label || templateLabel || vid;
-    setExportStatus(`Rendering ${size}x${size} 1:1 GFX template for ${vid}...`);
+    const labelMode = format === "zip" ? "layered template ZIP" : format === "svg" ? "vector SVG template" : "1:1 GFX template";
+    setExportStatus(`Rendering ${size}x${size} ${labelMode} for ${vid}...`);
     try {
-      if (size === 2048 && targetPreset?.template_2048) {
+      if (format === "png" && size === 2048 && targetPreset?.template_2048) {
         const res = await fetch(targetPreset.template_2048);
         if (res.ok) {
           const bytes = new Uint8Array(await res.arrayBuffer());
@@ -1125,14 +1141,30 @@ export const App: React.FC = () => {
       }
 
       const parsedGlb = glbToUse ? extractClassifiedGlbUvTriangles(glbToUse) : null;
-      const tplCanvas = document.createElement("canvas");
-      renderGfxTemplateCanvas(tplCanvas, {
+      const tplOpts = {
         size,
         vehicleId: vid,
         label: lbl,
         triangles: parsedGlb?.triangles,
         zones: parsedGlb?.triangles.length ? undefined : customZones,
-      });
+      };
+
+      if (format === "svg") {
+        const svgStr = buildGfxTemplateSvg(tplOpts);
+        downloadUint8Array(new TextEncoder().encode(svgStr), `${vid}_uv_template_${size}.svg`, "image/svg+xml");
+        setExportStatus(`Downloaded layered vector '${vid}_uv_template_${size}.svg'.`);
+        return;
+      }
+
+      if (format === "zip") {
+        const zipBytes = await buildLayeredGfxTemplateZip(tplOpts);
+        downloadUint8Array(zipBytes, `${vid}_layered_template_${size}.zip`, "application/zip");
+        setExportStatus(`Downloaded layered pack '${vid}_layered_template_${size}.zip'.`);
+        return;
+      }
+
+      const tplCanvas = document.createElement("canvas");
+      renderGfxTemplateCanvas(tplCanvas, tplOpts);
       const pngBytes = await canvasToPngBytes(tplCanvas);
       downloadUint8Array(pngBytes, `${vid}_uv_template_${size}.png`, "image/png");
       setExportStatus(`Downloaded 1:1 template '${vid}_uv_template_${size}.png'.`);
@@ -1532,30 +1564,50 @@ export const App: React.FC = () => {
                 className="btn-secondary small"
                 onClick={() => {
                   const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
-                  void handleDownloadGfxTemplate(found, 2048);
+                  void handleDownloadGfxTemplate(found, 2048, "png");
                 }}
               >
-                <Download size={12} /> 1:1 Template 2048
+                <Download size={12} /> PNG 2048
               </button>
               <button
                 type="button"
                 className="btn-secondary small"
                 onClick={() => {
                   const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
-                  void handleDownloadGfxTemplate(found, 4096);
+                  void handleDownloadGfxTemplate(found, 4096, "png");
                 }}
               >
                 4096
               </button>
-              {localVehicles.length > 0 && (
-                <button
-                  type="button"
-                  className="btn-secondary small"
-                  onClick={() => setGalleryOpen(true)}
-                >
-                  <LayoutGrid size={12} /> Gallery
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn-secondary small"
+                title="Download Layered Vector SVG (Illustrator/Inkscape/Photopea)"
+                onClick={() => {
+                  const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
+                  void handleDownloadGfxTemplate(found, 2048, "svg");
+                }}
+              >
+                SVG
+              </button>
+              <button
+                type="button"
+                className="btn-secondary small"
+                title="Download Layered PNG + SVG + README ZIP Pack"
+                onClick={() => {
+                  const found = localVehicles.find((v) => v.id === activeLocalVehicleId) ?? null;
+                  void handleDownloadGfxTemplate(found, 2048, "zip");
+                }}
+              >
+                Layered ZIP
+              </button>
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={() => setGalleryOpen(true)}
+              >
+                <LayoutGrid size={12} /> Gallery
+              </button>
             </div>
             <details style={{ marginTop: "6px" }}>
               <summary className="muted-note" style={{ cursor: "pointer" }}>
@@ -1816,6 +1868,23 @@ export const App: React.FC = () => {
               />
               Mask Preview
             </label>
+            <label title="3D body paint clearcoat / metallic / matte preset">
+              3D Finish
+              <select
+                value={paintFinish}
+                onChange={(e) => setPaintFinish(e.target.value as PaintFinishPreset)}
+              >
+                {(
+                  Object.entries(PAINT_FINISH_PRESETS) as Array<
+                    [PaintFinishPreset, { label: string }]
+                  >
+                ).map(([k, cfg]) => (
+                  <option key={k} value={k}>
+                    {cfg.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             {exportStatus && <span className="export-status-pill">{exportStatus}</span>}
           </div>
 
@@ -1827,6 +1896,7 @@ export const App: React.FC = () => {
                 selectedLayerId={selectedLayerId}
                 showUvOverlay={showUvOverlay}
                 showBleedMargin={showBleedMargin}
+                aspectLocked={aspectLocked}
                 zones={customZones}
                 uvWireframeImage={uvWireframeImg}
                 uvWireframeOpacity={uvWireframeOpacity}
@@ -1835,14 +1905,24 @@ export const App: React.FC = () => {
                 maskPreview={maskPreview}
                 maskCutoff={maskCutoff}
                 onSelectLayer={setSelectedLayerId}
-                onMoveLayer={(id, x, y, commit) =>
+                onMoveLayer={(id, x, y, commit, coalesceKey) =>
                   updateLayer(
                     id,
                     (l) => ({
                       ...l,
                       transform: { ...l.transform, x, y },
                     }),
-                    commit ? undefined : `drag-${id}`
+                    commit ? undefined : (coalesceKey ?? `drag-${id}`)
+                  )
+                }
+                onTransformLayer={(id, patch, commit, coalesceKey) =>
+                  updateLayer(
+                    id,
+                    (l) => ({
+                      ...l,
+                      transform: { ...l.transform, ...patch },
+                    }),
+                    commit ? undefined : (coalesceKey ?? `transform-${id}`)
                   )
                 }
               />
@@ -1852,6 +1932,7 @@ export const App: React.FC = () => {
                 sourceCanvas={preview3dCanvasRef.current}
                 revision={textureRevision}
                 wireframe={wireframe3d}
+                paintFinish={paintFinish}
                 zones={customZones}
                 customGlbBytes={customGlbBytes}
                 flipTextureY={customGlbBytes ? flipGlbUvY : true}
@@ -1990,6 +2071,20 @@ export const App: React.FC = () => {
                     />
                   </div>
                 </label>
+              </div>
+              <div className="panel-title-row" style={{ marginTop: "2px" }}>
+                <span className="muted-note">Scale & Aspect</span>
+                <button
+                  type="button"
+                  className={`btn-secondary small ${aspectLocked ? "active-pill" : ""}`}
+                  aria-label="Lock aspect ratio"
+                  onClick={() => setAspectLocked((v) => !v)}
+                >
+                  {aspectLocked ? <Lock size={11} /> : <Unlock size={11} />}
+                  {aspectLocked ? "Aspect Locked" : "Aspect Free"}
+                </button>
+              </div>
+              <div className="grid-2">
                 <label className="field-label">
                   Scale X ({selectedLayer.transform.scale_x.toFixed(2)})
                   <div className="range-num-row">
@@ -2000,12 +2095,17 @@ export const App: React.FC = () => {
                       step={0.01}
                       disabled={selectedLayer.locked}
                       value={selectedLayer.transform.scale_x}
-                      onChange={(e) =>
-                        updateLayer(selectedLayer.id, (l) => ({
-                          ...l,
-                          transform: { ...l.transform, scale_x: Number(e.target.value) },
-                        }))
-                      }
+                      onChange={(e) => {
+                        const sx = Number(e.target.value);
+                        updateLayer(selectedLayer.id, (l) => {
+                          if (!aspectLocked) {
+                            return { ...l, transform: { ...l.transform, scale_x: sx } };
+                          }
+                          const ratio = l.transform.scale_y / Math.max(0.01, l.transform.scale_x);
+                          const sy = Number(Math.min(1, Math.max(0.02, sx * ratio)).toFixed(4));
+                          return { ...l, transform: { ...l.transform, scale_x: sx, scale_y: sy } };
+                        });
+                      }}
                     />
                     <input
                       type="number"
@@ -2021,10 +2121,15 @@ export const App: React.FC = () => {
                         if (raw === "") return;
                         const v = Number(raw);
                         if (Number.isFinite(v)) {
-                          updateLayer(selectedLayer.id, (l) => ({
-                            ...l,
-                            transform: { ...l.transform, scale_x: Math.min(1, Math.max(0.02, v)) },
-                          }));
+                          const sx = Math.min(1, Math.max(0.02, v));
+                          updateLayer(selectedLayer.id, (l) => {
+                            if (!aspectLocked) {
+                              return { ...l, transform: { ...l.transform, scale_x: sx } };
+                            }
+                            const ratio = l.transform.scale_y / Math.max(0.01, l.transform.scale_x);
+                            const sy = Number(Math.min(1, Math.max(0.02, sx * ratio)).toFixed(4));
+                            return { ...l, transform: { ...l.transform, scale_x: sx, scale_y: sy } };
+                          });
                         }
                       }}
                     />
@@ -2040,12 +2145,17 @@ export const App: React.FC = () => {
                       step={0.01}
                       disabled={selectedLayer.locked}
                       value={selectedLayer.transform.scale_y}
-                      onChange={(e) =>
-                        updateLayer(selectedLayer.id, (l) => ({
-                          ...l,
-                          transform: { ...l.transform, scale_y: Number(e.target.value) },
-                        }))
-                      }
+                      onChange={(e) => {
+                        const sy = Number(e.target.value);
+                        updateLayer(selectedLayer.id, (l) => {
+                          if (!aspectLocked) {
+                            return { ...l, transform: { ...l.transform, scale_y: sy } };
+                          }
+                          const ratio = l.transform.scale_x / Math.max(0.01, l.transform.scale_y);
+                          const sx = Number(Math.min(1, Math.max(0.02, sy * ratio)).toFixed(4));
+                          return { ...l, transform: { ...l.transform, scale_x: sx, scale_y: sy } };
+                        });
+                      }}
                     />
                     <input
                       type="number"
@@ -2061,10 +2171,15 @@ export const App: React.FC = () => {
                         if (raw === "") return;
                         const v = Number(raw);
                         if (Number.isFinite(v)) {
-                          updateLayer(selectedLayer.id, (l) => ({
-                            ...l,
-                            transform: { ...l.transform, scale_y: Math.min(1, Math.max(0.02, v)) },
-                          }));
+                          const sy = Math.min(1, Math.max(0.02, v));
+                          updateLayer(selectedLayer.id, (l) => {
+                            if (!aspectLocked) {
+                              return { ...l, transform: { ...l.transform, scale_y: sy } };
+                            }
+                            const ratio = l.transform.scale_x / Math.max(0.01, l.transform.scale_y);
+                            const sx = Number(Math.min(1, Math.max(0.02, sy * ratio)).toFixed(4));
+                            return { ...l, transform: { ...l.transform, scale_x: sx, scale_y: sy } };
+                          });
                         }
                       }}
                     />
@@ -2213,6 +2328,26 @@ export const App: React.FC = () => {
                   onClick={() =>
                     updateLayer(selectedLayer.id, (l) => {
                       const z = customZones[l.uv_zone] ?? customZones.full_uv;
+                      return {
+                        ...l,
+                        transform: {
+                          ...l.transform,
+                          x: Number((z.x + z.width / 2).toFixed(4)),
+                          y: Number((z.y + z.height / 2).toFixed(4)),
+                        },
+                      };
+                    })
+                  }
+                >
+                  Center
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => {
+                      const z = customZones[l.uv_zone] ?? customZones.full_uv;
                       const asp = l.asset_ref
                         ? getCanvasImageAspect(imagesByRef.get(l.asset_ref))
                         : undefined;
@@ -2320,7 +2455,12 @@ export const App: React.FC = () => {
             onBuildExportZip={async () => (await buildPackagesFromCurrentState()).exportPackageZip}
             activeVehicleId={vehicleId}
             defaultTargetHash={activeTargetHash || undefined}
+            defaultTargetStore={activeTargetStore || undefined}
             defaultMaskHash={activeMaskHash || undefined}
+            defaultMaskStore={activeMaskStore || undefined}
+            hashCandidates={
+              localVehicles.find((v) => v.id === activeLocalVehicleId)?.hashCandidates
+            }
           />
         </aside>
       </div>
@@ -2336,7 +2476,15 @@ export const App: React.FC = () => {
         }}
         onDownloadTemplatePng={async (v, sz) => {
           const found = localVehicles.find((item) => item.id === v.id) ?? v;
-          await handleDownloadGfxTemplate(found, sz);
+          await handleDownloadGfxTemplate(found, sz, "png");
+        }}
+        onDownloadTemplateSvg={async (v, sz) => {
+          const found = localVehicles.find((item) => item.id === v.id) ?? v;
+          await handleDownloadGfxTemplate(found, sz, "svg");
+        }}
+        onDownloadLayeredZip={async (v, sz) => {
+          const found = localVehicles.find((item) => item.id === v.id) ?? v;
+          await handleDownloadGfxTemplate(found, sz, "zip");
         }}
       />
     </div>

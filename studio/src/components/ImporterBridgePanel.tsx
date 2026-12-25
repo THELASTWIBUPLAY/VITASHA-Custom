@@ -11,12 +11,28 @@ interface InstalledVicerpfMod {
   build?: string;
 }
 
+export interface StockHashCandidate {
+  id: string;
+  label: string;
+  targetHash: string;
+  targetStore?: string;
+  maskHash?: string;
+  maskStore?: string;
+  width?: number;
+  height?: number;
+  score?: number;
+  kind?: string;
+}
+
 interface ImporterBridgePanelProps {
   supportedRunners: RunnerKind[];
   onBuildExportZip: () => Promise<Uint8Array>;
   activeVehicleId?: string;
   defaultTargetHash?: string;
+  defaultTargetStore?: string;
   defaultMaskHash?: string;
+  defaultMaskStore?: string;
+  hashCandidates?: StockHashCandidate[];
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -49,7 +65,10 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   onBuildExportZip,
   activeVehicleId,
   defaultTargetHash,
+  defaultTargetStore,
   defaultMaskHash,
+  defaultMaskStore,
+  hashCandidates = [],
 }) => {
   const [bridgeUrl, setBridgeUrl] = useState("http://127.0.0.1:47832");
   const [runner, setRunner] = useState<RunnerKind>(supportedRunners[0] ?? "vodka");
@@ -59,8 +78,11 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [connected, setConnected] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [lastBackupMetaPath, setLastBackupMetaPath] = useState<string | null>(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useState("");
   const [targetHash, setTargetHash] = useState("");
+  const [targetStore, setTargetStore] = useState("");
   const [maskHash, setMaskHash] = useState("");
+  const [maskStore, setMaskStore] = useState("");
   const [customModName, setCustomModName] = useState("");
   const [installedMods, setInstalledMods] = useState<InstalledVicerpfMod[]>([]);
   const [modConflictCount, setModConflictCount] = useState(0);
@@ -68,7 +90,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [statusOk, setStatusOk] = useState<boolean>(true);
 
   const effectiveTargetHash = targetHash.trim().toLowerCase() || defaultTargetHash || "";
+  const effectiveTargetStore = targetStore.trim() || defaultTargetStore || "";
   const effectiveMaskHash = maskHash.trim().toLowerCase() || defaultMaskHash || "";
+  const effectiveMaskStore = maskStore.trim() || defaultMaskStore || "";
 
   const refreshInstalledMods = useCallback(
     async (baseUrl = bridgeUrl, targetRunner = runner) => {
@@ -95,9 +119,12 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   );
 
   useEffect(() => {
+    setSelectedCandidateId("");
     setTargetHash("");
+    setTargetStore("");
     setMaskHash("");
-  }, [activeVehicleId, defaultTargetHash, defaultMaskHash]);
+    setMaskStore("");
+  }, [activeVehicleId, defaultTargetHash, defaultTargetStore, defaultMaskHash, defaultMaskStore]);
 
   const checkBridge = async () => {
     setBusy(true);
@@ -219,7 +246,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         body: JSON.stringify({
           runner,
           targetHash: effectiveTargetHash,
+          targetStore: effectiveTargetStore || undefined,
           maskHash: effectiveMaskHash,
+          maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
         }),
@@ -266,7 +295,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetHash: effectiveTargetHash,
+          targetStore: effectiveTargetStore || undefined,
           maskHash: effectiveMaskHash,
+          maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
         }),
@@ -428,6 +459,42 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       </div>
 
       <hr className="divider" />
+
+      {hashCandidates.length > 0 && (
+        <label className="field-label">
+          Stock Livery Hash Slot ({hashCandidates.length} matched)
+          <select
+            value={selectedCandidateId}
+            onChange={(e) => {
+              const cid = e.target.value;
+              setSelectedCandidateId(cid);
+              if (!cid) {
+                setTargetHash("");
+                setTargetStore("");
+                setMaskHash("");
+                setMaskStore("");
+                return;
+              }
+              const cand = hashCandidates.find((c) => c.id === cid);
+              if (cand) {
+                setTargetHash(cand.targetHash);
+                setTargetStore(cand.targetStore ?? "");
+                setMaskHash(cand.maskHash ?? "");
+                setMaskStore(cand.maskStore ?? "");
+              }
+            }}
+          >
+            <option value="">
+              Auto Default ({defaultTargetHash ? `${defaultTargetHash.slice(0, 8)}…` : "none"})
+            </option>
+            {hashCandidates.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
       <div className="grid-2">
         <label className="field-label">
