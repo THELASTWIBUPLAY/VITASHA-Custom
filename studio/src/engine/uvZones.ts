@@ -55,14 +55,17 @@ export function computeLayerPlacements(
   layer: RecipeLayer,
   zones: Record<UvZone, UvZoneRect> = REFERENCE_UV_ZONES
 ): LayerDrawPlacement[] {
+  const baseFlipX = Boolean(layer.transform.flip_x);
+  const baseFlipY = Boolean(layer.transform.flip_y);
+
   const primary: LayerDrawPlacement = {
     x: layer.transform.x,
     y: layer.transform.y,
     scaleX: layer.transform.scale_x,
     scaleY: layer.transform.scale_y,
     rotationDeg: layer.transform.rotation_deg,
-    flipX: false,
-    flipY: false,
+    flipX: baseFlipX,
+    flipY: baseFlipY,
     zone: layer.uv_zone,
   };
 
@@ -90,8 +93,8 @@ export function computeLayerPlacements(
     scaleX: layer.transform.scale_x * isoScale,
     scaleY: layer.transform.scale_y * isoScale,
     rotationDeg: -layer.transform.rotation_deg,
-    flipX: layer.mirror.axis === "horizontal",
-    flipY: layer.mirror.axis === "vertical",
+    flipX: layer.mirror.axis === "horizontal" ? !baseFlipX : baseFlipX,
+    flipY: layer.mirror.axis === "vertical" ? !baseFlipY : baseFlipY,
     zone: targetZoneId,
   };
 

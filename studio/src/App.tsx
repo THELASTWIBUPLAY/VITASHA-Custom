@@ -2,16 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   Box,
+  Copy,
   Download,
   Eye,
   EyeOff,
   FlipHorizontal2,
+  FlipVertical2,
   FolderArchive,
   Layers,
   Lock,
   Plus,
+  Redo2,
   Trash2,
+  Undo2,
   Unlock,
   Upload,
 } from "lucide-react";
@@ -35,11 +40,29 @@ import { Canvas2DEditor } from "./components/Canvas2DEditor.js";
 import { Viewport3D } from "./components/Viewport3D.js";
 import { ByokPanel } from "./components/ByokPanel.js";
 import { ImporterBridgePanel } from "./components/ImporterBridgePanel.js";
-import { canvasToPngBytes, renderRecipeTo2dCanvas } from "./engine/baker.js";
+import {
+  canvasToPngBytes,
+  finalizeCutoutMaskAndDiffuse,
+  renderRecipeTo2dCanvas,
+} from "./engine/baker.js";
 import { buildPresetAndExportPackages } from "./engine/exporter.js";
+import {
+  createHistory,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+  type HistoryState,
+} from "./engine/history.js";
+import {
+  deleteStudioPreset,
+  listStudioPresets,
+  saveStudioPreset,
+  type SavedStudioPreset,
+} from "./engine/presets.js";
 import {
   fitTransformInZone,
   getSymmetricPartnerZone,
+  moveLayerToZone,
   REFERENCE_UV_ZONES,
   remapLayerBetweenZones,
   type UvZoneRect,
@@ -122,6 +145,10 @@ interface LocalVehicleLivery {
   id: string;
   label: string;
   image: string;
+  targetHash?: string;
+  targetStore?: string;
+  maskHash?: string;
+  maskStore?: string;
 }
 
 interface LocalVehiclePreset {
@@ -133,8 +160,63 @@ interface LocalVehiclePreset {
   heatmap?: string;
   glb?: string;
   projection_mode?: GlbUvProjectionMode;
+  defaultTargetHash?: string;
+  defaultTargetStore?: string;
+  defaultMaskHash?: string;
+  defaultMaskStore?: string;
   liveries?: LocalVehicleLivery[];
 }
+
+const INITIAL_RECIPE: RecipeDocument = {
+  schema_version: SCHEMA_VERSION,
+  project_id: "sakura_coupe_custom_01",
+  canvas: {
+    aspect_ratio: 1.0,
+    bleed_margin: 0.015,
+    background_color: "#161925ff",
+  },
+  layers: [
+    {
+      id: "layer_side_emblem",
+      type: "image",
+      name: "Door Decal (Mirrored)",
+      asset_ref: "assets/starter_decal.png",
+      uv_zone: "body_left",
+      transform: {
+        x: 0.26,
+        y: 0.2,
+        scale_x: 0.24,
+        scale_y: 0.2,
+        rotation_deg: -6,
+        anchor: "center",
+      },
+      blend: { mode: "normal", opacity: 0.96 },
+      mirror: { enabled: true, axis: "horizontal", target_zone: "body_right" },
+      locked: false,
+      visible: true,
+    },
+    {
+      id: "layer_hood_accent",
+      type: "fill",
+      name: "Hood Accent Stripe",
+      asset_ref: null,
+      fill_color: "#38bdf8",
+      uv_zone: "hood",
+      transform: {
+        x: 0.25,
+        y: 0.51,
+        scale_x: 0.14,
+        scale_y: 0.22,
+        rotation_deg: 0,
+        anchor: "center",
+      },
+      blend: { mode: "overlay", opacity: 0.75 },
+      mirror: { enabled: false, axis: "horizontal" },
+      locked: false,
+      visible: true,
+    },
+  ],
+};
 
 const PAINT_PRESETS: Array<{ label: string; hex: string }> = [
   { label: "Midnight", hex: "#161925" },
@@ -168,57 +250,50 @@ export const App: React.FC = () => {
   const [colorSpace, setColorSpace] = useState<ColorSpace>("sRGB");
   const [runners, setRunners] = useState<RunnerKind[]>(["vodka", "larp"]);
   const [includeMaskExport, setIncludeMaskExport] = useState(true);
+  const [maskCutoff, setMaskCutoff] = useState(12);
+  const [edgeBleedPx, setEdgeBleedPx] = useState(3);
+  const [maskPreview, setMaskPreview] = useState(false);
 
-  const [recipe, setRecipe] = useState<RecipeDocument>({
-    schema_version: SCHEMA_VERSION,
-    project_id: "sakura_coupe_custom_01",
-    canvas: {
-      aspect_ratio: 1.0,
-      bleed_margin: 0.015,
-      background_color: "#161925ff",
+  const [recipeHistory, setRecipeHistory] = useState<HistoryState<RecipeDocument>>(() =>
+    createHistory(INITIAL_RECIPE)
+  );
+  const recipe = recipeHistory.present;
+
+  const setRecipe = useCallback(
+    (
+      updater: RecipeDocument | ((prev: RecipeDocument) => RecipeDocument),
+      coalesceKey?: string
+    ) => {
+      setRecipeHistory((prev) => {
+        const nextPresent =
+          typeof updater === "function" ? updater(prev.present) : updater;
+        return pushHistory(prev, nextPresent, { coalesceKey });
+      });
     },
-    layers: [
-      {
-        id: "layer_side_emblem",
-        type: "image",
-        name: "Door Decal (Mirrored)",
-        asset_ref: "assets/starter_decal.png",
-        uv_zone: "body_left",
-        transform: {
-          x: 0.26,
-          y: 0.2,
-          scale_x: 0.24,
-          scale_y: 0.2,
-          rotation_deg: -6,
-          anchor: "center",
-        },
-        blend: { mode: "normal", opacity: 0.96 },
-        mirror: { enabled: true, axis: "horizontal", target_zone: "body_right" },
-        locked: false,
-        visible: true,
-      },
-      {
-        id: "layer_hood_accent",
-        type: "fill",
-        name: "Hood Accent Stripe",
-        asset_ref: null,
-        fill_color: "#38bdf8",
-        uv_zone: "hood",
-        transform: {
-          x: 0.25,
-          y: 0.51,
-          scale_x: 0.14,
-          scale_y: 0.22,
-          rotation_deg: 0,
-          anchor: "center",
-        },
-        blend: { mode: "overlay", opacity: 0.75 },
-        mirror: { enabled: false, axis: "horizontal" },
-        locked: false,
-        visible: true,
-      },
-    ],
-  });
+    []
+  );
+
+  const replaceRecipeSilent = useCallback(
+    (updater: RecipeDocument | ((prev: RecipeDocument) => RecipeDocument)) => {
+      setRecipeHistory((prev) => ({
+        ...prev,
+        present: typeof updater === "function" ? updater(prev.present) : updater,
+      }));
+    },
+    []
+  );
+
+  const resetRecipeWithHistory = useCallback((nextRecipe: RecipeDocument) => {
+    setRecipeHistory(createHistory(nextRecipe));
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setRecipeHistory((prev) => undoHistory(prev));
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRecipeHistory((prev) => redoHistory(prev));
+  }, []);
 
   const [assetsBytes, setAssetsBytes] = useState<Map<string, Uint8Array>>(new Map());
   const [imagesByRef, setImagesByRef] = useState<Map<string, CanvasImageSource>>(new Map());
@@ -233,6 +308,10 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<"split" | "2d" | "3d">("split");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [busyExport, setBusyExport] = useState(false);
+  const [activeTargetHash, setActiveTargetHash] = useState<string>("");
+  const [activeMaskHash, setActiveMaskHash] = useState<string>("");
+  const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
+  const [presetSaveName, setPresetSaveName] = useState("");
 
   // Local bring-your-own UV template & 3D mesh (zero original game assets in repo)
   const [customZones, setCustomZones] = useState<Record<UvZone, UvZoneRect>>(REFERENCE_UV_ZONES);
@@ -262,7 +341,7 @@ export const App: React.FC = () => {
 
       setAssetsBytes(new Map([["assets/starter_decal.png", bytes]]));
       setImagesByRef(new Map([["assets/starter_decal.png", img]]));
-      setRecipe((prev) => ({
+      replaceRecipeSilent((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
           l.asset_ref === "assets/starter_decal.png" ? { ...l, asset_sha256: sha } : l
@@ -270,10 +349,11 @@ export const App: React.FC = () => {
       }));
     };
     init();
+    void listStudioPresets().then(setSavedPresets).catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [replaceRecipeSilent]);
 
   // Re-render 3D preview texture whenever recipe or assets change
   useEffect(() => {
@@ -290,22 +370,80 @@ export const App: React.FC = () => {
         showBleedMargin,
         selectedLayerId: null,
         zones: customZones,
+        maskPreview,
+        maskCutoff,
       }
     );
     setTextureRevision((r) => r + 1);
-  }, [recipe, imagesByRef, showBleedMargin, customZones]);
+  }, [recipe, imagesByRef, showBleedMargin, customZones, maskPreview, maskCutoff]);
 
   const selectedLayer = useMemo(
     () => recipe.layers.find((l) => l.id === selectedLayerId) ?? null,
     [recipe.layers, selectedLayerId]
   );
 
-  const updateLayer = useCallback((id: string, updater: (layer: RecipeLayer) => RecipeLayer) => {
-    setRecipe((prev) => ({
-      ...prev,
-      layers: prev.layers.map((l) => (l.id === id ? updater(l) : l)),
-    }));
-  }, []);
+  const updateLayer = useCallback(
+    (id: string, updater: (layer: RecipeLayer) => RecipeLayer, coalesceKey?: string) => {
+      setRecipe(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => (l.id === id ? updater(l) : l)),
+        }),
+        coalesceKey
+      );
+    },
+    [setRecipe]
+  );
+
+  // Global keyboard shortcuts: Ctrl+Z / Ctrl+Y / Arrow nudge (skipped when typing in inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === "z" && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+          return;
+        }
+        if (key === "y" || (key === "z" && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
+      if (selectedLayer && !selectedLayer.locked) {
+        const step = e.shiftKey ? 0.015 : 0.002;
+        let dx = 0;
+        let dy = 0;
+        if (e.key === "ArrowLeft") dx = -step;
+        else if (e.key === "ArrowRight") dx = step;
+        else if (e.key === "ArrowUp") dy = -step;
+        else if (e.key === "ArrowDown") dy = step;
+        if (dx !== 0 || dy !== 0) {
+          e.preventDefault();
+          updateLayer(
+            selectedLayer.id,
+            (l) => ({
+              ...l,
+              transform: {
+                ...l.transform,
+                x: Number(Math.min(1, Math.max(0, l.transform.x + dx)).toFixed(4)),
+                y: Number(Math.min(1, Math.max(0, l.transform.y + dy)).toFixed(4)),
+              },
+            }),
+            `nudge-${selectedLayer.id}`
+          );
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo, selectedLayer, updateLayer]);
 
   const handleUploadAsset = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -412,6 +550,118 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDuplicateLayer = (id: string) => {
+    const src = recipe.layers.find((l) => l.id === id);
+    if (!src) return;
+    const newId = `${src.id}_copy_${Date.now().toString(36).slice(-4)}`;
+    const dup: RecipeLayer = {
+      ...src,
+      id: newId,
+      name: `${src.name} (Copy)`.slice(0, 96),
+      locked: false,
+      transform: {
+        ...src.transform,
+        x: Number(Math.min(1, src.transform.x + 0.025).toFixed(4)),
+        y: Number(Math.min(1, src.transform.y + 0.025).toFixed(4)),
+      },
+      mirror: { ...src.mirror },
+      blend: { ...src.blend },
+    };
+    setRecipe((prev) => {
+      const idx = prev.layers.findIndex((l) => l.id === id);
+      const next = [...prev.layers];
+      next.splice(idx === -1 ? next.length : idx + 1, 0, dup);
+      return { ...prev, layers: next };
+    });
+    setSelectedLayerId(newId);
+  };
+
+  const handleSaveStudioPreset = async () => {
+    const title = presetSaveName.trim() || `${templateLabel} (${new Date().toLocaleTimeString()})`;
+    try {
+      let thumb: string | undefined;
+      if (preview3dCanvasRef.current) {
+        const tc = document.createElement("canvas");
+        tc.width = 160;
+        tc.height = 160;
+        const tctx = tc.getContext("2d");
+        if (tctx) {
+          tctx.drawImage(preview3dCanvasRef.current, 0, 0, 160, 160);
+          thumb = tc.toDataURL("image/png");
+        }
+      }
+      const usedAssets: Array<{ ref: string; bytes: Uint8Array }> = [];
+      for (const layer of recipe.layers) {
+        if (layer.asset_ref && assetsBytes.has(layer.asset_ref)) {
+          usedAssets.push({ ref: layer.asset_ref, bytes: assetsBytes.get(layer.asset_ref)! });
+        }
+        if (layer.mask_ref && assetsBytes.has(layer.mask_ref)) {
+          usedAssets.push({ ref: layer.mask_ref, bytes: assetsBytes.get(layer.mask_ref)! });
+        }
+      }
+      const preset: SavedStudioPreset = {
+        id: `preset_${Date.now().toString(36)}`,
+        name: title,
+        savedAt: new Date().toISOString(),
+        projectId,
+        author,
+        vehicleId,
+        vehicleLabel: templateLabel,
+        liverySlot,
+        resolutionSize,
+        targetHash: activeTargetHash || undefined,
+        maskHash: activeMaskHash || undefined,
+        layerCount: recipe.layers.length,
+        thumbnailDataUrl: thumb,
+        recipe,
+        assets: usedAssets,
+      };
+      await saveStudioPreset(preset);
+      setPresetSaveName("");
+      setSavedPresets(await listStudioPresets());
+      setExportStatus(`Saved preset '${title}' to local browser library.`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLoadStudioPreset = async (preset: SavedStudioPreset) => {
+    try {
+      if (preset.vehicleId !== vehicleId) {
+        const matchLocal = localVehicles.find((v) => v.id === preset.vehicleId);
+        if (matchLocal) await loadLocalVehiclePreset(matchLocal);
+      }
+      const nextAssets = new Map<string, Uint8Array>();
+      const nextImages = new Map<string, CanvasImageSource>();
+      for (const a of preset.assets) {
+        nextAssets.set(a.ref, a.bytes);
+        nextImages.set(
+          a.ref,
+          await bytesToHtmlImage(a.bytes, a.ref.endsWith(".svg") ? "image/svg+xml" : "image/png")
+        );
+      }
+      setAssetsBytes(nextAssets);
+      setImagesByRef(nextImages);
+      setProjectId(preset.projectId);
+      setAuthor(preset.author);
+      setVehicleId(preset.vehicleId);
+      setLiverySlot(preset.liverySlot);
+      setResolutionSize(preset.resolutionSize);
+      if (preset.targetHash !== undefined) setActiveTargetHash(preset.targetHash);
+      if (preset.maskHash !== undefined) setActiveMaskHash(preset.maskHash);
+      resetRecipeWithHistory(preset.recipe);
+      setSelectedLayerId(preset.recipe.layers[0]?.id ?? null);
+      setExportStatus(`Loaded preset '${preset.name}'.`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteStudioPreset = async (id: string) => {
+    await deleteStudioPreset(id);
+    setSavedPresets(await listStudioPresets());
+  };
+
   const handleApplyAiAsset = async (
     result: ByokResult,
     operation: ByokOperation,
@@ -493,7 +743,7 @@ export const App: React.FC = () => {
       setRunners(manifest.runner_compatibility);
       setAssetsBytes(nextAssets);
       setImagesByRef(nextImages);
-      setRecipe(loadedRecipe);
+      resetRecipeWithHistory(loadedRecipe);
       setSelectedLayerId(loadedRecipe.layers[0]?.id ?? null);
       setExportStatus(`Loaded preset '${manifest.name}' (${loadedRecipe.layers.length} layers).`);
     } catch (err) {
@@ -505,15 +755,6 @@ export const App: React.FC = () => {
     if (runners.length === 0) {
       throw new Error("Select at least one runner (VODKA or larp) before exporting.");
     }
-    const bakeCanvas = document.createElement("canvas");
-    renderRecipeTo2dCanvas(
-      bakeCanvas,
-      { ...recipe, project_id: projectId },
-      imagesByRef,
-      { width: resolutionSize, height: resolutionSize },
-      { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
-    );
-    const bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
 
     const previewCanvas = document.createElement("canvas");
     renderRecipeTo2dCanvas(
@@ -525,14 +766,14 @@ export const App: React.FC = () => {
     );
     const previewPng = await canvasToPngBytes(previewCanvas);
 
+    let bakedDiffusePng: Uint8Array;
     let bakedMaskPng: Uint8Array | undefined;
+
     if (includeMaskExport) {
-      const maskCanvas = document.createElement("canvas");
-      maskCanvas.width = resolutionSize;
-      maskCanvas.height = resolutionSize;
+      const overlayCanvas = document.createElement("canvas");
       renderRecipeTo2dCanvas(
-        maskCanvas,
-        recipe,
+        overlayCanvas,
+        { ...recipe, project_id: projectId },
         imagesByRef,
         { width: resolutionSize, height: resolutionSize },
         {
@@ -544,20 +785,37 @@ export const App: React.FC = () => {
           skipBackground: true,
         }
       );
-      const mctx = maskCanvas.getContext("2d");
-      if (mctx) {
-        const imgData = mctx.getImageData(0, 0, resolutionSize, resolutionSize);
-        const px = imgData.data;
-        for (let i = 0; i < px.length; i += 4) {
-          const a = px[i + 3] ?? 0;
-          px[i] = a;
-          px[i + 1] = a;
-          px[i + 2] = a;
-          px[i + 3] = 255;
+      const octx = overlayCanvas.getContext("2d");
+      if (!octx) throw new Error("2D bake canvas unavailable");
+      const imgData = octx.getImageData(0, 0, resolutionSize, resolutionSize);
+      const { diffuseRgba, maskRgba } = finalizeCutoutMaskAndDiffuse(
+        imgData.data,
+        resolutionSize,
+        resolutionSize,
+        {
+          maskCutoff,
+          edgeBleedPx,
+          paintBgHex: recipe.canvas.background_color,
+          fillTransparentPaint: true,
         }
-        mctx.putImageData(imgData, 0, 0);
-        bakedMaskPng = await canvasToPngBytes(maskCanvas);
-      }
+      );
+      imgData.data.set(diffuseRgba);
+      octx.putImageData(imgData, 0, 0);
+      bakedDiffusePng = await canvasToPngBytes(overlayCanvas);
+
+      imgData.data.set(maskRgba);
+      octx.putImageData(imgData, 0, 0);
+      bakedMaskPng = await canvasToPngBytes(overlayCanvas);
+    } else {
+      const bakeCanvas = document.createElement("canvas");
+      renderRecipeTo2dCanvas(
+        bakeCanvas,
+        { ...recipe, project_id: projectId },
+        imagesByRef,
+        { width: resolutionSize, height: resolutionSize },
+        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
+      );
+      bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
     }
 
     const usedAssets = new Map<string, Uint8Array>();
@@ -647,7 +905,7 @@ export const App: React.FC = () => {
         if (!zonesRes.ok) return;
         const parsed = parseUvZonesConfig(await zonesRes.json());
         setCustomZones((prevZones) => {
-          setRecipe((prev) => ({
+          replaceRecipeSilent((prev) => ({
             ...prev,
             layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, parsed.zones)),
           }));
@@ -658,6 +916,8 @@ export const App: React.FC = () => {
           setCustomVehicleMode(!VEHICLE_REGISTRY.some((v) => v.vehicle_id === parsed.vehicleId));
         }
         if (parsed.uvTemplateVersion) setUvTemplateVersion(parsed.uvTemplateVersion);
+        setActiveTargetHash(preset.defaultTargetHash ?? "");
+        setActiveMaskHash(preset.defaultMaskHash ?? "");
 
         if (preset.wireframe) {
           const wRes = await fetch(preset.wireframe);
@@ -811,6 +1071,9 @@ export const App: React.FC = () => {
         return { ...prev, layers: [updatedLayer, ...rest] };
       });
       setSelectedLayerId(layerId);
+      const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
+      setActiveTargetHash(livery.targetHash ?? activePreset?.defaultTargetHash ?? "");
+      setActiveMaskHash(livery.maskHash ?? activePreset?.defaultMaskHash ?? "");
       setExportStatus(`Loaded livery: ${livery.label}`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
@@ -839,6 +1102,27 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-controls">
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn-secondary small"
+              disabled={recipeHistory.past.length === 0}
+              title="Undo (Ctrl+Z)"
+              onClick={handleUndo}
+            >
+              <Undo2 size={13} /> Undo
+            </button>
+            <button
+              type="button"
+              className="btn-secondary small"
+              disabled={recipeHistory.future.length === 0}
+              title="Redo (Ctrl+Y)"
+              onClick={handleRedo}
+            >
+              <Redo2 size={13} /> Redo
+            </button>
+          </div>
+
           <div className="segmented">
             <button
               type="button"
@@ -1008,10 +1292,13 @@ export const App: React.FC = () => {
                   aria-label="Body Paint Color"
                   value={recipe.canvas.background_color.slice(0, 7)}
                   onChange={(e) =>
-                    setRecipe((p) => ({
-                      ...p,
-                      canvas: { ...p.canvas, background_color: `${e.target.value}ff` },
-                    }))
+                    setRecipe(
+                      (p) => ({
+                        ...p,
+                        canvas: { ...p.canvas, background_color: `${e.target.value}ff` },
+                      }),
+                      "paint-color"
+                    )
                   }
                 />
                 {PAINT_PRESETS.map((p) => (
@@ -1041,6 +1328,33 @@ export const App: React.FC = () => {
                 ))}
               </div>
             </div>
+
+            {includeMaskExport && (
+              <div className="grid-2">
+                <label className="field-label" title="Strips faint alpha noise from cutout mask">
+                  Mask Cutoff ({maskCutoff})
+                  <input
+                    type="range"
+                    min={0}
+                    max={80}
+                    step={2}
+                    value={maskCutoff}
+                    onChange={(e) => setMaskCutoff(Number(e.target.value))}
+                  />
+                </label>
+                <label className="field-label" title="Dilates decal RGB outward to remove dark/color fringe">
+                  Anti-Fringe ({edgeBleedPx}px)
+                  <input
+                    type="range"
+                    min={0}
+                    max={6}
+                    step={1}
+                    value={edgeBleedPx}
+                    onChange={(e) => setEdgeBleedPx(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="panel-section">
@@ -1265,6 +1579,13 @@ export const App: React.FC = () => {
                     <div className="layer-actions" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
+                        title="Duplicate Layer"
+                        onClick={() => handleDuplicateLayer(layer.id)}
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
                         title="Move Up"
                         onClick={() => handleMoveLayerOrder(layer.id, 1)}
                       >
@@ -1308,6 +1629,72 @@ export const App: React.FC = () => {
               })}
             </div>
           </div>
+
+          <div className="panel-section">
+            <div className="panel-title-row">
+              <span className="panel-title">
+                <BookmarkPlus size={15} /> Saved Presets ({savedPresets.length})
+              </span>
+            </div>
+            <div className="btn-row">
+              <input
+                type="text"
+                placeholder="Preset name..."
+                value={presetSaveName}
+                onChange={(e) => setPresetSaveName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn-secondary small"
+                style={{ whiteSpace: "nowrap" }}
+                onClick={() => void handleSaveStudioPreset()}
+              >
+                Save
+              </button>
+            </div>
+            {savedPresets.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                {savedPresets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="layer-item"
+                    style={{ padding: "5px 7px" }}
+                    onClick={() => void handleLoadStudioPreset(preset)}
+                  >
+                    {preset.thumbnailDataUrl && (
+                      <img
+                        src={preset.thumbnailDataUrl}
+                        alt={preset.name}
+                        style={{
+                          width: "28px",
+                          height: "28px",
+                          borderRadius: "4px",
+                          objectFit: "cover",
+                          border: "1px solid var(--border)",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div className="layer-main" style={{ flex: 1 }}>
+                      <span className="layer-name">{preset.name}</span>
+                      <span className="layer-meta">
+                        {preset.vehicleId} · {preset.layerCount} layers
+                      </span>
+                    </div>
+                    <div className="layer-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        title="Delete Preset"
+                        onClick={() => void handleDeleteStudioPreset(preset.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </aside>
 
         {/* Center Viewport: 2D UV Canvas & 3D Preview */}
@@ -1331,6 +1718,14 @@ export const App: React.FC = () => {
               />
               3D Wireframe
             </label>
+            <label title="Inspect cutout mask: white=decal, black=in-game paint">
+              <input
+                type="checkbox"
+                checked={maskPreview}
+                onChange={(e) => setMaskPreview(e.target.checked)}
+              />
+              Mask Preview
+            </label>
             {exportStatus && <span className="export-status-pill">{exportStatus}</span>}
           </div>
 
@@ -1347,12 +1742,18 @@ export const App: React.FC = () => {
                 uvWireframeOpacity={uvWireframeOpacity}
                 showUvHeatmap={showUvHeatmap}
                 uvHeatmapImage={uvHeatmapImg}
+                maskPreview={maskPreview}
+                maskCutoff={maskCutoff}
                 onSelectLayer={setSelectedLayerId}
-                onMoveLayer={(id, x, y) =>
-                  updateLayer(id, (l) => ({
-                    ...l,
-                    transform: { ...l.transform, x, y },
-                  }))
+                onMoveLayer={(id, x, y, commit) =>
+                  updateLayer(
+                    id,
+                    (l) => ({
+                      ...l,
+                      transform: { ...l.transform, x, y },
+                    }),
+                    commit ? undefined : `drag-${id}`
+                  )
                 }
               />
             )}
@@ -1382,6 +1783,42 @@ export const App: React.FC = () => {
 
               <div className="grid-2">
                 <label className="field-label">
+                  Layer Name
+                  <input
+                    type="text"
+                    disabled={selectedLayer.locked}
+                    value={selectedLayer.name}
+                    onChange={(e) =>
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => ({ ...l, name: e.target.value.slice(0, 100) || "Layer" }),
+                        `name-${selectedLayer.id}`
+                      )
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  UV Zone
+                  <select
+                    value={selectedLayer.uv_zone}
+                    disabled={selectedLayer.locked}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        moveLayerToZone(l, e.target.value as UvZone, customZones)
+                      )
+                    }
+                  >
+                    {Object.values(customZones).map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.label} ({z.id})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid-2">
+                <label className="field-label">
                   X ({selectedLayer.transform.x.toFixed(3)})
                   <div className="range-num-row">
                     <input
@@ -1392,10 +1829,14 @@ export const App: React.FC = () => {
                       disabled={selectedLayer.locked}
                       value={selectedLayer.transform.x}
                       onChange={(e) =>
-                        updateLayer(selectedLayer.id, (l) => ({
-                          ...l,
-                          transform: { ...l.transform, x: Number(e.target.value) },
-                        }))
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => ({
+                            ...l,
+                            transform: { ...l.transform, x: Number(e.target.value) },
+                          }),
+                          `x-${selectedLayer.id}`
+                        )
                       }
                     />
                     <input
@@ -1648,7 +2089,53 @@ export const App: React.FC = () => {
                 </select>
               </label>
 
-              <div className="btn-row">
+              <div className="btn-row" style={{ flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className={`btn-secondary small ${selectedLayer.transform.flip_x ? "active-pill" : ""}`}
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      transform: { ...l.transform, flip_x: !l.transform.flip_x },
+                    }))
+                  }
+                >
+                  <FlipHorizontal2 size={12} /> Flip H
+                </button>
+                <button
+                  type="button"
+                  className={`btn-secondary small ${selectedLayer.transform.flip_y ? "active-pill" : ""}`}
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => ({
+                      ...l,
+                      transform: { ...l.transform, flip_y: !l.transform.flip_y },
+                    }))
+                  }
+                >
+                  <FlipVertical2 size={12} /> Flip V
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  disabled={selectedLayer.locked}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => {
+                      const z = customZones[l.uv_zone] ?? customZones.full_uv;
+                      const asp = l.asset_ref
+                        ? getCanvasImageAspect(imagesByRef.get(l.asset_ref))
+                        : undefined;
+                      const fit = fitTransformInZone(z, asp, 0.85);
+                      return {
+                        ...l,
+                        transform: { ...l.transform, ...fit },
+                      };
+                    })
+                  }
+                >
+                  Fit Zone
+                </button>
                 <button
                   type="button"
                   className="btn-secondary small"
@@ -1668,7 +2155,7 @@ export const App: React.FC = () => {
                     }))
                   }
                 >
-                  Full Canvas (1:1)
+                  Full 1:1
                 </button>
               </div>
 
@@ -1741,6 +2228,9 @@ export const App: React.FC = () => {
           <ImporterBridgePanel
             supportedRunners={runners}
             onBuildExportZip={async () => (await buildPackagesFromCurrentState()).exportPackageZip}
+            activeVehicleId={vehicleId}
+            defaultTargetHash={activeTargetHash || undefined}
+            defaultMaskHash={activeMaskHash || undefined}
           />
         </aside>
       </div>

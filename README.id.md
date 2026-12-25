@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.2.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.3.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.2.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.3.0` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,21 +20,20 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.2.0`
-- **Dukungan `TEXCOORD_2` (`UV2`) Asli:** Pipeline pembacaan dan patching `UV2` langsung dari `.zft` ke `.glb` sehingga tampilan 3D & 2D cocok 1:1 dengan in-game.
-- **Kategori & Pencarian Mobil:** Filter daftar mobil berdasarkan kategori arsip game (`Sedan`, `Compact`, `Sport`, `Muscle`, `Coupe`, `SUV`, `Off-Road`, dll.) serta pencarian nama/ID mobil.
-- **Warna Cat Dasar Mobil & Mask Transparan Otomatis:** Ganti warna cat dasar mobil secara langsung di preview 2D/3D di balik stiker transparan, dan konversi otomatis `mask.png` Studio (`0..255`) ke mask livery GTA VI (`R = 128..255`) agar warna cat asli mobil tidak tertutup background.
-- **Penghapus Background Offline (`BYOK AI Local Vault`):** Fitur *flood-fill* gratis langsung di browser (tanpa API key) untuk membersihkan background solid pada layer stiker yang dipilih, dilengkapi preset prompt itasha.
-- **Install 1-Klik ke Folder `mods` (`vicerpf`):** Mengemas tekstur diffuse + mask pasangan ke layer `VODKA` / `larp` lewat `vicerpf mod init` + `vicerpf mod install` tanpa menyentuh file instalasi game asli.
+### Pembaruan di `v0.3.0`
+- **CLI Ekstraktor Lokal + Auto-Hash (`npm run extract-vehicles`):** Skrip Python portabel untuk mengekstrak `*_hi.zft` → `.glb` ber-`UV2`, wireframe, heatmap, kategori, sekaligus mencocokkan hash diffuse + mask 16-hex secara otomatis dari `ttdb_vehicles_loose_*.ttpf` (dilengkapi routing store genap/ganjil `_0_1` / `_1_1` otomatis di bridge).
+- **Penyempurnaan Kualitas Bake (Anti-Fringe) & Export Mod `.zip`:** Bake mask lebih rapi dengan pengaturan **Mask Cutoff** + **Anti-Fringe Edge Bleed** (dilasi RGB tepi stiker agar bebas halo warna), toggle **Mask Preview** langsung di 2D/3D, dan tombol **Export Mod `.zip`** (`vicerpf mod zip`) 1-klik siap dibagikan.
+- **Manajer Mod Terpasang & Galeri Preset Lokal:** Daftar & uninstall mod `vicerpf` langsung dari panel Studio Bridge (`GET /api/vicerpf-mods`), ditambah fitur **Saved Presets** (IndexedDB + thumbnail) untuk berpindah desain dengan cepat. *(Catatan: record modkit `vehicleinfo.zmt` berada di `packs.rpf` berbasis hash joaat tanpa nama, sehingga `v0.3.0` mengutamakan manajemen preset & mod terpasang yang cepat.)*
+- **Upgrade UX Editor Studio:** **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`), **Center Snap & Garis Panduan**, **Arrow Key Nudge**, **Duplicate Layer**, **Flip H / Flip V**, **Fit Zone**, ubah **UV Zone**, dan edit **Nama Layer**.
 
 ---
 
 ## Prasyarat & Batasan Saat Ini (WIP)
 
-- **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf):** Kamu wajib memiliki `vicerpf` terpasang secara lokal untuk:
-  1. **Mengekstrak & memuat aset kendaraan** (`.zft` → `.glb` + template `UV2`) ke `studio/public/local_vehicles/`, dan
-  2. **Mengemas (pack) & memasang mod hasil bake** ke folder `mods` milik `VODKA` / `larp` (`vicerpf mod init` + `vicerpf mod install`).
-- **Pipeline Bake & Pack Masih *Raw* (WIP):** Pemetaan sudah bisa masuk dan ter-render di dalam game, tetapi alur bake/pack masih tahap awal — saat ini masih mengganti tekstur livery yang ada berdasarkan 16-hex target hash (otomatis untuk `sultan`, `elegy`, dan `akane`; mobil lain masih perlu input hash manual), belum menambah slot livery *standalone* baru.
+- **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf):** Kamu wajib memiliki `vicerpf` secara lokal untuk:
+  1. **Mengekstrak & memuat aset kendaraan** lewat `npm run extract-vehicles -- --game <FOLDER_GTA6> --match-hashes` (`.zft` → `.glb` + template `UV2` ke `studio/public/local_vehicles/`), dan
+  2. **Mengemas (pack), ekspor `.zip`, & memasang mod hasil bake** ke folder `mods` milik `VODKA` / `larp` (`vicerpf mod init` / `install` / `zip` / `list`).
+- **Metode Replace Tekstur:** Pemetaan `UV2` 1:1 sudah berjalan lancar in-game pada kendaraan yang hash-nya sudah terpetakan otomatis maupun diisi manual (16-hex); injeksi slot *standalone* baru masih menjadi bahan riset lanjutan.
 
 ---
 

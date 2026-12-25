@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.2.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.3.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.2.0` Alpha)**
+> **Status: Active Development (`v0.3.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,21 +20,18 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.2.0`
-- **True `TEXCOORD_2` (`UV2`) Support:** Direct `UV2` extraction & patching pipeline for `.zft` → `.glb` models, matching in-game vehicle livery layouts 1:1.
-- **Category & Search Vehicle Browser:** Filter vehicles by in-game RPF category (`Sedan`, `Compact`, `Sport`, `Muscle`, `Coupe`, `SUV`, `Off-Road`, etc.) and search by vehicle name or ID.
-- **Live Body Paint Color & Transparent Decal Masking:** Preview transparent decals over selectable car paint colors in 2D/3D and automatically map Studio alpha masks (`0..255`) to GTA VI's livery opacity mask (`R = 128..255`).
-- **Offline Local BG Remover (`BYOKPanel`):** Instant browser-side flood-fill outer background remover (no API key or cost required) alongside BYOK AI adapters.
-- **1-Click `vicerpf` Bridge Install:** Pack & deploy diffuse + companion mask PNGs cleanly into the `VODKA` / `larp` `mods` layer via `vicerpf mod init` + `vicerpf mod install --mods ...` without modifying original game files.
+### What's New in `v0.3.0`
+- **Local Vehicle UV2 Extractor + Auto-Hash Matcher (`npm run extract-vehicles`):** Portable Python CLI extracting `*_hi.zft` → UV2-patched `.glb`, wireframes, heatmaps, categories, and automatic 16-hex diffuse + companion mask hash mapping from `ttdb_vehicles_loose_*.ttpf` (with automatic even/odd `_0_1` / `_1_1` parity store routing in the bridge).
+- **Anti-Fringe Bake Polish & Shareable Mod `.zip` Export:** Clean cutout mask baking with **Mask Cutoff** + **Anti-Fringe RGB Edge Bleed** dilation, live **Mask Preview** toggle in 2D/3D, and 1-click **Export Mod `.zip`** (`vicerpf mod zip`) ready to share/install.
+- **Installed Mod Manager & Preset Library:** View & uninstall any installed `vicerpf` mod right from the Studio Bridge (`GET /api/vicerpf-mods`), plus IndexedDB **Saved Presets** gallery with thumbnails for 1-click design switching. *(Note: `vehicleinfo.zmt` modkit livery records live in changeset-mounted `packs.rpf` using un-named joaat refs, so `v0.3.0` prioritizes fast multi-preset switching and `vicerpf` mod management.)*
+- **Pro Editor UX:** **Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`), **Center Snap & Alignment Guides**, **Arrow Key Nudging**, **Duplicate Layer**, **Flip H / Flip V**, **Fit Zone**, **UV Zone Reassign**, and inline **Layer Rename**.
 
----
-
-## Prerequisites & Current Limitations (WIP)
+### Prerequisites & Current Limitations (WIP)
 
 - **Requires [`vicerpf`](https://github.com/0x000NULL/vicerpf):** You need `vicerpf` installed locally to:
-  1. **Extract & load vehicle assets** (`.zft` → `.glb` + `UV2` templates) into `studio/public/local_vehicles/`, and
-  2. **Pack & install baked mods** into your `VODKA` / `larp` `mods` folder (`vicerpf mod init` + `vicerpf mod install`).
-- **Bake & Pack Pipeline is Still Raw:** In-game rendering works end-to-end, but the bake/pack workflow is still experimental — it currently replaces an existing livery texture by 16-hex target hash (auto-mapped for `sultan`, `elegy`, and `akane`; manual hash input for other vehicles) rather than adding standalone livery slots.
+  1. **Extract & load vehicle assets** via `npm run extract-vehicles -- --game <GTA6_DIR> --match-hashes` (`.zft` → `.glb` + `UV2` templates into gitignored `studio/public/local_vehicles/`), and
+  2. **Pack, export `.zip`, & install baked mods** into your `VODKA` / `larp` `mods` folder (`vicerpf mod init` / `install` / `zip` / `list`).
+- **Loose Texture Replacement:** In-game rendering works end-to-end across vehicles whose stock diffuse/mask hashes are mapped automatically or entered manually (16-hex); native standalone modkit slot injection remains a future research target.
 
 ---
 

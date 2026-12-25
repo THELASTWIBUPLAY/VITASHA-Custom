@@ -6,7 +6,7 @@ import { zipSync, strToU8 } from "fflate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encodeRgbaPng } from "../../core/schema/pngEncoder.js";
 import { sha256Bytes } from "../../core/schema/checksum.js";
-import { createImporterBridgeServer } from "../../importer/bridge.js";
+import { createImporterBridgeServer, parseVicerpfModListJsonl } from "../../importer/bridge.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
 import type { RecipeDocument } from "../../core/schema/types.js";
 
@@ -160,5 +160,45 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
     expect(resp.status).toBe(400);
     const errJson = (await resp.json()) as { error: string };
     expect(errJson.error).toMatch(/Unsafe ZIP entry path/i);
+  });
+
+  it("handles vicerpf-mods listing and validates 16-hex target/mask hashes", async () => {
+    const missingDir = path.join(tmpRoot, "does-not-exist-mods");
+    const emptyList = await fetch(
+      `${baseUrl}/api/vicerpf-mods?runner=vodka&modsRoot=${encodeURIComponent(missingDir)}`
+    );
+    expect(emptyList.status).toBe(200);
+    const emptyJson = (await emptyList.json()) as { ok: boolean; mods: unknown[] };
+    expect(emptyJson.ok).toBe(true);
+    expect(emptyJson.mods).toEqual([]);
+
+    const badHashInstall = await fetch(`${baseUrl}/api/vicerpf-install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runner: "vodka",
+        targetHash: "not-a-hash",
+        exportZipBase64: "AAAA",
+      }),
+    });
+    expect(badHashInstall.status).toBe(400);
+
+    const badMaskZip = await fetch(`${baseUrl}/api/vicerpf-export-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targetHash: "e2cfb6b812f8f892",
+        maskHash: "1234",
+        exportZipBase64: "AAAA",
+      }),
+    });
+    expect(badMaskZip.status).toBe(400);
+
+    const parsed = parseVicerpfModListJsonl(
+      '{"build":"1.0.2.1","files":1,"name":"my-mod","order":1,"version":"1.0"}\n{"conflict":"data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf","mods":["my-mod","vitasha-sultan"]}\n'
+    );
+    expect(parsed.mods).toHaveLength(1);
+    expect(parsed.mods[0]?.name).toBe("my-mod");
+    expect(parsed.conflicts).toHaveLength(1);
   });
 });

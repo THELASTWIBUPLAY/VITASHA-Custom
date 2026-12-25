@@ -9,6 +9,21 @@ import { validateExportPackage, validatePresetDirectory } from "../../core/schem
 import { importExportPackage, revertBackup } from "../../importer/index.js";
 import { computeLayerPlacements } from "../../studio/src/engine/uvZones.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
+import {
+  dilateTransparentRgbEdges,
+  finalizeCutoutMaskAndDiffuse,
+} from "../../studio/src/engine/baker.js";
+import {
+  createHistory,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+} from "../../studio/src/engine/history.js";
+import {
+  deleteStudioPreset,
+  listStudioPresets,
+  saveStudioPreset,
+} from "../../studio/src/engine/presets.js";
 import type { RecipeDocument, RecipeLayer } from "../../core/schema/types.js";
 
 describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
@@ -128,5 +143,109 @@ describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("propagates per-layer flip_x/flip_y cleanly across primary and mirrored placements", () => {
+    const layer: RecipeLayer = {
+      id: "flipped_layer",
+      type: "image",
+      name: "Flipped",
+      asset_ref: "assets/logo.png",
+      uv_zone: "body_left",
+      transform: { x: 0.2, y: 0.2, scale_x: 0.15, scale_y: 0.15, rotation_deg: 0, flip_x: true, flip_y: true },
+      blend: { mode: "normal", opacity: 1 },
+      mirror: { enabled: true, axis: "horizontal", target_zone: "body_right" },
+      locked: false,
+      visible: true,
+    };
+    const [primary, mirrored] = computeLayerPlacements(layer);
+    expect(primary?.flipX).toBe(true);
+    expect(primary?.flipY).toBe(true);
+    expect(mirrored?.flipX).toBe(false);
+    expect(mirrored?.flipY).toBe(true);
+  });
+
+  it("dilates transparent decal edges and generates clean anti-fringed diffuse + cutout mask", () => {
+    // 5x5 RGBA: center pixel opaque yellow (250, 210, 20, 255), (1,1) noisy alpha 5, rest transparent (0,0,0,0)
+    const rgba = new Uint8ClampedArray(5 * 5 * 4);
+    const centerOff = (2 * 5 + 2) * 4;
+    rgba[centerOff] = 250;
+    rgba[centerOff + 1] = 210;
+    rgba[centerOff + 2] = 20;
+    rgba[centerOff + 3] = 255;
+
+    const noiseOff = (1 * 5 + 1) * 4;
+    rgba[noiseOff] = 255;
+    rgba[noiseOff + 1] = 255;
+    rgba[noiseOff + 2] = 255;
+    rgba[noiseOff + 3] = 5;
+
+    const { diffuseRgba, maskRgba, decalPixelCount } = finalizeCutoutMaskAndDiffuse(rgba, 5, 5, {
+      maskCutoff: 12,
+      edgeBleedPx: 1,
+      paintBgHex: "#6b21a8ff",
+      fillTransparentPaint: true,
+    });
+
+    // Only center pixel passed cutoff
+    expect(decalPixelCount).toBe(1);
+    expect(maskRgba[centerOff]).toBe(255);
+    expect(maskRgba[noiseOff]).toBe(0);
+
+    // Adjacent neighbor (2, 1) within 1px bleed should receive dilated yellow RGB rather than purple paint
+    const neighborOff = (1 * 5 + 2) * 4;
+    expect(diffuseRgba[neighborOff]).toBe(250);
+    expect(diffuseRgba[neighborOff + 1]).toBe(210);
+    expect(diffuseRgba[neighborOff + 2]).toBe(20);
+    expect(diffuseRgba[neighborOff + 3]).toBe(255);
+
+    // Far corner (0, 0) outside 1px bleed falls back to body paint color #6b21a8
+    expect(diffuseRgba[0]).toBe(0x6b);
+    expect(diffuseRgba[1]).toBe(0x21);
+    expect(diffuseRgba[2]).toBe(0xa8);
+    expect(diffuseRgba[3]).toBe(255);
+
+    // Direct dilation helper preserves source opaque pixel
+    const clone = new Uint8ClampedArray(rgba);
+    dilateTransparentRgbEdges(clone, 5, 5, 1);
+    expect(clone[centerOff]).toBe(250);
+  });
+
+  it("manages coalesced undo/redo history and preset CRUD cleanly", async () => {
+    let h = createHistory({ v: 0 });
+    h = pushHistory(h, { v: 1 }, { coalesceKey: "drag", now: 100 });
+    h = pushHistory(h, { v: 2 }, { coalesceKey: "drag", now: 250 });
+    expect(h.past.length).toBe(1);
+    expect(h.present.v).toBe(2);
+
+    h = undoHistory(h);
+    expect(h.present.v).toBe(0);
+    h = redoHistory(h);
+    expect(h.present.v).toBe(2);
+
+    const sampleAsset = encodeRgbaPng(4, 4, new Uint8Array(4 * 4 * 4).fill(200));
+    await saveStudioPreset({
+      id: "preset_unit_1",
+      name: "Unit Preset",
+      savedAt: "2026-12-25T06:30:00.000Z",
+      projectId: "proj_unit",
+      author: "QA",
+      vehicleId: "sultan",
+      vehicleLabel: "Sultan",
+      liverySlot: "livery_01",
+      resolutionSize: 2048,
+      layerCount: 0,
+      recipe: {
+        schema_version: "1.0.0",
+        project_id: "proj_unit",
+        canvas: { aspect_ratio: 1, bleed_margin: 0.015, background_color: "#161925ff" },
+        layers: [],
+      },
+      assets: [{ ref: "assets/u.png", bytes: sampleAsset }],
+    });
+    const list = await listStudioPresets();
+    expect(list.some((p) => p.id === "preset_unit_1")).toBe(true);
+    await deleteStudioPreset("preset_unit_1");
+    expect((await listStudioPresets()).some((p) => p.id === "preset_unit_1")).toBe(false);
   });
 });

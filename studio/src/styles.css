@@ -39,8 +39,8 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--bg-1);
   border-bottom: 1px solid var(--border);
 }
@@ -48,29 +48,35 @@ body,
 .brand-block {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-pill {
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   color: #090d16;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.08em;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border-radius: 6px;
 }
 
 .brand-sub {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .topbar-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+}
+
+.topbar-controls button,
+.topbar-controls .file-btn {
+  padding: 5px 8px;
+  font-size: 11px;
 }
 
 .studio-workspace {
@@ -382,12 +388,45 @@ button.small,
   overflow: hidden;
 }
 
+.canvas-2d-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+}
+
 .canvas-2d-surface {
+  width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
   aspect-ratio: 1 / 1;
   border: 1px solid #334155;
   cursor: grab;
+  display: block;
+}
+
+.snap-guide-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
+  pointer-events: none;
+}
+
+.snap-guide-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
+  pointer-events: none;
 }
 
 .viewport-3d-wrapper {

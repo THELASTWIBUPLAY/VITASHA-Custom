@@ -1,11 +1,22 @@
-import React, { useState } from "react";
-import { HardDriveDownload, Play, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Download, HardDriveDownload, Play, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import type { RunnerKind } from "../../../core/schema/types.js";
 import type { ImportResult, RevertResult } from "../../../importer/service.js";
+
+interface InstalledVicerpfMod {
+  name: string;
+  order?: number;
+  files?: number;
+  version?: string;
+  build?: string;
+}
 
 interface ImporterBridgePanelProps {
   supportedRunners: RunnerKind[];
   onBuildExportZip: () => Promise<Uint8Array>;
+  activeVehicleId?: string;
+  defaultTargetHash?: string;
+  defaultMaskHash?: string;
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -18,9 +29,27 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function downloadBase64Zip(base64: string, fileName: string) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   supportedRunners,
   onBuildExportZip,
+  activeVehicleId,
+  defaultTargetHash,
+  defaultMaskHash,
 }) => {
   const [bridgeUrl, setBridgeUrl] = useState("http://127.0.0.1:47832");
   const [runner, setRunner] = useState<RunnerKind>(supportedRunners[0] ?? "vodka");
@@ -31,9 +60,44 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [busy, setBusy] = useState(false);
   const [lastBackupMetaPath, setLastBackupMetaPath] = useState<string | null>(null);
   const [targetHash, setTargetHash] = useState("");
-  const [lastVicerpfModName, setLastVicerpfModName] = useState<string | null>(null);
+  const [maskHash, setMaskHash] = useState("");
+  const [customModName, setCustomModName] = useState("");
+  const [installedMods, setInstalledMods] = useState<InstalledVicerpfMod[]>([]);
+  const [modConflictCount, setModConflictCount] = useState(0);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
+
+  const effectiveTargetHash = targetHash.trim().toLowerCase() || defaultTargetHash || "";
+  const effectiveMaskHash = maskHash.trim().toLowerCase() || defaultMaskHash || "";
+
+  const refreshInstalledMods = useCallback(
+    async (baseUrl = bridgeUrl, targetRunner = runner) => {
+      try {
+        const res = await fetch(
+          `${baseUrl.replace(/\/+$/, "")}/api/vicerpf-mods?runner=${encodeURIComponent(targetRunner)}`
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          mods?: InstalledVicerpfMod[];
+          conflicts?: unknown[];
+        };
+        if (Array.isArray(data.mods)) {
+          setInstalledMods(
+            data.mods.filter((m) => typeof m?.name === "string" && m.name.length > 0)
+          );
+        }
+        setModConflictCount(Array.isArray(data.conflicts) ? data.conflicts.length : 0);
+      } catch {
+        // Ignore if offline
+      }
+    },
+    [bridgeUrl, runner]
+  );
+
+  useEffect(() => {
+    setTargetHash("");
+    setMaskHash("");
+  }, [activeVehicleId, defaultTargetHash, defaultMaskHash]);
 
   const checkBridge = async () => {
     setBusy(true);
@@ -44,6 +108,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       setConnected(Boolean(data.ok));
       setStatusOk(true);
       setStatusText(`Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"})`);
+      await refreshInstalledMods();
     } catch {
       setConnected(false);
       setStatusOk(false);
@@ -153,7 +218,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           runner,
-          targetHash: targetHash.trim(),
+          targetHash: effectiveTargetHash,
+          maskHash: effectiveMaskHash,
+          modName: customModName.trim() || undefined,
           exportZipBase64,
         }),
       });
@@ -161,6 +228,8 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         ok?: boolean;
         modName?: string;
         targetHash?: string;
+        targetStore?: string;
+        maskHash?: string;
         layer?: string;
         error?: string;
       };
@@ -170,11 +239,13 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         setStatusText(result.error ?? `HTTP ${resp.status}`);
         return;
       }
-      setLastVicerpfModName(result.modName ?? null);
       setStatusOk(true);
       setStatusText(
-        `Installed '${result.modName}' (${result.targetHash}) to ${result.layer} mods!`
+        `Installed '${result.modName}' (${result.targetHash} -> ${result.targetStore}${
+          result.maskHash ? ` + mask ${result.maskHash}` : ""
+        }) to ${result.layer} mods!`
       );
+      await refreshInstalledMods();
     } catch (err) {
       setConnected(false);
       setStatusOk(false);
@@ -184,15 +255,55 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     }
   };
 
-  const runVicerpfUninstall = async () => {
-    if (!lastVicerpfModName) return;
+  const runVicerpfExportZip = async () => {
     setBusy(true);
-    setStatusText(`Uninstalling '${lastVicerpfModName}' from ${runner}...`);
+    setStatusText("Packing shareable vicerpf mod .zip...");
+    try {
+      const zipBytes = await onBuildExportZip();
+      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-export-zip`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetHash: effectiveTargetHash,
+          maskHash: effectiveMaskHash,
+          modName: customModName.trim() || undefined,
+          exportZipBase64,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        fileName?: string;
+        zipBase64?: string;
+        targetHash?: string;
+        error?: string;
+      };
+      setConnected(true);
+      if (!resp.ok || result.error || !result.zipBase64) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      downloadBase64Zip(result.zipBase64, result.fileName ?? "vitasha-mod.zip");
+      setStatusOk(true);
+      setStatusText(`Downloaded shareable vicerpf mod '${result.fileName}' (${result.targetHash})!`);
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? `${err.message} (run: npm run bridge)` : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVicerpfUninstallMod = async (modName: string) => {
+    setBusy(true);
+    setStatusText(`Uninstalling '${modName}' from ${runner}...`);
     try {
       const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-uninstall`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runner, modName: lastVicerpfModName }),
+        body: JSON.stringify({ runner, modName }),
       });
       const result = (await resp.json()) as { ok?: boolean; error?: string };
       setConnected(true);
@@ -202,8 +313,8 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         return;
       }
       setStatusOk(true);
-      setStatusText(`Uninstalled '${lastVicerpfModName}' from ${runner} mods.`);
-      setLastVicerpfModName(null);
+      setStatusText(`Uninstalled '${modName}' from ${runner} mods.`);
+      await refreshInstalledMods();
     } catch (err) {
       setConnected(false);
       setStatusOk(false);
@@ -241,6 +352,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
               if (modsRoot.includes("mock_mods/")) {
                 setModsRoot(`./mock_mods/${r}`);
               }
+              void refreshInstalledMods(bridgeUrl, r);
             }}
           >
             <option value="vodka">VODKA</option>
@@ -258,7 +370,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       </div>
 
       <label className="field-label">
-        Runner Mods Folder
+        Runner Mods Folder (Mock/Stage)
         <input
           type="text"
           value={modsRoot}
@@ -315,13 +427,36 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         </button>
       </div>
 
-      <label className="field-label" style={{ marginTop: "6px" }}>
-        vicerpf Target Texture Hash (16 hex, optional)
+      <hr className="divider" />
+
+      <div className="grid-2">
+        <label className="field-label">
+          Target Diffuse Hash
+          <input
+            type="text"
+            placeholder={defaultTargetHash ? `auto: ${defaultTargetHash}` : "16-hex hash"}
+            value={targetHash}
+            onChange={(e) => setTargetHash(e.target.value)}
+          />
+        </label>
+        <label className="field-label">
+          Companion Mask Hash
+          <input
+            type="text"
+            placeholder={defaultMaskHash ? `auto: ${defaultMaskHash}` : "optional 16-hex"}
+            value={maskHash}
+            onChange={(e) => setMaskHash(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <label className="field-label">
+        vicerpf Mod Package Name (optional)
         <input
           type="text"
-          placeholder="auto (sultan/elegy/akane) or 16-hex"
-          value={targetHash}
-          onChange={(e) => setTargetHash(e.target.value)}
+          placeholder={`vitasha-${(activeVehicleId || "custom").toLowerCase()}`}
+          value={customModName}
+          onChange={(e) => setCustomModName(e.target.value)}
         />
       </label>
 
@@ -332,19 +467,63 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           disabled={busy}
           onClick={runVicerpfInstall}
         >
-          <HardDriveDownload size={12} /> Install to {runner.toUpperCase()} (vicerpf)
+          <HardDriveDownload size={12} /> Install to {runner.toUpperCase()}
         </button>
-        {lastVicerpfModName && (
-          <button
-            type="button"
-            className="btn-danger-ghost small"
-            disabled={busy}
-            onClick={runVicerpfUninstall}
-          >
-            <RotateCcw size={12} /> Uninstall {lastVicerpfModName}
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn-secondary small"
+          disabled={busy}
+          onClick={runVicerpfExportZip}
+        >
+          <Download size={12} /> Export Mod .zip
+        </button>
       </div>
+
+      {installedMods.length > 0 && (
+        <div className="mask-box" style={{ marginTop: "6px" }}>
+          <div className="panel-title-row">
+            <span className="muted-note">
+              Installed {runner.toUpperCase()} Mods ({installedMods.length})
+              {modConflictCount > 0 ? ` · ${modConflictCount} overlap` : ""}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary small"
+              disabled={busy}
+              onClick={() => void refreshInstalledMods()}
+            >
+              <RefreshCw size={11} />
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {installedMods.map((m) => (
+              <div
+                key={m.name}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "6px",
+                  fontSize: "11px",
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <code>{m.name}</code> ({m.files ?? 1}f)
+                </span>
+                <button
+                  type="button"
+                  className="btn-danger-ghost small"
+                  disabled={busy}
+                  title={`Uninstall ${m.name}`}
+                  onClick={() => void runVicerpfUninstallMod(m.name)}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {statusText && (
         <div className={statusOk ? "status-ok" : "status-err"}>{statusText}</div>

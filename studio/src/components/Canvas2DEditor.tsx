@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { RecipeDocument, RecipeLayer, UvZone } from "../../../core/schema/types.js";
 import { renderRecipeTo2dCanvas } from "../engine/baker.js";
-import type { UvZoneRect } from "../engine/uvZones.js";
+import { REFERENCE_UV_ZONES, type UvZoneRect } from "../engine/uvZones.js";
 
 interface Canvas2DEditorProps {
   recipe: RecipeDocument;
@@ -14,9 +14,13 @@ interface Canvas2DEditorProps {
   uvWireframeOpacity?: number;
   showUvHeatmap?: boolean;
   uvHeatmapImage?: CanvasImageSource | null;
+  maskPreview?: boolean;
+  maskCutoff?: number;
   onSelectLayer: (id: string) => void;
-  onMoveLayer: (id: string, x: number, y: number) => void;
+  onMoveLayer: (id: string, x: number, y: number, commit?: boolean) => void;
 }
+
+const SNAP_THRESHOLD = 0.008;
 
 export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
   recipe,
@@ -29,11 +33,14 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
   uvWireframeOpacity,
   showUvHeatmap,
   uvHeatmapImage,
+  maskPreview = false,
+  maskCutoff = 12,
   onSelectLayer,
   onMoveLayer,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number }>({});
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -52,6 +59,8 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
         uvWireframeOpacity,
         showUvHeatmap,
         uvHeatmapImage,
+        maskPreview,
+        maskCutoff,
       }
     );
   }, [
@@ -65,6 +74,8 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
     uvWireframeOpacity,
     showUvHeatmap,
     uvHeatmapImage,
+    maskPreview,
+    maskCutoff,
   ]);
 
   function getNormalizedPointer(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
@@ -72,6 +83,40 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
     const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
     return { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
+  }
+
+  function applySnapping(
+    x: number,
+    y: number,
+    layer: RecipeLayer,
+    altBypass: boolean
+  ): { x: number; y: number; gx?: number; gy?: number } {
+    if (altBypass) return { x, y };
+    const activeZones = zones ?? REFERENCE_UV_ZONES;
+    const zone = activeZones[layer.uv_zone] ?? activeZones.full_uv;
+    const xTargets = [0.5, Number((zone.x + zone.width / 2).toFixed(4))];
+    const yTargets = [0.5, Number((zone.y + zone.height / 2).toFixed(4))];
+
+    let outX = x;
+    let outY = y;
+    let gx: number | undefined;
+    let gy: number | undefined;
+
+    for (const tx of xTargets) {
+      if (Math.abs(x - tx) <= SNAP_THRESHOLD) {
+        outX = tx;
+        gx = tx;
+        break;
+      }
+    }
+    for (const ty of yTargets) {
+      if (Math.abs(y - ty) <= SNAP_THRESHOLD) {
+        outY = ty;
+        gy = ty;
+        break;
+      }
+    }
+    return { x: outX, y: outY, gx, gy };
   }
 
   function findHitLayer(nx: number, ny: number): RecipeLayer | undefined {
@@ -108,13 +153,16 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
     if (!draggingId) return;
     const layer = recipe.layers.find((l) => l.id === draggingId);
     if (!layer || layer.locked) return;
-    const { x, y } = getNormalizedPointer(e);
-    onMoveLayer(draggingId, x, y);
+    const raw = getNormalizedPointer(e);
+    const snapped = applySnapping(raw.x, raw.y, layer, e.altKey);
+    setSnapGuides({ x: snapped.gx, y: snapped.gy });
+    onMoveLayer(draggingId, snapped.x, snapped.y, false);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (draggingId) {
       setDraggingId(null);
+      setSnapGuides({});
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
@@ -123,13 +171,21 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
 
   return (
     <div className="canvas-2d-container">
-      <canvas
-        ref={canvasRef}
-        className="canvas-2d-surface"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-      />
+      <div className="canvas-2d-stage">
+        <canvas
+          ref={canvasRef}
+          className="canvas-2d-surface"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+        />
+        {snapGuides.x !== undefined && (
+          <div className="snap-guide-v" style={{ left: `${snapGuides.x * 100}%` }} />
+        )}
+        {snapGuides.y !== undefined && (
+          <div className="snap-guide-h" style={{ top: `${snapGuides.y * 100}%` }} />
+        )}
+      </div>
     </div>
   );
 };

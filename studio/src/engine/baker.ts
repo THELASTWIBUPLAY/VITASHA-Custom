@@ -16,6 +16,165 @@ export interface BakeOptions {
   uvWireframeOpacity?: number;
   uvHeatmapImage?: CanvasImageSource | null;
   skipBackground?: boolean;
+  maskPreview?: boolean;
+  maskCutoff?: number;
+}
+
+export function parseHexColorRgba(hex: string): [number, number, number, number] {
+  const clean = hex.trim().replace(/^#/, "");
+  if (clean.length === 6 || clean.length === 8) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    const a = clean.length === 8 ? parseInt(clean.slice(6, 8), 16) : 255;
+    if ([r, g, b, a].every((n) => Number.isFinite(n))) {
+      return [r, g, b, a];
+    }
+  }
+  return [22, 25, 37, 255];
+}
+
+/**
+ * Dilates opaque RGB colors outward into nearby transparent pixels (edge bleed)
+ * so mipmapping and bilinear texture filtering never pull dark/colored background halos
+ * across semi-transparent decal edges in-game.
+ */
+export function dilateTransparentRgbEdges(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  radiusPx: number
+): void {
+  const passes = Math.min(8, Math.max(0, Math.round(radiusPx)));
+  if (passes === 0 || width <= 0 || height <= 0) return;
+
+  const total = width * height;
+  const filled = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    if ((rgba[i * 4 + 3] ?? 0) > 12) {
+      filled[i] = 1;
+    }
+  }
+
+  for (let pass = 0; pass < passes; pass++) {
+    const newlyFilled: Array<[number, number, number, number]> = [];
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const pos = rowOff + x;
+        if (filled[pos]) continue;
+
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let count = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          const nRow = ny * width;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const nPos = nRow + nx;
+            if (!filled[nPos]) continue;
+            const nOff = nPos * 4;
+            sumR += rgba[nOff] ?? 0;
+            sumG += rgba[nOff + 1] ?? 0;
+            sumB += rgba[nOff + 2] ?? 0;
+            count++;
+          }
+        }
+        if (count > 0) {
+          newlyFilled.push([
+            pos,
+            Math.round(sumR / count),
+            Math.round(sumG / count),
+            Math.round(sumB / count),
+          ]);
+        }
+      }
+    }
+    if (newlyFilled.length === 0) break;
+    for (const [pos, r, g, b] of newlyFilled) {
+      const off = pos * 4;
+      rgba[off] = r;
+      rgba[off + 1] = g;
+      rgba[off + 2] = b;
+      filled[pos] = 1;
+    }
+  }
+}
+
+/**
+ * Given transparent decal-only RGBA bytes, computes:
+ * - cleaned grayscale cutout mask RGBA (0 = in-game paint shows through, 255 = opaque decal)
+ * - anti-fringed diffuse RGBA (RGB edge dilation + paint fill outside the dilated collar)
+ */
+export function finalizeCutoutMaskAndDiffuse(
+  layerRgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  options: {
+    maskCutoff?: number;
+    edgeBleedPx?: number;
+    paintBgHex?: string;
+    fillTransparentPaint?: boolean;
+  } = {}
+): {
+  diffuseRgba: Uint8ClampedArray;
+  maskRgba: Uint8ClampedArray;
+  decalPixelCount: number;
+  totalPixels: number;
+} {
+  const cutoff = Math.min(254, Math.max(0, Math.round(options.maskCutoff ?? 12)));
+  const edgeBleedPx = options.edgeBleedPx ?? 3;
+  const fillTransparentPaint = options.fillTransparentPaint ?? true;
+  const [bgR, bgG, bgB] = parseHexColorRgba(options.paintBgHex ?? "#161925ff");
+
+  const totalPixels = width * height;
+  const diffuseRgba = new Uint8ClampedArray(layerRgba.length);
+  diffuseRgba.set(layerRgba);
+
+  const maskRgba = new Uint8ClampedArray(totalPixels * 4);
+  let decalPixelCount = 0;
+
+  // Threshold faint semi-transparent dust below cutoff before dilating clean edges
+  for (let i = 0; i < totalPixels; i++) {
+    const off = i * 4;
+    const rawA = diffuseRgba[off + 3] ?? 0;
+    const cleanA = rawA <= cutoff ? 0 : rawA;
+    diffuseRgba[off + 3] = cleanA;
+
+    maskRgba[off] = cleanA;
+    maskRgba[off + 1] = cleanA;
+    maskRgba[off + 2] = cleanA;
+    maskRgba[off + 3] = 255;
+    if (cleanA > 0) decalPixelCount++;
+  }
+
+  // Dilate decal RGB outward before flattening alpha so mipmaps have zero background halo
+  dilateTransparentRgbEdges(diffuseRgba, width, height, edgeBleedPx);
+
+  for (let i = 0; i < totalPixels; i++) {
+    const off = i * 4;
+    const hasRgb = (diffuseRgba[off + 3] ?? 0) > 0;
+    if (!hasRgb) {
+      const dilatedAlready =
+        edgeBleedPx > 0 &&
+        ((diffuseRgba[off] ?? 0) !== (layerRgba[off] ?? 0) ||
+          (diffuseRgba[off + 1] ?? 0) !== (layerRgba[off + 1] ?? 0) ||
+          (diffuseRgba[off + 2] ?? 0) !== (layerRgba[off + 2] ?? 0));
+      if (!dilatedAlready && fillTransparentPaint) {
+        diffuseRgba[off] = bgR;
+        diffuseRgba[off + 1] = bgG;
+        diffuseRgba[off + 2] = bgB;
+      }
+    }
+    diffuseRgba[off + 3] = 255;
+  }
+
+  return { diffuseRgba, maskRgba, decalPixelCount, totalPixels };
 }
 
 export function mapBlendMode(mode: BlendMode): GlobalCompositeOperation {
@@ -95,13 +254,13 @@ export function renderRecipeTo2dCanvas(
   ctx.clearRect(0, 0, w, h);
 
   // Base canvas background
-  if (!options.skipBackground) {
+  if (!options.skipBackground && !options.maskPreview) {
     ctx.fillStyle = recipe.canvas.background_color;
     ctx.fillRect(0, 0, w, h);
   }
 
   // Optional local UV wireframe/reference image underneath layers (editor only, off during final bake)
-  if (options.uvWireframeImage && options.showUvOverlay) {
+  if (options.uvWireframeImage && options.showUvOverlay && !options.maskPreview) {
     ctx.save();
     ctx.globalAlpha = options.uvWireframeOpacity ?? 0.45;
     ctx.drawImage(options.uvWireframeImage, 0, 0, w, h);
@@ -116,6 +275,17 @@ export function renderRecipeTo2dCanvas(
     for (const p of placements) {
       drawPlacement(ctx, layer, p, img, w, h);
     }
+  }
+
+  if (options.maskPreview) {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const { maskRgba } = finalizeCutoutMaskAndDiffuse(imgData.data, w, h, {
+      maskCutoff: options.maskCutoff ?? 12,
+      edgeBleedPx: 0,
+      fillTransparentPaint: false,
+    });
+    imgData.data.set(maskRgba);
+    ctx.putImageData(imgData, 0, 0);
   }
 
   // Optional UV & Bleed Margin overlay (editor/3D seam check only, off during final bake)

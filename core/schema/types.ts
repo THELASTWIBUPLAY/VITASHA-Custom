@@ -90,6 +90,8 @@ export interface LayerTransform {
   /** Rotation in degrees (-360..360) */
   rotation_deg: number;
   anchor?: "center" | "top_left";
+  flip_x?: boolean;
+  flip_y?: boolean;
 }
 
 export interface LayerBlend {

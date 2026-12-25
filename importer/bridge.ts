@@ -25,8 +25,55 @@ const DEFAULT_STOCK_LIVERY_HASH: Record<string, string> = {
 
 const COMPANION_MASK_TARGET: Record<string, { store: string; hash: string }> = {
   e2cfb6b812f8f892: { store: "ttdb_vehicles_loose_1_1.ttpf", hash: "2302a2cce5724211" },
+  "9020be3013f8e83b": { store: "ttdb_vehicles_loose_1_1.ttpf", hash: "b96522aa8a780e8f" },
   "9d7415f7ddac4c1c": { store: "ttdb_vehicles_loose_0_1.ttpf", hash: "d88fa86c2a641bbc" },
 };
+
+function storeForHash(texHash: string): string {
+  const lsb = parseInt(texHash.slice(-2), 16);
+  return `ttdb_vehicles_loose_${lsb & 1}_1.ttpf`;
+}
+
+function resolveVicerpfModsRoot(runner: RunnerKind, rawModsRoot: unknown): string {
+  const trimmed = typeof rawModsRoot === "string" ? rawModsRoot.trim() : "";
+  if (trimmed && path.isAbsolute(trimmed)) return trimmed;
+  return runner === "vodka"
+    ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
+    : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
+}
+
+async function pathExistsDir(dirPath: string): Promise<boolean> {
+  try {
+    return (await fs.stat(dirPath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export interface ParsedVicerpfList {
+  mods: Array<Record<string, unknown>>;
+  conflicts: Array<Record<string, unknown>>;
+}
+
+export function parseVicerpfModListJsonl(stdout: string): ParsedVicerpfList {
+  const mods: Array<Record<string, unknown>> = [];
+  const conflicts: Array<Record<string, unknown>> = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const obj = JSON.parse(line) as Record<string, unknown>;
+      if (typeof obj.name === "string" && obj.name.length > 0 && obj.conflict === undefined) {
+        mods.push(obj);
+      } else {
+        conflicts.push(obj);
+      }
+    } catch {
+      // Skip non-JSON lines cleanly
+    }
+  }
+  return { mods, conflicts };
+}
 
 function crc32(buf: Uint8Array): number {
   let c = 0xffffffff;
@@ -175,6 +222,122 @@ function resolveSafeZipEntry(rootDir: string, entryPath: string): string {
  * Creates a localhost-only (127.0.0.1) HTTP bridge allowing Studio UI to invoke
  * dry-run, --apply, backup listing, and 1-click revert without ever handling BYOK API keys.
  */
+interface PreparedVicerpfMod {
+  modName: string;
+  vehicleId: string;
+  targetHash: string;
+  targetStore: string;
+  maskHash: string | null;
+  maskStore: string | null;
+  tmpRoot: string;
+  modDir: string;
+}
+
+async function stageVicerpfModFolder(
+  body: Record<string, unknown>,
+  vicerpfExe: string,
+  gameDir: string
+): Promise<PreparedVicerpfMod> {
+  const exportZipBase64 =
+    typeof body.exportZipBase64 === "string" ? body.exportZipBase64 : "";
+  const rawHash = typeof body.targetHash === "string" ? body.targetHash.trim().toLowerCase() : "";
+  const rawMaskHash = typeof body.maskHash === "string" ? body.maskHash.trim().toLowerCase() : "";
+  const rawModName = typeof body.modName === "string" ? body.modName.trim() : "";
+
+  if (!exportZipBase64) {
+    throw new Error("Missing 'exportZipBase64' payload.");
+  }
+  if (rawHash && !/^[0-9a-f]{16}$/.test(rawHash)) {
+    throw new Error("Target texture hash must be 16 hex characters.");
+  }
+  if (rawMaskHash && !/^[0-9a-f]{16}$/.test(rawMaskHash)) {
+    throw new Error("Companion mask hash must be 16 hex characters.");
+  }
+
+  const zipBytes = new Uint8Array(Buffer.from(exportZipBase64, "base64"));
+  const entries = unzipSync(zipBytes);
+  const manifestBytes = entries["mod_manifest.json"];
+  if (!manifestBytes) {
+    throw new Error("Missing mod_manifest.json in export ZIP.");
+  }
+  const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
+    mod_id?: string;
+    target?: { vehicle_id?: string; livery_slot?: string };
+    files?: { diffuse?: string; mask?: string };
+  };
+  const vehicleId = (manifest.target?.vehicle_id ?? "unknown").toLowerCase();
+  const liverySlot = (manifest.target?.livery_slot ?? "").toLowerCase();
+  const targetHash =
+    rawHash ||
+    (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
+  if (!targetHash) {
+    throw new Error(
+      `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash or run npm run extract-vehicles -- --match-hashes.`
+    );
+  }
+
+  const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
+  const diffuseBytes = entries[diffusePath];
+  if (!diffuseBytes) {
+    throw new Error(`Missing diffuse PNG '${diffusePath}' in export ZIP.`);
+  }
+  const maskRel = manifest.files?.mask ?? manifest.files?.diffuse?.replace(/_diff\.png$/, "_mask.png") ?? "";
+  const maskBytes =
+    (maskRel ? entries[maskRel] : undefined) ??
+    Object.entries(entries).find(([k]) => k.endsWith("_mask.png"))?.[1];
+
+  const modName = (rawModName || `vitasha-${vehicleId}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const targetStore =
+    typeof body.targetStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.targetStore.trim())
+      ? body.targetStore.trim()
+      : storeForHash(targetHash);
+
+  const compMask = COMPANION_MASK_TARGET[targetHash];
+  const maskHash = rawMaskHash || compMask?.hash || null;
+  const maskStore = maskHash
+    ? typeof body.maskStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.maskStore.trim())
+      ? body.maskStore.trim()
+      : compMask?.hash === maskHash
+        ? compMask.store
+        : storeForHash(maskHash)
+    : null;
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "itasha-vicerpf-"));
+  try {
+    const modDir = path.join(tmpRoot, modName);
+    const texDst = path.join(modDir, "data", "ttdb", "vehicles", targetStore, `${targetHash}.png`);
+    await fs.mkdir(path.dirname(texDst), { recursive: true });
+    await fs.writeFile(texDst, diffuseBytes);
+
+    if (maskHash && maskStore) {
+      const maskDst = path.join(modDir, "data", "ttdb", "vehicles", maskStore, `${maskHash}.png`);
+      await fs.mkdir(path.dirname(maskDst), { recursive: true });
+      const gtaMaskPng = buildGtaLiveryMaskPng(maskBytes);
+      await fs.writeFile(maskDst, gtaMaskPng);
+    }
+
+    await execFileAsync(
+      vicerpfExe,
+      ["mod", "init", "--name", modName, "--game", gameDir, modDir],
+      { timeout: 60_000 }
+    );
+
+    return {
+      modName,
+      vehicleId,
+      targetHash,
+      targetStore,
+      maskHash,
+      maskStore,
+      tmpRoot,
+      modDir,
+    };
+  } catch (err) {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+    throw err;
+  }
+}
+
 export function createImporterBridgeServer(): http.Server {
   return http.createServer(async (req, res) => {
     const allowedOrigin = isAllowedOrigin(req.headers.origin);
@@ -283,116 +446,66 @@ export function createImporterBridgeServer(): http.Server {
         return;
       }
 
+      if (req.method === "GET" && reqUrl.pathname === "/api/vicerpf-mods") {
+        const runnerParam = (reqUrl.searchParams.get("runner") ?? "vodka") as RunnerKind;
+        if (!SUPPORTED_RUNNERS.includes(runnerParam)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runnerParam)}'.` }, allowedOrigin);
+          return;
+        }
+        const resolvedVicerpfMods = resolveVicerpfModsRoot(
+          runnerParam,
+          reqUrl.searchParams.get("modsRoot")
+        );
+        if (!(await pathExistsDir(resolvedVicerpfMods))) {
+          sendJson(res, 200, { ok: true, modsDir: resolvedVicerpfMods, mods: [] }, allowedOrigin);
+          return;
+        }
+        try {
+          const { stdout } = await execFileAsync(
+            DEFAULT_VICERPF_EXE,
+            ["mod", "list", "--layer", runnerParam, "--mods", resolvedVicerpfMods, "--json"],
+            { timeout: 30_000 }
+          );
+          const { mods, conflicts } = parseVicerpfModListJsonl(stdout);
+          sendJson(
+            res,
+            200,
+            { ok: true, modsDir: resolvedVicerpfMods, mods, conflicts },
+            allowedOrigin
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/no mods installed/i.test(msg)) {
+            sendJson(
+              res,
+              200,
+              { ok: true, modsDir: resolvedVicerpfMods, mods: [], conflicts: [] },
+              allowedOrigin
+            );
+          } else {
+            sendJson(res, 400, { error: msg }, allowedOrigin);
+          }
+        }
+        return;
+      }
+
       if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-install") {
         const body = await readJsonBody(req);
         const runner = body.runner as RunnerKind;
-        const exportZipBase64 =
-          typeof body.exportZipBase64 === "string" ? body.exportZipBase64 : "";
-        const rawHash = typeof body.targetHash === "string" ? body.targetHash.trim().toLowerCase() : "";
-
         if (!SUPPORTED_RUNNERS.includes(runner)) {
           sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
           return;
         }
-        if (!exportZipBase64) {
-          sendJson(res, 400, { error: "Missing 'exportZipBase64' payload." }, allowedOrigin);
-          return;
-        }
-        if (rawHash && !/^[0-9a-f]{16}$/.test(rawHash)) {
-          sendJson(res, 400, { error: "Target texture hash must be 16 hex characters." }, allowedOrigin);
-          return;
-        }
-
-        const zipBytes = new Uint8Array(Buffer.from(exportZipBase64, "base64"));
-        const entries = unzipSync(zipBytes);
-        const manifestBytes = entries["mod_manifest.json"];
-        if (!manifestBytes) {
-          sendJson(res, 400, { error: "Missing mod_manifest.json in export ZIP." }, allowedOrigin);
-          return;
-        }
-        const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
-          mod_id?: string;
-          target?: { vehicle_id?: string; livery_slot?: string };
-          files?: { diffuse?: string };
-        };
-        const vehicleId = (manifest.target?.vehicle_id ?? "unknown").toLowerCase();
-        const liverySlot = (manifest.target?.livery_slot ?? "").toLowerCase();
-        const targetHash =
-          rawHash ||
-          (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
-        if (!targetHash) {
-          sendJson(
-            res,
-            400,
-            {
-              error: `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash (e.g. from ttdb_vehicles_loose_0_1.ttpf).`,
-            },
-            allowedOrigin
-          );
-          return;
-        }
-
-        const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
-        const diffuseBytes = entries[diffusePath];
-        if (!diffuseBytes) {
-          sendJson(res, 400, { error: `Missing diffuse PNG '${diffusePath}' in export ZIP.` }, allowedOrigin);
-          return;
-        }
-        const maskBytes = entries[manifest.files?.diffuse?.replace(/_diff\.png$/, "_mask.png") ?? ""] ??
-          Object.entries(entries).find(([k]) => k.endsWith("_mask.png"))?.[1];
-
-        const modName = `vitasha-${vehicleId}`.replace(/[^a-zA-Z0-9_-]/g, "_");
-        const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "itasha-vicerpf-"));
-        const modDir = path.join(tmpRoot, modName);
-        const texDst = path.join(
-          modDir,
-          "data",
-          "ttdb",
-          "vehicles",
-          "ttdb_vehicles_loose_0_1.ttpf",
-          `${targetHash}.png`
-        );
-
-        const rawModsRoot = typeof body.modsRoot === "string" ? body.modsRoot.trim() : "";
-        const resolvedVicerpfMods =
-          rawModsRoot && path.isAbsolute(rawModsRoot)
-            ? rawModsRoot
-            : runner === "vodka"
-              ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
-              : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
-
+        const resolvedVicerpfMods = resolveVicerpfModsRoot(runner, body.modsRoot);
+        const staged = await stageVicerpfModFolder(body, DEFAULT_VICERPF_EXE, DEFAULT_GAME_DIR);
         try {
-          await fs.mkdir(path.dirname(texDst), { recursive: true });
-          await fs.writeFile(texDst, diffuseBytes);
-
-          // Override companion livery opacity mask from Studio alpha mask (R=128 car paint, R=255 decal)
-          const compMask = COMPANION_MASK_TARGET[targetHash];
-          if (compMask) {
-            const maskDst = path.join(
-              modDir,
-              "data",
-              "ttdb",
-              "vehicles",
-              compMask.store,
-              `${compMask.hash}.png`
-            );
-            await fs.mkdir(path.dirname(maskDst), { recursive: true });
-            const gtaMaskPng = buildGtaLiveryMaskPng(maskBytes);
-            await fs.writeFile(maskDst, gtaMaskPng);
-          }
-
-          await execFileAsync(
-            DEFAULT_VICERPF_EXE,
-            ["mod", "init", "--name", modName, "--game", DEFAULT_GAME_DIR, modDir],
-            { timeout: 60_000 }
-          );
           const { stdout, stderr } = await execFileAsync(
             DEFAULT_VICERPF_EXE,
             [
               "mod",
               "install",
               DEFAULT_GAME_DIR,
-              modDir,
+              staged.modDir,
               "--layer",
               runner,
               "--mods",
@@ -405,16 +518,51 @@ export function createImporterBridgeServer(): http.Server {
             200,
             {
               ok: true,
-              modName,
-              vehicleId,
-              targetHash,
+              modName: staged.modName,
+              vehicleId: staged.vehicleId,
+              targetHash: staged.targetHash,
+              targetStore: staged.targetStore,
+              maskHash: staged.maskHash,
+              maskStore: staged.maskStore,
               layer: runner,
               output: (stdout || stderr || "Installed").trim(),
             },
             allowedOrigin
           );
         } finally {
-          await fs.rm(tmpRoot, { recursive: true, force: true });
+          await fs.rm(staged.tmpRoot, { recursive: true, force: true });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-export-zip") {
+        const body = await readJsonBody(req);
+        const staged = await stageVicerpfModFolder(body, DEFAULT_VICERPF_EXE, DEFAULT_GAME_DIR);
+        const outZip = path.join(staged.tmpRoot, `${staged.modName}.zip`);
+        try {
+          await execFileAsync(
+            DEFAULT_VICERPF_EXE,
+            ["mod", "zip", staged.modDir, "-o", outZip],
+            { timeout: 60_000 }
+          );
+          const zipBuf = await fs.readFile(outZip);
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              fileName: `${staged.modName}.zip`,
+              modName: staged.modName,
+              targetHash: staged.targetHash,
+              targetStore: staged.targetStore,
+              maskHash: staged.maskHash,
+              maskStore: staged.maskStore,
+              zipBase64: zipBuf.toString("base64"),
+            },
+            allowedOrigin
+          );
+        } finally {
+          await fs.rm(staged.tmpRoot, { recursive: true, force: true });
         }
         return;
       }
@@ -431,13 +579,7 @@ export function createImporterBridgeServer(): http.Server {
           sendJson(res, 400, { error: "Missing 'modName'." }, allowedOrigin);
           return;
         }
-        const rawModsRoot = typeof body.modsRoot === "string" ? body.modsRoot.trim() : "";
-        const resolvedVicerpfMods =
-          rawModsRoot && path.isAbsolute(rawModsRoot)
-            ? rawModsRoot
-            : runner === "vodka"
-              ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
-              : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
+        const resolvedVicerpfMods = resolveVicerpfModsRoot(runner, body.modsRoot);
         const { stdout, stderr } = await execFileAsync(
           DEFAULT_VICERPF_EXE,
           [

@@ -118,6 +118,12 @@
               "anchor": {
                 "type": "string",
                 "enum": ["center", "top_left"]
+              },
+              "flip_x": {
+                "type": "boolean"
+              },
+              "flip_y": {
+                "type": "boolean"
               }
             }
           },
