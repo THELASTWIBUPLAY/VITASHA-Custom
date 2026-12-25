@@ -178,31 +178,58 @@ def read_accessor(gltf: dict[str, Any], bdata: bytearray, idx: int) -> tuple[np.
     return np.frombuffer(bdata, dtype=dt, count=cnt * nc, offset=off).reshape(cnt, nc), off
 
 
-def find_uv0_offset(zft: bytes, uv0: np.ndarray) -> int:
+PAINT_SHADER_RE = re.compile(r"shader([012])(?:_|$)")
+EXCLUDED_JOINT_RE = re.compile(r"^(?:window|windscreen|foglight|headlight|brakelight|indicator|reverselight|taillight)", re.IGNORECASE)
+
+
+def find_uv0_location(zft: bytes, uv0: np.ndarray) -> tuple[str, int] | None:
+    """Locates primitive's TEXCOORD_0 SOA buffer inside .zft (int16/8192 or float32)."""
     v = len(uv0)
     if v < 16:
-        return -1
+        return None
     uv_i = np.round(uv0 * 8192.0).astype(np.int64)
-    for step_t in (8, 4, 1):
-        w = 16 if step_t >= 4 else 32
+    for step_t in (8, 4, 2, 1):
+        w = 16 if step_t >= 4 else (24 if step_t == 2 else 32)
         if v < w:
             continue
-        stride = max(1, (v - w) // 30)
+        stride = max(1, (v - w) // 48)
         for s in range(0, max(1, v - w), stride):
-            blk = uv_i[s : s + w]
-            if np.all((blk >= -32768) & (blk <= 32767)) and len(set(map(tuple, blk))) >= step_t:
-                needle = blk.astype("<i2").tobytes()
-                hit = zft.find(needle)
-                if hit != -1:
-                    cand = hit - s * 4
-                    if cand >= 0 and cand + v * 4 <= len(zft):
-                        chk = (
-                            np.frombuffer(zft, dtype="<i2", count=v * 2, offset=cand).reshape(v, 2)
-                            / 8192.0
-                        )
-                        if float(np.abs(chk - uv0).max()) < 0.0025:
-                            return cand
-    return -1
+            blk = uv0[s : s + w]
+            blk_i = uv_i[s : s + w]
+            if np.all((blk_i >= -32768) & (blk_i <= 32767)) and len(set(map(tuple, blk_i))) >= step_t:
+                for cand_blk in (
+                    blk_i,
+                    np.floor(blk * 8192.0).astype(np.int64),
+                    np.trunc(blk * 8192.0).astype(np.int64),
+                ):
+                    hit = zft.find(cand_blk.astype("<i2").tobytes())
+                    if hit != -1:
+                        cand = hit - s * 4
+                        if cand >= 0 and cand + v * 4 <= len(zft):
+                            chk = (
+                                np.frombuffer(zft, dtype="<i2", count=v * 2, offset=cand).reshape(v, 2)
+                                / 8192.0
+                            )
+                            in_rng = np.max(np.abs(uv0), axis=1) < 3.9
+                            if np.any(in_rng):
+                                match_frac = float(np.mean(np.max(np.abs(chk[in_rng] - uv0[in_rng]), axis=1) < 0.003))
+                                if match_frac >= 0.85:
+                                    return ("int16", cand)
+            # Some body shells with tiled UV0 store float32 (8 bytes/vertex) for TEXCOORD_0
+            if step_t <= 4 and len(set(map(tuple, np.round(blk * 1000.0)))) >= max(2, step_t):
+                hit32 = zft.find(blk.astype("<f4").tobytes())
+                if hit32 != -1:
+                    cand = hit32 - s * 8
+                    if cand >= 0 and cand + v * 8 <= len(zft):
+                        chk32 = np.frombuffer(zft, dtype="<f4", count=v * 2, offset=cand).reshape(v, 2)
+                        if float(np.median(np.abs(chk32 - uv0))) < 1e-4:
+                            return ("f32", cand)
+    return None
+
+
+def find_uv0_offset(zft: bytes, uv0: np.ndarray) -> int:
+    loc = find_uv0_location(zft, uv0)
+    return loc[1] if loc else -1
 
 
 def resolve_joint_names(gltf: dict[str, Any], mesh_idx: int) -> list[str]:
@@ -860,50 +887,71 @@ def main() -> int:
             for pr in gltf["meshes"][mi].get("primitives", []):
                 mat_name = mats[pr["material"]].get("name", "") if "material" in pr else ""
                 attrs = pr.get("attributes", {})
-                if "TEXCOORD_0" not in attrs or "POSITION" not in attrs:
+                if "TEXCOORD_0" not in attrs or "POSITION" not in attrs or "indices" not in pr:
                     continue
-                is_target = ("shader0" in mat_name) or (vid == "sultan" and mat_name == "drawable0_shader1")
-                if not is_target:
+                sh_match = PAINT_SHADER_RE.search(mat_name)
+                if not sh_match:
                     continue
+                shader_idx = int(sh_match.group(1))
 
                 uv0, uv0_off = read_accessor(gltf, bdata, attrs["TEXCOORD_0"])
                 v_cnt = len(uv0)
                 if v_cnt < 100:
                     continue
 
-                base = find_uv0_offset(zft, uv0)
-                if base == -1:
+                loc = find_uv0_location(zft, uv0)
+                if loc is None:
                     continue
-
-                off2 = base + 2 * v_cnt * 4
+                uv0_kind, base = loc
+                uv0_bytes = v_cnt * 8 if uv0_kind == "f32" else v_cnt * 4
+                off2 = base + uv0_bytes + v_cnt * 4
                 if off2 + v_cnt * 4 > len(zft):
                     continue
 
                 uv2 = np.frombuffer(zft, dtype="<i2", count=v_cnt * 2, offset=off2).reshape(v_cnt, 2) / 8192.0
-                in01 = float(np.mean((uv2[:, 0] >= -0.05) & (uv2[:, 0] <= 1.05) & (uv2[:, 1] >= -0.05) & (uv2[:, 1] <= 1.05)))
-                diff = float(np.abs(uv2 - uv0).max())
-                span_u = float(uv2[:, 0].max() - uv2[:, 0].min())
-                span_v = float(uv2[:, 1].max() - uv2[:, 1].min())
-                if in01 < 0.78 or diff < 0.05 or span_u < 0.05 or span_v < 0.05:
+                tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
+                tri_idx = tri_idx.flatten().reshape(-1, 3)
+
+                u0, u1, u2 = uv2[tri_idx[:, 0]], uv2[tri_idx[:, 1]], uv2[tri_idx[:, 2]]
+                in_t = (
+                    (u0[:, 0] >= -0.03) & (u0[:, 0] <= 1.03) & (u0[:, 1] >= -0.03) & (u0[:, 1] <= 1.03) &
+                    (u1[:, 0] >= -0.03) & (u1[:, 0] <= 1.03) & (u1[:, 1] >= -0.03) & (u1[:, 1] <= 1.03) &
+                    (u2[:, 0] >= -0.03) & (u2[:, 0] <= 1.03) & (u2[:, 1] >= -0.03) & (u2[:, 1] <= 1.03)
+                )
+                areas = np.abs((u1[:, 0] - u0[:, 0]) * (u2[:, 1] - u0[:, 1]) - (u2[:, 0] - u0[:, 0]) * (u1[:, 1] - u0[:, 1])) * 0.5
+                valid_tri_mask = in_t & (areas > 1e-7)
+                n_val = int(np.sum(valid_tri_mask))
+                area_sum = float(np.sum(areas[valid_tri_mask]))
+                tri_ratio = n_val / max(1, len(tri_idx))
+                diff = float(np.median(np.abs(uv2 - uv0)))
+                if diff < 0.02 or n_val < 30 or area_sum < 0.015:
                     continue
+
+                bones = None
+                if "JOINTS_0" in attrs:
+                    j_arr, _ = read_accessor(gltf, bdata, attrs["JOINTS_0"])
+                    bones = j_arr[:, 0]
+
+                if shader_idx > 0:
+                    is_sultan_doors = vid == "sultan" and mat_name == "drawable0_shader1"
+                    if not is_sultan_doors and (n_val < 120 or area_sum < 0.04 or tri_ratio < 0.25):
+                        continue
+                    if bones is not None and joint_names:
+                        used_j = {joint_names[int(ji)] for ji in np.unique(bones) if int(ji) < len(joint_names)}
+                        if used_j and all(EXCLUDED_JOINT_RE.match(jn) for jn in used_j):
+                            continue
 
                 uv2_bytes = uv2.astype("<f4").tobytes()
                 bdata[uv0_off : uv0_off + len(uv2_bytes)] = uv2_bytes
                 pr["material"] = livery_mat_idx
 
                 pos, _ = read_accessor(gltf, bdata, attrs["POSITION"])
-                tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
-                tri_idx = tri_idx.flatten().reshape(-1, 3)
-                bones = None
-                if "JOINTS_0" in attrs:
-                    j_arr, _ = read_accessor(gltf, bdata, attrs["JOINTS_0"])
-                    bones = j_arr[:, 0]
 
                 prim_batches.append(
                     {
                         "uv2": uv2,
                         "pos": pos,
-                        "idx": tri_idx,
+                        "idx": tri_idx[valid_tri_mask],
                         "bones": bones,
                         "joint_names": joint_names,
                     }

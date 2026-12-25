@@ -312,14 +312,30 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
         bounds
       );
 
+      const u0 = b.uv[a * 2]!;
+      const v0 = b.uv[a * 2 + 1]!;
+      const u1 = b.uv[bIdx * 2]!;
+      const v1 = b.uv[bIdx * 2 + 1]!;
+      const u2 = b.uv[c * 2]!;
+      const v2 = b.uv[c * 2 + 1]!;
+      if (
+        u0 < -0.03 || u0 > 1.03 || v0 < -0.03 || v0 > 1.03 ||
+        u1 < -0.03 || u1 > 1.03 || v1 < -0.03 || v1 > 1.03 ||
+        u2 < -0.03 || u2 > 1.03 || v2 < -0.03 || v2 > 1.03
+      ) {
+        continue;
+      }
+      const uvArea = Math.abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5;
+      if (uvArea <= 1e-7) continue;
+
       triangles.push({
         panel,
-        u0: b.uv[a * 2]!,
-        v0: b.uv[a * 2 + 1]!,
-        u1: b.uv[bIdx * 2]!,
-        v1: b.uv[bIdx * 2 + 1]!,
-        u2: b.uv[c * 2]!,
-        v2: b.uv[c * 2 + 1]!,
+        u0,
+        v0,
+        u1,
+        v1,
+        u2,
+        v2,
         forwardCoord: frontIsNegZ ? -centZ : centZ,
       });
     }
