@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 
 const DEFAULT_VICERPF_EXE =
   process.env.VICERPF_EXE ??
-  "C:\\Games\\gta6-emu\\vicerpf-v0.9.9-windows-x64\\vicerpf-v0.9.9-windows-x64\\vicerpf.exe";
+  "C:\\Games\\gta6-emu\\vicerpf-v0.13.0-windows-x64\\vicerpf-v0.13.0-windows-x64\\vicerpf.exe";
 const DEFAULT_GAME_DIR =
   process.env.GTA6_GAME_DIR ?? "C:\\Games\\GTA6.Xbox.v1.0.2.1-CYBERLEEK";
 
