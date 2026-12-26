@@ -1,14 +1,19 @@
 # VITASHA.asi (C++17 ViceHook Plugin)
 
-Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline story only), terintegrasi dengan **ViceHook (`ViceHook.dll`)**.
+Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline story only), terintegrasi dengan **ViceHook (`ViceHook.dll` >= `0.25.0`, teruji dengan `0.34.0`)**.
 
-## Fitur yang Sudah Tersedia (`v0.4.0`)
-1. **First-Run Bootstrap (`BootstrapVitashaDirectory`):** Otomatis membuat folder `VITASHA/` dan `VITASHA/vitasha_config.json` (`expected_game_build`, `offline_only`, `prefer_dds`, `auto_uninstall_conflicts`) di folder runner.
-2. **Package Scanner (`ScanVitashaPackages`):** Memindai `VITASHA/<DecalName>/` secara terurut alfabetis untuk `mod_manifest.json` dan/atau `vicerpf-mod.json`, memverifikasi `offline_only == true` dan `game_build` sesuai config, mengekstrak `target_hash` 16-hex, serta memprioritaskan `.dds` bila `prefer_dds == true` (fallback ke `.png`).
-3. **Integrasi ViceMenu (`F4` -> `Plugins` -> `VITASHA Livery Studio`):**
-   - Mendaftarkan halaman & submenu per paket via `menuPageAdd` / `menuItemAdd` (melalui `GetProcAddress` dari `ViceHook.dll`, tanpa dependensi `.lib` statis).
-   - **Activate Livery (Auto-Switch):** Menjalankan `rpfModInstall`, serta otomatis meng-uninstall mod `vitasha-*` lain yang bentrok pada `target_hash` yang sama terlebih dahulu (`rpfModUninstall` -> chained `rpfModInstall`) bila `auto_uninstall_conflicts == true`.
-   - **Rescan VITASHA/ & Refresh Mods**, **Uninstall Livery**, **Uninstall All Active VITASHA Mods**, **Inspect Current Vehicle Parts (Log)** (`getVehicleParts`), dan **List Installed RPF Mods (Log)** (`rpfModList`).
+## Fitur Utama (`v0.5.0` — External RAM Swap, 0 GB RPF Rebuild)
+1. **Menu Drawer Khusus (`F7`, tidak memenuhi `F4` ViceMenu / `F8` VODKA FPS):**
+   - Panel floating Direct2D khusus (`drawGradient`, `drawRect`, `drawTextFont`, `drawImage` thumbnail PNG real-time) dengan navigasi keyboard (`Up`/`Down`/`Enter`/`R`/`Del`/`F5`/`F7`) dan mouse (`click` / `scroll`).
+   - Memblokir input game sementara menu terbuka (`inputOwnerPush`) agar kamera/kontrol tidak bentrok.
+2. **External Runtime Swap (`textureReplace` + `addVehiclePart`, 0 GB RPF):**
+   - Tinggal taruh folder paket `<DecalName>/` berisi `mod_manifest.json` + `.png` `2048×2048` di `VODKA/VITASHA/` — tanpa rebuild `packs.rpf` / `story000.rpf`.
+   - Memakai donor slot **non-anime** bawaan kendaraan secara default sehingga livery anime/Guffy bawaan tetap aman:
+     - `elegy`: `0x379DB02E` (*Willie Bespoke*, maskless `b9f8a5b64d66f739`)
+     - `sultan`: `0x3854D4F0` (*Grease Nation Rally*, maskless `666ebf72da910eb6`) ↔ rotasi otomatis `0x5FC83147` (`45eea8864df5c2f1`)
+   - Mendukung **`Refresh Car [R]`** (`spawnVehicle` salinan mobil dengan part & livery baru di posisi pemain) untuk memecah cache tekstur ~60 detik bila mengganti PNG di slot yang sama.
+3. **Bootstrap & Config (`VITASHA/vitasha_config.json`):**
+   - Mengatur `expected_game_build`, `offline_only`, `prefer_dds`, `toggle_key` (default `"F7"`), dan `register_vicemenu` (default `false` agar `F4` tetap bersih).
 
 ## Cara Build dengan CMake (Visual Studio / MSVC)
 

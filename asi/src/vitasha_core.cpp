@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -11,6 +12,13 @@ namespace {
 std::string ToLowerAscii(std::string s) {
   for (char& ch : s) {
     ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return s;
+}
+
+std::string ToUpperAscii(std::string s) {
+  for (char& ch : s) {
+    ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
   }
   return s;
 }
@@ -44,7 +52,6 @@ std::string ReadWholeFile(const std::filesystem::path& p) {
   return oss.str();
 }
 
-// Finds `"key"` followed by whitespace and `:` outside JSON string values when scanning top-down.
 std::size_t FindJsonKeyColon(const std::string& json, const std::string& key, std::size_t start_pos = 0) {
   const std::string needle = "\"" + key + "\"";
   std::size_t pos = start_pos;
@@ -103,7 +110,250 @@ std::filesystem::path PreferDdsIfPresent(const std::filesystem::path& png_path) 
   return png_path;
 }
 
+uint64_t Rotl64(uint64_t x, int8_t r) {
+  return (x << r) | (x >> (64 - r));
+}
+
+uint64_t Fmix64(uint64_t k) {
+  k ^= k >> 33;
+  k *= 0xff51afd7ed558ccdULL;
+  k ^= k >> 33;
+  k *= 0xc4ceb9fe1a85ec53ULL;
+  k ^= k >> 33;
+  return k;
+}
+
 }  // namespace
+
+uint64_t MurmurHash3Low64(const std::string& name) {
+  const std::string lower = ToLowerAscii(name);
+  const auto* data = reinterpret_cast<const uint8_t*>(lower.data());
+  const std::size_t len = lower.size();
+  const std::size_t nblocks = len / 16;
+
+  uint64_t h1 = 0;
+  uint64_t h2 = 0;
+  constexpr uint64_t c1 = 0x87c37b91114253d5ULL;
+  constexpr uint64_t c2 = 0x4cf5ad432745937fULL;
+
+  for (std::size_t i = 0; i < nblocks; i++) {
+    uint64_t k1 = 0;
+    uint64_t k2 = 0;
+    for (int b = 0; b < 8; b++) {
+      k1 |= static_cast<uint64_t>(data[i * 16 + b]) << (b * 8);
+      k2 |= static_cast<uint64_t>(data[i * 16 + 8 + b]) << (b * 8);
+    }
+    k1 *= c1;
+    k1 = Rotl64(k1, 31);
+    k1 *= c2;
+    h1 ^= k1;
+    h1 = Rotl64(h1, 27);
+    h1 += h2;
+    h1 = h1 * 5 + 0x52dce729ULL;
+
+    k2 *= c2;
+    k2 = Rotl64(k2, 33);
+    k2 *= c1;
+    h2 ^= k2;
+    h2 = Rotl64(h2, 31);
+    h2 += h1;
+    h2 = h2 * 5 + 0x38495ab5ULL;
+  }
+
+  const uint8_t* tail = data + nblocks * 16;
+  uint64_t k1 = 0;
+  uint64_t k2 = 0;
+  switch (len & 15) {
+    case 15: k2 ^= static_cast<uint64_t>(tail[14]) << 48; [[fallthrough]];
+    case 14: k2 ^= static_cast<uint64_t>(tail[13]) << 40; [[fallthrough]];
+    case 13: k2 ^= static_cast<uint64_t>(tail[12]) << 32; [[fallthrough]];
+    case 12: k2 ^= static_cast<uint64_t>(tail[11]) << 24; [[fallthrough]];
+    case 11: k2 ^= static_cast<uint64_t>(tail[10]) << 16; [[fallthrough]];
+    case 10: k2 ^= static_cast<uint64_t>(tail[9]) << 8; [[fallthrough]];
+    case 9:
+      k2 ^= static_cast<uint64_t>(tail[8]) << 0;
+      k2 *= c2;
+      k2 = Rotl64(k2, 33);
+      k2 *= c1;
+      h2 ^= k2;
+      [[fallthrough]];
+    case 8: k1 ^= static_cast<uint64_t>(tail[7]) << 56; [[fallthrough]];
+    case 7: k1 ^= static_cast<uint64_t>(tail[6]) << 48; [[fallthrough]];
+    case 6: k1 ^= static_cast<uint64_t>(tail[5]) << 40; [[fallthrough]];
+    case 5: k1 ^= static_cast<uint64_t>(tail[4]) << 32; [[fallthrough]];
+    case 4: k1 ^= static_cast<uint64_t>(tail[3]) << 24; [[fallthrough]];
+    case 3: k1 ^= static_cast<uint64_t>(tail[2]) << 16; [[fallthrough]];
+    case 2: k1 ^= static_cast<uint64_t>(tail[1]) << 8; [[fallthrough]];
+    case 1:
+      k1 ^= static_cast<uint64_t>(tail[0]) << 0;
+      k1 *= c1;
+      k1 = Rotl64(k1, 31);
+      k1 *= c2;
+      h1 ^= k1;
+      break;
+    default:
+      break;
+  }
+
+  h1 ^= static_cast<uint64_t>(len);
+  h2 ^= static_cast<uint64_t>(len);
+  h1 += h2;
+  h2 += h1;
+  h1 = Fmix64(h1);
+  h2 = Fmix64(h2);
+  h1 += h2;
+  return h1;
+}
+
+uint32_t Joaat32(const std::string& text) {
+  uint32_t hash = 0;
+  for (unsigned char c : text) {
+    hash += static_cast<uint8_t>(std::tolower(c));
+    hash += (hash << 10);
+    hash ^= (hash >> 6);
+  }
+  hash += (hash << 3);
+  hash ^= (hash >> 11);
+  hash += (hash << 15);
+  return hash;
+}
+
+bool ParseHexUInt32(const std::string& text, uint32_t* out) {
+  if (!out) return false;
+  std::string clean;
+  for (char c : text) {
+    if (!std::isspace(static_cast<unsigned char>(c))) clean.push_back(c);
+  }
+  if (clean.empty()) return false;
+  char* end_ptr = nullptr;
+  const unsigned long val = std::strtoul(clean.c_str(), &end_ptr, 16);
+  if (!end_ptr || *end_ptr != '\0') return false;
+  *out = static_cast<uint32_t>(val);
+  return true;
+}
+
+bool ParseHexUInt64(const std::string& text, uint64_t* out) {
+  if (!out) return false;
+  std::string clean;
+  for (char c : text) {
+    if (!std::isspace(static_cast<unsigned char>(c))) clean.push_back(c);
+  }
+  if (clean.empty()) return false;
+  char* end_ptr = nullptr;
+  const unsigned long long val = std::strtoull(clean.c_str(), &end_ptr, 16);
+  if (!end_ptr || *end_ptr != '\0') return false;
+  *out = static_cast<uint64_t>(val);
+  return true;
+}
+
+int ParseToggleKeyVk(const std::string& key_name) {
+  const std::string upper = ToUpperAscii(key_name);
+  if (upper == "F5") return 0x74;
+  if (upper == "F6") return 0x75;
+  if (upper == "F7" || upper.empty()) return 0x76;
+  if (upper == "F8") return 0x77;
+  if (upper == "F9") return 0x78;
+  if (upper == "F10") return 0x79;
+  if (upper == "F11") return 0x7A;
+  if (upper == "F12") return 0x7B;
+  if (upper == "INSERT") return 0x2D;
+  if (upper == "HOME") return 0x24;
+  uint32_t parsed = 0;
+  if (ParseHexUInt32(upper, &parsed) && parsed > 0 && parsed < 255) {
+    return static_cast<int>(parsed);
+  }
+  return 0x76;  // VK_F7 default
+}
+
+std::string InferStorePathFromHash16(const std::string& hex16) {
+  const std::string clean = InferHexHash16(hex16);
+  if (clean.empty()) {
+    return "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf";
+  }
+  const unsigned int lsb = static_cast<unsigned int>(std::strtoul(clean.substr(14, 2).c_str(), nullptr, 16));
+  return (lsb & 1u) ? "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf"
+                    : "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf";
+}
+
+std::vector<NonAnimeDonorSlot> GetNonAnimeDonorSlots(const std::string& vehicle_id) {
+  const std::string vid = ToLowerAscii(vehicle_id);
+  if (vid == "elegy") {
+    return {
+        {
+            "elegy",
+            0x379DB02Eu,
+            "0x379DB02E",
+            "b9f8a5b64d66f739",
+            "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf",
+            "",
+            "",
+            "Elegy Willie Bespoke (Non-Anime, Maskless)",
+        },
+    };
+  }
+  if (vid == "sultan") {
+    return {
+        {
+            "sultan",
+            0x3854D4F0u,
+            "0x3854D4F0",
+            "666ebf72da910eb6",
+            "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf",
+            "",
+            "",
+            "Sultan Grease Nation Rally Racer (Non-Anime, Maskless)",
+        },
+        {
+            "sultan",
+            0x5FC83147u,
+            "0x5FC83147",
+            "45eea8864df5c2f1",
+            "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf",
+            "",
+            "",
+            "Sultan Willie Bespoke (Non-Anime, Maskless)",
+        },
+    };
+  }
+  return {};
+}
+
+std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id) {
+  const std::string vid = ToLowerAscii(vehicle_id);
+  if (vid == "elegy") {
+    return {
+        0x379DB02Eu, 0x859FBD0Bu, 0x867D790Eu,
+        0xD129E425u, 0xE31DFE19u, 0xA91098E3u, 0x38E8F070u, 0xBD8BF998u,
+        0x8D5BF22Eu, 0x1F91969Bu, 0x854890EDu, 0xFB8F7D79u, 0xEA9C5B93u,
+        0x857632AAu, 0x9BB85F2Eu, 0xF92216A4u, 0x22E16A22u, 0x56C7D1EEu,
+        0x088DB57Bu, 0xB05084FAu, 0x580D75B2u, 0x292697E5u, 0xC75D15E0u,
+        0xD51CB15Fu, 0x7424DB9Du,
+    };
+  }
+  if (vid == "sultan") {
+    return {
+        0x5FC83147u, 0x3854D4F0u, 0x4D85FF52u, 0xD3BE8BC5u, 0xE918B679u, 0xC034763Du,
+        0x2382B905u, 0xC22C8620u, 0x5C0D732Cu, 0xCDBC706Du, 0xC69153AFu, 0xDC3B7F03u,
+        0xD2AA5F62u, 0x617370EEu, 0x52B6D375u, 0xCDB832FDu, 0xA8BFE90Du, 0x60A177E3u,
+        0x39F12A83u, 0x868749B9u, 0xF56515A3u, 0x251FF504u, 0xF7E59A90u, 0xA07024FBu,
+        0xBCBFDD9Au, 0x8DFF801Au, 0x44F1BBE2u, 0x52BBD776u, 0x91255F9Eu,
+    };
+  }
+  return {};
+}
+
+std::string IdentifyVehicleIdByModelKey(uint64_t model_key) {
+  static const char* const kKnownVehicles[] = {
+      "elegy",   "sultan",  "akane",   "banshee", "jester",  "feroci",
+      "comet",   "infernus2", "ruiner", "coquette", "sabre", "futo",
+  };
+  for (const char* name : kKnownVehicles) {
+    if (MurmurHash3Low64(name) == model_key) {
+      return name;
+    }
+  }
+  return {};
+}
 
 bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::string* error_out) {
   std::error_code ec;
@@ -125,9 +375,11 @@ bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::st
           << "  \"schema_version\": \"1.0.0\",\n"
           << "  \"expected_game_build\": \"" << kSupportedGameBuild << "\",\n"
           << "  \"offline_only\": true,\n"
-          << "  \"prefer_dds\": true,\n"
+          << "  \"prefer_dds\": false,\n"
           << "  \"auto_uninstall_conflicts\": true,\n"
-          << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via ITASHA Custom Importer.\"\n"
+          << "  \"toggle_key\": \"F7\",\n"
+          << "  \"register_vicemenu\": false,\n"
+          << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via ITASHA Custom Studio.\"\n"
           << "}\n";
     }
   }
@@ -142,8 +394,11 @@ VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root) {
   const std::string build = ExtractJsonStringField(raw, "expected_game_build");
   if (!build.empty()) cfg.expected_game_build = build;
   cfg.offline_only = ExtractJsonBoolField(raw, "offline_only", true);
-  cfg.prefer_dds = ExtractJsonBoolField(raw, "prefer_dds", true);
+  cfg.prefer_dds = ExtractJsonBoolField(raw, "prefer_dds", false);
   cfg.auto_uninstall_conflicts = ExtractJsonBoolField(raw, "auto_uninstall_conflicts", true);
+  const std::string key = ExtractJsonStringField(raw, "toggle_key");
+  if (!key.empty()) cfg.toggle_key = key;
+  cfg.register_vicemenu = ExtractJsonBoolField(raw, "register_vicemenu", false);
   return cfg;
 }
 
@@ -194,6 +449,7 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
 
     DecalPackageEntry item;
     item.folder_name = folder_name;
+    item.display_name = folder_name;
     item.package_dir = dir_entry.path();
     item.has_vicerpf_mod = has_vicerpf;
 
@@ -223,10 +479,21 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
     }
 
     const std::string raw = ReadWholeFile(manifest_path);
+    const std::string explicit_name = ExtractJsonStringField(raw, "display_name");
+    const std::string fallback_name = ExtractJsonStringField(raw, "name");
+    if (!explicit_name.empty()) {
+      item.display_name = explicit_name;
+    } else if (!fallback_name.empty()) {
+      item.display_name = fallback_name;
+    }
     item.mod_id = ExtractJsonStringField(raw, "mod_id");
     item.game_build = ExtractJsonStringField(raw, "game_build");
-    item.vehicle_id = ExtractJsonStringField(raw, "vehicle_id");
+    item.vehicle_id = ToLowerAscii(ExtractJsonStringField(raw, "vehicle_id"));
     item.livery_slot = ExtractJsonStringField(raw, "livery_slot");
+    item.part_id_hex = ExtractJsonStringField(raw, "part_id");
+    item.target_store = ExtractJsonStringField(raw, "target_store");
+    item.mask_hash = InferHexHash16(ExtractJsonStringField(raw, "mask_hash"));
+    item.mask_store = ExtractJsonStringField(raw, "mask_store");
     item.offline_only = ExtractJsonBoolField(raw, "offline_only", false);
     if (item.target_hash.empty()) {
       item.target_hash = InferHexHash16(ExtractJsonStringField(raw, "target_hash"));
@@ -250,6 +517,12 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
         }
       }
     }
+    if (item.target_store.empty() && !item.target_hash.empty()) {
+      item.target_store = InferStorePathFromHash16(item.target_hash);
+    }
+    if (item.mask_store.empty() && !item.mask_hash.empty()) {
+      item.mask_store = InferStorePathFromHash16(item.mask_hash);
+    }
 
     if (!item.offline_only) {
       report.warnings.push_back("Rejected '" + folder_name + "': offline_only must be true");
@@ -269,18 +542,24 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
     }
 
     const std::filesystem::path diff_png = dir_entry.path() / diff_rel;
+    if (std::filesystem::is_regular_file(diff_png, ec)) {
+      item.diffuse_png_path = diff_png;
+    }
     const std::filesystem::path resolved_diff = report.config.prefer_dds ? PreferDdsIfPresent(diff_png) : diff_png;
-    if (!std::filesystem::is_regular_file(resolved_diff, ec)) {
+    if (!std::filesystem::is_regular_file(resolved_diff, ec) && item.diffuse_png_path.empty()) {
       report.warnings.push_back("Rejected '" + folder_name + "': diffuse file missing on disk");
       continue;
     }
 
-    item.diffuse_path = resolved_diff;
-    item.has_dds = (resolved_diff.extension() == ".dds");
+    item.diffuse_path = std::filesystem::is_regular_file(resolved_diff, ec) ? resolved_diff : item.diffuse_png_path;
+    item.has_dds = (item.diffuse_path.extension() == ".dds");
 
     const std::string mask_rel = ExtractJsonStringField(raw, "mask");
     if (!mask_rel.empty()) {
       const std::filesystem::path mask_png = dir_entry.path() / mask_rel;
+      if (std::filesystem::is_regular_file(mask_png, ec)) {
+        item.mask_png_path = mask_png;
+      }
       const std::filesystem::path resolved_mask = report.config.prefer_dds ? PreferDdsIfPresent(mask_png) : mask_png;
       if (std::filesystem::is_regular_file(resolved_mask, ec)) {
         item.mask_path = resolved_mask;

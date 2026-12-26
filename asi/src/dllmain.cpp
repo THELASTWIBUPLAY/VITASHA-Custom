@@ -2,12 +2,18 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -16,25 +22,44 @@
 
 namespace {
 
-// ---- Exact ViceHook 0.12.0+ / 0.19.0+ ABI types (verified from sdk/inc/types.h & main.h) ----
+// ---- Exact ViceHook 0.34.0 ABI types (verified from sdk/inc/types.h & main.h) ----
 #pragma pack(push, 1)
 struct VhEntity {
   uint64_t a = 0;
   uint64_t b = 0;
   bool valid() const { return a != 0 || b != 0; }
 };
+
+struct VhVector3 {
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+  float _w = 0.0f;
+};
+
+struct VhMouse {
+  uint32_t size = sizeof(VhMouse);
+  float x = 0.0f;
+  float y = 0.0f;
+  BOOL inside = FALSE;
+  uint32_t buttons = 0;
+  int32_t wheel = 0;
+};
 #pragma pack(pop)
+
 static_assert(sizeof(VhEntity) == 16, "VhEntity must be 16 bytes");
+static_assert(sizeof(VhVector3) == 16, "VhVector3 must be 16 bytes");
+static_assert(sizeof(VhMouse) == 24, "VhMouse must be 24 bytes");
+
+constexpr uint32_t VH_BLOCK_KEYBOARD = 1;
+constexpr uint32_t VH_BLOCK_PAD_NAV = 2;
+constexpr uint32_t VH_BLOCK_MOUSE = 4;
 
 constexpr int VH_ITEM_ACTION = 0;
-constexpr int VH_ITEM_LINK = 4;
 constexpr int VH_ITEM_INFO = 5;
 
-constexpr int VH_RPFMOD_FAILED = -1;
-constexpr int VH_RPFMOD_QUEUED = 0;
-constexpr int VH_RPFMOD_RUNNING = 1;
-constexpr int VH_RPFMOD_DONE = 2;
-
+using KeyboardHandler = void (*)(DWORD key, WORD repeats, BYTE scanCode, BOOL isExtended,
+                                 BOOL isWithAlt, BOOL wasDownBefore, BOOL isUpNow);
 using VhMenuCallback = void (*)(int page, int item, int value, void* ctx);
 
 struct VhMenuItem {
@@ -53,8 +78,19 @@ struct ViceHookApi {
   using FnScriptUnregister = void (*)(HMODULE);
   using FnScriptWait = void (*)(DWORD);
   using FnUnloadHandlerRegister = void (*)(HMODULE, void (*)());
-  using FnMenuPageAdd = int (*)(HMODULE, const char*);
-  using FnMenuItemAdd = int (*)(int, const VhMenuItem*);
+  using FnKeyboardHandlerRegister = void (*)(KeyboardHandler);
+  using FnKeyboardHandlerUnregister = void (*)(KeyboardHandler);
+  using FnInputOwnerPush = int (*)(HMODULE, const char*, uint32_t);
+  using FnInputOwnerPop = BOOL (*)(int);
+  using FnGetMouseState = BOOL (*)(VhMouse*);
+  using FnDrawRect = void (*)(float, float, float, float, uint32_t);
+  using FnDrawGradient = void (*)(float, float, float, float, uint32_t, uint32_t, int, float, float);
+  using FnDrawLine = void (*)(float, float, float, float, float, uint32_t);
+  using FnDrawText = void (*)(const char*, float, float, float, uint32_t, int);
+  using FnDrawTextFont = void (*)(const char*, float, float, float, uint32_t, int, int);
+  using FnCreateTexture = int (*)(const char*);
+  using FnReleaseTexture = void (*)(int);
+  using FnDrawImage = void (*)(int, float, float, float, float, float);
   using FnShowNotification = void (*)(const char*);
   using FnLogLine = void (*)(const char*);
   using FnNativeInit = void (*)(uint64_t);
@@ -62,19 +98,33 @@ struct ViceHookApi {
   using FnNativeCall = uint64_t* (*)();
   using FnGetVehicleParts = int (*)(VhEntity, uint32_t*, int);
   using FnAddVehiclePart = BOOL (*)(VhEntity, uint32_t);
-  using FnRpfModInstall = int (*)(const char*);
-  using FnRpfModUninstall = int (*)(const char*);
-  using FnRpfModList = int (*)();
-  using FnRpfModJobState = int (*)(int);
-  using FnRpfModJobOutput = int (*)(int, char*, int);
+  using FnRemoveVehiclePart = BOOL (*)(VhEntity, uint32_t);
+  using FnVehicleModFits = int (*)(VhEntity, uint32_t);
+  using FnSpawnVehicle = BOOL (*)(uint64_t, VhVector3, float, VhEntity*);
+  using FnTextureReplace = int (*)(const char*, uint64_t, const char*);
+  using FnTextureSwapRemove = BOOL (*)(int);
+  using FnTextureSwapReads = int (*)(int);
+  using FnMenuPageAdd = int (*)(HMODULE, const char*);
+  using FnMenuItemAdd = int (*)(int, const VhMenuItem*);
 
   HMODULE dll = nullptr;
   FnScriptRegister scriptRegister = nullptr;
   FnScriptUnregister scriptUnregister = nullptr;
   FnScriptWait scriptWait = nullptr;
   FnUnloadHandlerRegister unloadHandlerRegister = nullptr;
-  FnMenuPageAdd menuPageAdd = nullptr;
-  FnMenuItemAdd menuItemAdd = nullptr;
+  FnKeyboardHandlerRegister keyboardHandlerRegister = nullptr;
+  FnKeyboardHandlerUnregister keyboardHandlerUnregister = nullptr;
+  FnInputOwnerPush inputOwnerPush = nullptr;
+  FnInputOwnerPop inputOwnerPop = nullptr;
+  FnGetMouseState getMouseState = nullptr;
+  FnDrawRect drawRect = nullptr;
+  FnDrawGradient drawGradient = nullptr;
+  FnDrawLine drawLine = nullptr;
+  FnDrawText drawText = nullptr;
+  FnDrawTextFont drawTextFont = nullptr;
+  FnCreateTexture createTexture = nullptr;
+  FnReleaseTexture releaseTexture = nullptr;
+  FnDrawImage drawImage = nullptr;
   FnShowNotification showNotification = nullptr;
   FnLogLine logLine = nullptr;
   FnNativeInit nativeInit = nullptr;
@@ -82,11 +132,14 @@ struct ViceHookApi {
   FnNativeCall nativeCall = nullptr;
   FnGetVehicleParts getVehicleParts = nullptr;
   FnAddVehiclePart addVehiclePart = nullptr;
-  FnRpfModInstall rpfModInstall = nullptr;
-  FnRpfModUninstall rpfModUninstall = nullptr;
-  FnRpfModList rpfModList = nullptr;
-  FnRpfModJobState rpfModJobState = nullptr;
-  FnRpfModJobOutput rpfModJobOutput = nullptr;
+  FnRemoveVehiclePart removeVehiclePart = nullptr;
+  FnVehicleModFits vehicleModFits = nullptr;
+  FnSpawnVehicle spawnVehicle = nullptr;
+  FnTextureReplace textureReplace = nullptr;
+  FnTextureSwapRemove textureSwapRemove = nullptr;
+  FnTextureSwapReads textureSwapReads = nullptr;
+  FnMenuPageAdd menuPageAdd = nullptr;
+  FnMenuItemAdd menuItemAdd = nullptr;
 
   bool Bind() {
     dll = GetModuleHandleW(L"ViceHook.dll");
@@ -96,8 +149,19 @@ struct ViceHookApi {
     scriptUnregister = reinterpret_cast<FnScriptUnregister>(gp("scriptUnregister"));
     scriptWait = reinterpret_cast<FnScriptWait>(gp("scriptWait"));
     unloadHandlerRegister = reinterpret_cast<FnUnloadHandlerRegister>(gp("unloadHandlerRegister"));
-    menuPageAdd = reinterpret_cast<FnMenuPageAdd>(gp("menuPageAdd"));
-    menuItemAdd = reinterpret_cast<FnMenuItemAdd>(gp("menuItemAdd"));
+    keyboardHandlerRegister = reinterpret_cast<FnKeyboardHandlerRegister>(gp("keyboardHandlerRegister"));
+    keyboardHandlerUnregister = reinterpret_cast<FnKeyboardHandlerUnregister>(gp("keyboardHandlerUnregister"));
+    inputOwnerPush = reinterpret_cast<FnInputOwnerPush>(gp("inputOwnerPush"));
+    inputOwnerPop = reinterpret_cast<FnInputOwnerPop>(gp("inputOwnerPop"));
+    getMouseState = reinterpret_cast<FnGetMouseState>(gp("getMouseState"));
+    drawRect = reinterpret_cast<FnDrawRect>(gp("drawRect"));
+    drawGradient = reinterpret_cast<FnDrawGradient>(gp("drawGradient"));
+    drawLine = reinterpret_cast<FnDrawLine>(gp("drawLine"));
+    drawText = reinterpret_cast<FnDrawText>(gp("drawText"));
+    drawTextFont = reinterpret_cast<FnDrawTextFont>(gp("drawTextFont"));
+    createTexture = reinterpret_cast<FnCreateTexture>(gp("createTexture"));
+    releaseTexture = reinterpret_cast<FnReleaseTexture>(gp("releaseTexture"));
+    drawImage = reinterpret_cast<FnDrawImage>(gp("drawImage"));
     showNotification = reinterpret_cast<FnShowNotification>(gp("showNotification"));
     logLine = reinterpret_cast<FnLogLine>(gp("logLine"));
     nativeInit = reinterpret_cast<FnNativeInit>(gp("nativeInit"));
@@ -105,22 +169,60 @@ struct ViceHookApi {
     nativeCall = reinterpret_cast<FnNativeCall>(gp("nativeCall"));
     getVehicleParts = reinterpret_cast<FnGetVehicleParts>(gp("getVehicleParts"));
     addVehiclePart = reinterpret_cast<FnAddVehiclePart>(gp("addVehiclePart"));
-    rpfModInstall = reinterpret_cast<FnRpfModInstall>(gp("rpfModInstall"));
-    rpfModUninstall = reinterpret_cast<FnRpfModUninstall>(gp("rpfModUninstall"));
-    rpfModList = reinterpret_cast<FnRpfModList>(gp("rpfModList"));
-    rpfModJobState = reinterpret_cast<FnRpfModJobState>(gp("rpfModJobState"));
-    rpfModJobOutput = reinterpret_cast<FnRpfModJobOutput>(gp("rpfModJobOutput"));
-    return scriptRegister && scriptWait && menuPageAdd && menuItemAdd;
+    removeVehiclePart = reinterpret_cast<FnRemoveVehiclePart>(gp("removeVehiclePart"));
+    vehicleModFits = reinterpret_cast<FnVehicleModFits>(gp("vehicleModFits"));
+    spawnVehicle = reinterpret_cast<FnSpawnVehicle>(gp("spawnVehicle"));
+    textureReplace = reinterpret_cast<FnTextureReplace>(gp("textureReplace"));
+    textureSwapRemove = reinterpret_cast<FnTextureSwapRemove>(gp("textureSwapRemove"));
+    textureSwapReads = reinterpret_cast<FnTextureSwapReads>(gp("textureSwapReads"));
+    menuPageAdd = reinterpret_cast<FnMenuPageAdd>(gp("menuPageAdd"));
+    menuItemAdd = reinterpret_cast<FnMenuItemAdd>(gp("menuItemAdd"));
+    return scriptRegister && scriptWait;
   }
 };
 
-struct ActiveRpfJob {
-  int job_id = -1;
-  std::string label;
-  bool is_list = false;
-  bool silent_notify = false;
-  std::string chained_install_dir;
-  std::string chained_install_label;
+struct SwapKey {
+  std::string store;
+  uint64_t key64 = 0;
+  bool operator<(const SwapKey& o) const {
+    if (store != o.store) return store < o.store;
+    return key64 < o.key64;
+  }
+};
+
+struct SwapJobRequest {
+  std::size_t pkg_index = 0;
+  std::string display_name;
+  std::string vehicle_id;
+  std::string donor_label;
+  uint32_t part_id = 0;
+  std::string store_path;
+  uint64_t diff_key64 = 0;
+  std::string diff_png_utf8;
+  std::string mask_store_path;
+  uint64_t mask_key64 = 0;
+  std::string mask_png_utf8;
+  VhEntity vehicle;
+  bool respawn_refresh = false;
+  bool is_revert = false;
+};
+
+struct SwapJobResult {
+  SwapJobRequest req;
+  int diff_swap_id = 0;
+  int mask_swap_id = 0;
+  bool ok = false;
+  std::string message;
+};
+
+struct ActivePackageBinding {
+  std::size_t pkg_index = 0;
+  uint32_t part_id = 0;
+  int diff_swap_id = 0;
+  int mask_swap_id = 0;
+  std::string store_path;
+  uint64_t diff_key64 = 0;
+  std::string donor_label;
 };
 
 HMODULE g_module = nullptr;
@@ -130,15 +232,60 @@ std::thread g_fallback_worker;
 
 std::filesystem::path g_runner_root;
 vitasha::ScanReport g_report;
-std::vector<std::unique_ptr<std::string>> g_menu_strings;
-std::vector<std::size_t> g_pkg_indices;
-std::mutex g_job_mutex;
-std::vector<ActiveRpfJob> g_active_jobs;
-std::vector<std::string> g_installed_vitasha_mods;
+int g_toggle_vk = 0x76;  // VK_F7
 
-const char* KeepStr(std::string s) {
-  g_menu_strings.push_back(std::make_unique<std::string>(std::move(s)));
-  return g_menu_strings.back()->c_str();
+// Overlay & selection state (mutated on script thread)
+bool g_drawer_open = false;
+int g_input_owner_id = 0;
+int g_selected_idx = 0;
+int g_scroll_offset = 0;
+std::vector<int> g_thumb_textures;
+std::string g_status_banner = "Select a livery and press Enter (Apply Live) or R (Respawn Copy).";
+bool g_status_error = false;
+uint32_t g_last_applied_part = 0;
+uint32_t g_last_mouse_buttons = 0;
+int32_t g_last_mouse_wheel = 0;
+bool g_has_mouse_wheel_init = false;
+ActivePackageBinding g_active_binding;
+bool g_has_active_binding = false;
+
+// Optional ViceMenu backing storage if enabled by config
+std::vector<std::unique_ptr<std::string>> g_menu_strings;
+
+// Background swap worker thread (required because textureReplace blocks ~1-2s running vicerpf encode)
+std::mutex g_worker_mutex;
+std::condition_variable g_worker_cv;
+bool g_worker_stop = false;
+bool g_worker_busy = false;
+std::deque<SwapJobRequest> g_pending_requests;
+std::deque<SwapJobResult> g_completed_results;
+std::map<SwapKey, int> g_swap_by_key;
+std::thread g_swap_worker;
+
+// Key transitions from KeyboardHandler queued to script tick for clean thread handling
+std::mutex g_key_mutex;
+std::deque<DWORD> g_pressed_keys;
+
+void LogLine(const std::string& msg) {
+  if (!g_report.vitasha_root.empty()) {
+    vitasha::AppendLogLine(g_report.vitasha_root, "[VITASHA.asi] " + msg);
+  }
+  if (g_vh.logLine) {
+    std::string full = "[VITASHA] " + msg;
+    g_vh.logLine(full.c_str());
+  }
+}
+
+void NotifyAndLog(const std::string& msg) {
+  LogLine(msg);
+  if (g_vh.showNotification) {
+    g_vh.showNotification(msg.c_str());
+  }
+}
+
+void SetDrawerStatus(const std::string& msg, bool is_error) {
+  g_status_banner = msg;
+  g_status_error = is_error;
 }
 
 std::filesystem::path GetModuleParentDirectory(HMODULE module_handle) {
@@ -158,333 +305,807 @@ std::filesystem::path ResolveRunnerRoot(HMODULE module_handle) {
   return plugin_dir;
 }
 
-void NotifyAndLog(const std::string& msg) {
-  if (!g_report.vitasha_root.empty()) {
-    vitasha::AppendLogLine(g_report.vitasha_root, "[VITASHA.asi] " + msg);
-  }
-  if (g_vh.logLine) {
-    std::string line = "[VITASHA] " + msg;
-    g_vh.logLine(line.c_str());
-  }
-  if (g_vh.showNotification) {
-    g_vh.showNotification(msg.c_str());
-  }
-}
-
-void AddMenuItem(int page, int kind, const std::string& label, VhMenuCallback cb = nullptr,
-                 void* ctx = nullptr, int link = 0) {
-  if (page <= 0 || !g_vh.menuItemAdd) return;
-  VhMenuItem item{};
-  item.size = sizeof(VhMenuItem);
-  item.kind = kind;
-  item.label = KeepStr(label);
-  item.options = nullptr;
-  item.link = link;
-  item.callback = cb;
-  item.ctx = ctx;
-  g_vh.menuItemAdd(page, &item);
+// ---- Verified GTA VI 1.0.2.1 native wrappers ----
+VhEntity GetPlayerPed() {
+  VhEntity none{};
+  if (!g_vh.nativeInit || !g_vh.nativeCall) return none;
+  g_vh.nativeInit(0x6471F11FF69D8A77ull);  // PLAYER::PLAYER_PED_ID
+  uint64_t* ret = g_vh.nativeCall();
+  if (!ret) return none;
+  VhEntity ped{};
+  std::memcpy(&ped, ret, sizeof(VhEntity));
+  return ped;
 }
 
 VhEntity GetCurrentPlayerVehicle() {
   VhEntity none{};
-  if (!g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return none;
-  // PLAYER::PLAYER_PED_ID() = 0x6471F11FF69D8A77
-  g_vh.nativeInit(0x6471F11FF69D8A77ull);
-  uint64_t* ped_ret = g_vh.nativeCall();
-  if (!ped_ret) return none;
-  VhEntity ped{};
-  std::memcpy(&ped, ped_ret, sizeof(VhEntity));
-  if (!ped.valid()) return none;
-
-  // PED::GET_VEHICLE_PED_IS_USING(Entity ped, BOOL considerEntering) = 0xE5D157829F6B52FE
-  g_vh.nativeInit(0xE5D157829F6B52FEull);
+  const VhEntity ped = GetPlayerPed();
+  if (!ped.valid() || !g_vh.nativePush64) return none;
+  g_vh.nativeInit(0xE5D157829F6B52FEull);  // PED::GET_VEHICLE_PED_IS_USING
   g_vh.nativePush64(ped.a);
   g_vh.nativePush64(ped.b);
   g_vh.nativePush64(0);
-  uint64_t* veh_ret = g_vh.nativeCall();
-  if (!veh_ret) return none;
+  uint64_t* ret = g_vh.nativeCall();
+  if (!ret) return none;
   VhEntity veh{};
-  std::memcpy(&veh, veh_ret, sizeof(VhEntity));
+  std::memcpy(&veh, ret, sizeof(VhEntity));
   return veh;
 }
 
-void QueueRpfJob(int job_id, const std::string& label, bool is_list = false, bool silent_notify = false,
-                 std::string chained_install_dir = {}, std::string chained_install_label = {}) {
-  if (job_id < 0) {
-    NotifyAndLog(label + ": failed to start ViceHook job");
-    return;
-  }
-  {
-    std::lock_guard<std::mutex> lock(g_job_mutex);
-    g_active_jobs.push_back(
-        {job_id, label, is_list, silent_notify, std::move(chained_install_dir), std::move(chained_install_label)});
-  }
-  if (!silent_notify) {
-    NotifyAndLog(label + ": started (job #" + std::to_string(job_id) + ")...");
-  }
+uint64_t GetEntityModelKey64(VhEntity ent) {
+  if (!ent.valid() || !g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return 0;
+  g_vh.nativeInit(0x6DEF2C9A2589560Cull);  // ENTITY::GET_ENTITY_MODEL
+  g_vh.nativePush64(ent.a);
+  g_vh.nativePush64(ent.b);
+  uint64_t* ret = g_vh.nativeCall();
+  return ret ? ret[0] : 0;
 }
 
-std::string FindConflictingInstalledMod(const vitasha::DecalPackageEntry& entry) {
-  if (!g_report.config.auto_uninstall_conflicts) return {};
-  std::lock_guard<std::mutex> lock(g_job_mutex);
-  const std::string& self_mod = entry.vicerpf_mod_name;
-  for (const auto& installed : g_installed_vitasha_mods) {
-    if (installed == self_mod) continue;
-    if (!entry.target_hash.empty()) {
-      const std::string short_hash = entry.target_hash.substr(0, 8);
-      if (installed.find(entry.target_hash) != std::string::npos ||
-          installed.find(short_hash) != std::string::npos) {
-        return installed;
-      }
+VhVector3 GetEntityCoords(VhEntity ent) {
+  VhVector3 out{};
+  if (!ent.valid() || !g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return out;
+  g_vh.nativeInit(0x6C660BB25792A0F9ull);  // ENTITY::GET_ENTITY_COORDS
+  g_vh.nativePush64(ent.a);
+  g_vh.nativePush64(ent.b);
+  g_vh.nativePush64(1);
+  uint64_t* ret = g_vh.nativeCall();
+  if (ret) std::memcpy(&out, ret, sizeof(VhVector3));
+  return out;
+}
+
+float GetEntityHeading(VhEntity ent) {
+  if (!ent.valid() || !g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return 0.0f;
+  g_vh.nativeInit(0x91D0AAF83DCF226Aull);  // ENTITY::GET_ENTITY_HEADING
+  g_vh.nativePush64(ent.a);
+  g_vh.nativePush64(ent.b);
+  uint64_t* ret = g_vh.nativeCall();
+  float h = 0.0f;
+  if (ret) std::memcpy(&h, ret, sizeof(float));
+  return h;
+}
+
+void SetPedIntoVehicle(VhEntity ped, VhEntity veh, int seat_idx = -1) {
+  if (!ped.valid() || !veh.valid() || !g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return;
+  g_vh.nativeInit(0x61E3F9C208A4F29Dull);  // PED::SET_PED_INTO_VEHICLE
+  g_vh.nativePush64(ped.a);
+  g_vh.nativePush64(ped.b);
+  g_vh.nativePush64(veh.a);
+  g_vh.nativePush64(veh.b);
+  g_vh.nativePush64(static_cast<uint64_t>(static_cast<int64_t>(seat_idx)));
+  g_vh.nativeCall();
+}
+
+void SetVehicleAsNoLongerNeeded(VhEntity veh) {
+  if (!veh.valid() || !g_vh.nativeInit || !g_vh.nativePush64 || !g_vh.nativeCall) return;
+  g_vh.nativeInit(0xBE729DC69D64058Bull);  // ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED(&veh)
+  g_vh.nativePush64(reinterpret_cast<uint64_t>(&veh));
+  g_vh.nativeCall();
+}
+
+// ---- Texture thumbnail lifecycle ----
+void ReleaseThumbnails() {
+  if (g_vh.releaseTexture) {
+    for (int tex : g_thumb_textures) {
+      if (tex >= 0) g_vh.releaseTexture(tex);
     }
   }
-  return {};
+  g_thumb_textures.clear();
 }
 
-void OnInstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
-  const std::size_t idx = *reinterpret_cast<const std::size_t*>(ctx);
+void EnsureThumbnailLoaded(std::size_t idx) {
   if (idx >= g_report.valid_entries.size()) return;
-  const auto& entry = g_report.valid_entries[idx];
-  if (!g_vh.rpfModInstall) {
-    NotifyAndLog("rpfModInstall export unavailable on this ViceHook build");
-    return;
+  if (g_thumb_textures.size() != g_report.valid_entries.size()) {
+    g_thumb_textures.assign(g_report.valid_entries.size(), -1);
   }
-  if (!entry.has_vicerpf_mod) {
-    NotifyAndLog("'" + entry.folder_name + "' needs vicerpf-mod.json + data/ to install via RPF");
-    return;
-  }
-
-  const std::string path_utf8 = entry.package_dir.u8string();
-  const std::string install_label = "Install '" + entry.folder_name + "'";
-  const std::string conflict = FindConflictingInstalledMod(entry);
-  if (!conflict.empty() && g_vh.rpfModUninstall) {
-    const int uninstall_job = g_vh.rpfModUninstall(conflict.c_str());
-    QueueRpfJob(uninstall_job, "Uninstall conflict '" + conflict + "'", false, false, path_utf8, install_label);
-    return;
-  }
-
-  const int job = g_vh.rpfModInstall(path_utf8.c_str());
-  QueueRpfJob(job, install_label);
+  if (g_thumb_textures[idx] >= 0 || !g_vh.createTexture) return;
+  const auto& png_path = g_report.valid_entries[idx].diffuse_png_path;
+  if (png_path.empty()) return;
+  g_thumb_textures[idx] = g_vh.createTexture(png_path.u8string().c_str());
 }
 
-void OnUninstallPackage(int /*page*/, int /*item*/, int /*value*/, void* ctx) {
-  const std::size_t idx = *reinterpret_cast<const std::size_t*>(ctx);
-  if (idx >= g_report.valid_entries.size()) return;
-  const auto& entry = g_report.valid_entries[idx];
-  if (!g_vh.rpfModUninstall) {
-    NotifyAndLog("rpfModUninstall export unavailable");
-    return;
-  }
-  const std::string& mod_name = entry.vicerpf_mod_name.empty() ? entry.folder_name : entry.vicerpf_mod_name;
-  const int job = g_vh.rpfModUninstall(mod_name.c_str());
-  QueueRpfJob(job, "Uninstall '" + mod_name + "'");
-}
-
-void OnUninstallAllVitasha(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
-  if (!g_vh.rpfModUninstall) {
-    NotifyAndLog("rpfModUninstall export unavailable");
-    return;
-  }
-  std::vector<std::string> targets;
-  {
-    std::lock_guard<std::mutex> lock(g_job_mutex);
-    targets = g_installed_vitasha_mods;
-  }
-  if (targets.empty()) {
-    NotifyAndLog("No active vitasha-* RPF mods cached yet; run List Installed RPF Mods first.");
-    return;
-  }
-  for (const auto& mod_name : targets) {
-    const int job = g_vh.rpfModUninstall(mod_name.c_str());
-    QueueRpfJob(job, "Uninstall '" + mod_name + "'");
-  }
-}
-
-void OnRescanPackages(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
-  const vitasha::ScanReport scanned = vitasha::ScanVitashaPackages(g_runner_root);
-  vitasha::AppendLogLine(scanned.vitasha_root,
-                         "[VITASHA.asi] Manual rescan: " + std::to_string(scanned.valid_entries.size()) +
-                             " valid packages (" + std::to_string(scanned.warnings.size()) + " warnings).");
-  for (const auto& entry : scanned.valid_entries) {
-    vitasha::AppendLogLine(scanned.vitasha_root,
-                           "  - " + entry.folder_name + " [" + entry.vehicle_id +
-                               (entry.target_hash.empty() ? "" : (" #" + entry.target_hash)) + "]");
-  }
-  if (g_vh.rpfModList) {
-    QueueRpfJob(g_vh.rpfModList(), "Refresh RPF Mod Registry", true, true);
-  }
-  NotifyAndLog("Rescanned VITASHA/: " + std::to_string(scanned.valid_entries.size()) +
-               " packages (restart/reload plugin if new folders added).");
-}
-
-void OnInspectVehicleParts(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
-  if (!g_vh.getVehicleParts) {
-    NotifyAndLog("getVehicleParts export unavailable");
-    return;
-  }
-  const VhEntity veh = GetCurrentPlayerVehicle();
-  if (!veh.valid()) {
-    NotifyAndLog("Get inside a vehicle first to inspect its parts");
-    return;
-  }
-  uint32_t parts[128] = {};
-  const int count = g_vh.getVehicleParts(veh, parts, 128);
-  if (count < 0) {
-    NotifyAndLog("getVehicleParts failed (see ViceHook.log)");
-    return;
-  }
-  std::string line = "Active vehicle parts (" + std::to_string(count) + "):";
-  const int shown = count < 128 ? count : 128;
-  for (int i = 0; i < shown; i++) {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), " %08X", parts[i]);
-    line += buf;
-  }
-  vitasha::AppendLogLine(g_report.vitasha_root, "[VITASHA.asi] " + line);
-  if (g_vh.logLine) g_vh.logLine(("[VITASHA] " + line).c_str());
-  if (g_vh.showNotification) {
-    std::string toast = "VITASHA: Logged " + std::to_string(count) + " vehicle parts to vitasha.log";
-    g_vh.showNotification(toast.c_str());
-  }
-}
-
-void OnListRpfMods(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
-  if (!g_vh.rpfModList) {
-    NotifyAndLog("rpfModList export unavailable");
-    return;
-  }
-  const int job = g_vh.rpfModList();
-  QueueRpfJob(job, "List installed RPF mods", true);
-}
-
-void BuildVitashaMenu() {
-  g_menu_strings.clear();
-  g_pkg_indices.clear();
-
-  const int root_page = g_vh.menuPageAdd(g_module, "VITASHA Livery Studio");
-  if (root_page <= 0) {
-    vitasha::AppendLogLine(g_report.vitasha_root, "[WARN] menuPageAdd returned <= 0");
-    return;
-  }
-
-  AddMenuItem(root_page, VH_ITEM_INFO, "Folder: VITASHA/ | Build " + g_report.config.expected_game_build);
-  AddMenuItem(root_page, VH_ITEM_INFO, "Discovered packages: " + std::to_string(g_report.valid_entries.size()));
-
-  g_pkg_indices.resize(g_report.valid_entries.size());
-  for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
-    g_pkg_indices[i] = i;
-    const auto& entry = g_report.valid_entries[i];
-    const std::string sub_title = "VITASHA: " + entry.folder_name;
-    const int sub_page = g_vh.menuPageAdd(g_module, KeepStr(sub_title));
-    if (sub_page > 0) {
-      AddMenuItem(sub_page, VH_ITEM_INFO, "Vehicle: " + entry.vehicle_id + " | Slot: " + entry.livery_slot);
-      if (!entry.target_hash.empty()) {
-        AddMenuItem(sub_page, VH_ITEM_INFO, "Target Hash: " + entry.target_hash);
-      }
-      AddMenuItem(sub_page, VH_ITEM_INFO,
-                  entry.has_vicerpf_mod ? ("RPF Package: " + entry.vicerpf_mod_name)
-                                        : "Mode: Studio Decal (needs vicerpf-mod.json + data/)");
-      if (!entry.diffuse_path.empty()) {
-        AddMenuItem(sub_page, VH_ITEM_INFO, "Texture: " + entry.diffuse_path.filename().string());
-      }
-      AddMenuItem(sub_page, VH_ITEM_ACTION,
-                  g_report.config.auto_uninstall_conflicts ? "Activate Livery (Auto-Switch)" : "Install / Activate Livery",
-                  OnInstallPackage, &g_pkg_indices[i]);
-      if (entry.has_vicerpf_mod) {
-        AddMenuItem(sub_page, VH_ITEM_ACTION, "Uninstall Livery", OnUninstallPackage, &g_pkg_indices[i]);
-      }
-      AddMenuItem(root_page, VH_ITEM_LINK, entry.folder_name + " (" + entry.vehicle_id + ")", nullptr, nullptr, sub_page);
-    }
-  }
-
+void RescanPackages() {
+  ReleaseThumbnails();
+  g_report = vitasha::ScanVitashaPackages(g_runner_root);
+  g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
+  g_thumb_textures.assign(g_report.valid_entries.size(), -1);
   if (g_report.valid_entries.empty()) {
-    AddMenuItem(root_page, VH_ITEM_INFO, "Drop packages into VITASHA/<Name>/");
+    g_selected_idx = 0;
+    g_scroll_offset = 0;
+  } else {
+    g_selected_idx = std::clamp(g_selected_idx, 0, static_cast<int>(g_report.valid_entries.size()) - 1);
+    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
   }
-
-  AddMenuItem(root_page, VH_ITEM_ACTION, "Rescan VITASHA/ & Refresh Mods (Log)", OnRescanPackages);
-  AddMenuItem(root_page, VH_ITEM_ACTION, "Inspect Current Vehicle Parts (Log)", OnInspectVehicleParts);
-  AddMenuItem(root_page, VH_ITEM_ACTION, "List Installed RPF Mods (Log)", OnListRpfMods);
-  AddMenuItem(root_page, VH_ITEM_ACTION, "Uninstall All Active VITASHA Mods", OnUninstallAllVitasha);
+  SetDrawerStatus("Scanned " + std::to_string(g_report.valid_entries.size()) + " external packages in VITASHA/", false);
+  LogLine("Rescanned VITASHA/: " + std::to_string(g_report.valid_entries.size()) + " packages.");
 }
 
-void PollActiveRpfJobs() {
-  if (!g_vh.rpfModJobState || !g_vh.rpfModJobOutput) return;
-  std::vector<ActiveRpfJob> pending;
+// ---- Vehicle part helpers ----
+bool IsKnownLiveryPart(uint32_t part_id, const std::string& vid) {
+  if (part_id == g_last_applied_part && part_id != 0) return true;
+  for (const auto& v : {vid, std::string("elegy"), std::string("sultan")}) {
+    const auto known = vitasha::GetKnownVehicleLiveryPartIds(v);
+    if (std::find(known.begin(), known.end(), part_id) != known.end()) return true;
+  }
+  return false;
+}
+
+void StripExistingLiveryParts(VhEntity car, const std::string& vid) {
+  if (!car.valid() || !g_vh.getVehicleParts || !g_vh.removeVehiclePart) return;
+  uint32_t parts[128] = {};
+  const int count = g_vh.getVehicleParts(car, parts, 128);
+  const int limit = std::min(count, 128);
+  for (int i = 0; i < limit; i++) {
+    if (parts[i] != 0 && IsKnownLiveryPart(parts[i], vid)) {
+      g_vh.removeVehiclePart(car, parts[i]);
+    }
+  }
+  if (g_last_applied_part != 0) {
+    g_vh.removeVehiclePart(car, g_last_applied_part);
+  }
+}
+
+bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, SwapJobRequest* out,
+                       std::string* err_out) {
+  if (pkg_idx >= g_report.valid_entries.size() || !out) return false;
+  const auto& entry = g_report.valid_entries[pkg_idx];
+  if (entry.diffuse_png_path.empty()) {
+    if (err_out) *err_out = "Package has no .png diffuse texture for textureReplace.";
+    return false;
+  }
+
+  std::string eff_vid = entry.vehicle_id;
+  if (car.valid()) {
+    const std::string active_vid = vitasha::IdentifyVehicleIdByModelKey(GetEntityModelKey64(car));
+    if (!active_vid.empty() && (eff_vid.empty() || eff_vid == "custom")) {
+      eff_vid = active_vid;
+    }
+  }
+
+  uint32_t part_id = 0;
+  std::string target_hash;
+  std::string target_store;
+  std::string mask_hash;
+  std::string mask_store;
+  std::string donor_label = entry.livery_slot;
+
+  const auto donors = vitasha::GetNonAnimeDonorSlots(eff_vid);
+  const bool has_explicit = !entry.part_id_hex.empty() && vitasha::ParseHexUInt32(entry.part_id_hex, &part_id) &&
+                            part_id != 0 && !entry.target_hash.empty();
+  if (has_explicit) {
+    target_hash = entry.target_hash;
+    target_store = entry.target_store.empty() ? vitasha::InferStorePathFromHash16(target_hash) : entry.target_store;
+    mask_hash = entry.mask_hash;
+    mask_store = entry.mask_store;
+    if (donor_label.empty()) donor_label = entry.part_id_hex;
+  } else if (!donors.empty()) {
+    // Auto-pick unused non-anime donor slot (ping-pong rotation when vehicle has >=2 slots like sultan)
+    std::size_t pick = 0;
+    if (donors.size() > 1 && g_has_active_binding && g_active_binding.part_id == donors[0].part_id) {
+      pick = 1;
+    }
+    const auto& d = donors[pick];
+    part_id = d.part_id;
+    target_hash = d.target_hash;
+    target_store = d.target_store;
+    mask_hash = d.mask_hash;
+    mask_store = d.mask_store;
+    donor_label = d.donor_name;
+  } else {
+    if (err_out) *err_out = "No non-anime donor mapping for vehicle '" + eff_vid + "' (set part_id + target_hash).";
+    return false;
+  }
+
+  uint64_t diff_key64 = 0;
+  if (!vitasha::ParseHexUInt64(target_hash, &diff_key64) || diff_key64 == 0) {
+    if (err_out) *err_out = "Invalid 16-hex target_hash: " + target_hash;
+    return false;
+  }
+
+  uint64_t mask_key64 = 0;
+  if (!mask_hash.empty() && !entry.mask_png_path.empty()) {
+    vitasha::ParseHexUInt64(mask_hash, &mask_key64);
+  }
+
+  out->pkg_index = pkg_idx;
+  out->display_name = entry.display_name;
+  out->vehicle_id = eff_vid;
+  out->donor_label = donor_label;
+  out->part_id = part_id;
+  out->store_path = target_store;
+  out->diff_key64 = diff_key64;
+  out->diff_png_utf8 = entry.diffuse_png_path.u8string();
+  out->mask_store_path = mask_store.empty() && !mask_hash.empty() ? vitasha::InferStorePathFromHash16(mask_hash) : mask_store;
+  out->mask_key64 = mask_key64;
+  out->mask_png_utf8 = mask_key64 != 0 ? entry.mask_png_path.u8string() : std::string();
+  out->vehicle = car;
+  out->respawn_refresh = respawn_refresh;
+  out->is_revert = false;
+  return true;
+}
+
+void EnqueueSwapJob(SwapJobRequest req) {
   {
-    std::lock_guard<std::mutex> lock(g_job_mutex);
-    if (g_active_jobs.empty()) return;
-    pending.swap(g_active_jobs);
+    std::lock_guard<std::mutex> lk(g_worker_mutex);
+    g_pending_requests.push_back(std::move(req));
+    g_worker_busy = true;
   }
+  g_worker_cv.notify_one();
+}
 
-  std::vector<ActiveRpfJob> still_running;
-  bool should_refresh_registry = false;
-  for (const auto& job : pending) {
-    const int st = g_vh.rpfModJobState(job.job_id);
-    if (st == VH_RPFMOD_QUEUED || st == VH_RPFMOD_RUNNING) {
-      still_running.push_back(job);
-      continue;
+void SwapWorkerLoop() {
+  for (;;) {
+    SwapJobRequest req;
+    {
+      std::unique_lock<std::mutex> lk(g_worker_mutex);
+      g_worker_cv.wait(lk, [] { return g_worker_stop || !g_pending_requests.empty(); });
+      if (g_worker_stop && g_pending_requests.empty()) return;
+      req = std::move(g_pending_requests.front());
+      g_pending_requests.pop_front();
     }
-    char out_buf[4096] = {};
-    g_vh.rpfModJobOutput(job.job_id, out_buf, sizeof(out_buf));
-    vitasha::AppendLogLine(g_report.vitasha_root,
-                           "[VITASHA.asi] Job '" + job.label + "' finished (state=" + std::to_string(st) + "):\n" +
-                               std::string(out_buf));
-    if (st == VH_RPFMOD_DONE) {
-      if (job.is_list) {
-        std::vector<std::string> found = vitasha::ParseInstalledVitashaModNames(out_buf);
-        {
-          std::lock_guard<std::mutex> lock(g_job_mutex);
-          g_installed_vitasha_mods = found;
+
+    SwapJobResult res;
+    res.req = req;
+    if (req.is_revert) {
+      if (g_vh.textureSwapRemove) {
+        for (const auto& kv : g_swap_by_key) {
+          if (kv.second > 0) g_vh.textureSwapRemove(kv.second);
         }
-        vitasha::AppendLogLine(g_report.vitasha_root,
-                               "[VITASHA.asi] Cached active vitasha-* RPF mods: " + std::to_string(found.size()));
-        if (!job.silent_notify) {
-          NotifyAndLog(job.label + " complete (" + std::to_string(found.size()) + " vitasha-* active)");
-        }
-      } else if (!job.chained_install_dir.empty() && g_vh.rpfModInstall) {
-        const int next_job = g_vh.rpfModInstall(job.chained_install_dir.c_str());
-        QueueRpfJob(next_job, job.chained_install_label);
-      } else {
-        should_refresh_registry = true;
-        NotifyAndLog(job.label + " done! Restart game to load updated RPF.");
+        g_swap_by_key.clear();
       }
+      res.ok = true;
+      res.message = "Reverted active RAM texture swaps.";
+    } else if (!g_vh.textureReplace) {
+      res.ok = false;
+      res.message = "textureReplace export unavailable (needs ViceHook >= 0.25.0).";
     } else {
-      NotifyAndLog(job.label + " failed (see VITASHA/vitasha.log)");
+      const SwapKey diff_sk{req.store_path, req.diff_key64};
+      auto prev_it = g_swap_by_key.find(diff_sk);
+      if (prev_it != g_swap_by_key.end() && prev_it->second > 0 && g_vh.textureSwapRemove) {
+        g_vh.textureSwapRemove(prev_it->second);
+        g_swap_by_key.erase(prev_it);
+      }
+
+      const int swap_id = g_vh.textureReplace(req.store_path.c_str(), req.diff_key64, req.diff_png_utf8.c_str());
+      res.diff_swap_id = swap_id;
+      if (swap_id <= 0) {
+        res.ok = false;
+        res.message = "textureReplace returned 0 for " + req.store_path + " (check PNG 2048x2048 & ViceHook.log).";
+      } else {
+        g_swap_by_key[diff_sk] = swap_id;
+        if (req.mask_key64 != 0 && !req.mask_png_utf8.empty()) {
+          const SwapKey mask_sk{req.mask_store_path, req.mask_key64};
+          auto prev_m = g_swap_by_key.find(mask_sk);
+          if (prev_m != g_swap_by_key.end() && prev_m->second > 0 && g_vh.textureSwapRemove) {
+            g_vh.textureSwapRemove(prev_m->second);
+            g_swap_by_key.erase(prev_m);
+          }
+          res.mask_swap_id =
+              g_vh.textureReplace(req.mask_store_path.c_str(), req.mask_key64, req.mask_png_utf8.c_str());
+          if (res.mask_swap_id > 0) g_swap_by_key[mask_sk] = res.mask_swap_id;
+        }
+        res.ok = true;
+        res.message = "Loaded in RAM (#" + std::to_string(swap_id) + ") -> " + req.donor_label;
+      }
+    }
+
+    {
+      std::lock_guard<std::mutex> lk(g_worker_mutex);
+      g_completed_results.push_back(std::move(res));
+      g_worker_busy = !g_pending_requests.empty();
+    }
+  }
+}
+
+void ApplyResultOnScriptThread(const SwapJobResult& res) {
+  if (res.req.is_revert) {
+    const VhEntity car = GetCurrentPlayerVehicle();
+    if (car.valid()) StripExistingLiveryParts(car, res.req.vehicle_id);
+    g_has_active_binding = false;
+    g_last_applied_part = 0;
+    SetDrawerStatus(res.message, false);
+    NotifyAndLog(res.message);
+    return;
+  }
+
+  if (!res.ok) {
+    SetDrawerStatus(res.message, true);
+    NotifyAndLog(res.message);
+    return;
+  }
+
+  g_active_binding = ActivePackageBinding{
+      res.req.pkg_index, res.req.part_id, res.diff_swap_id, res.mask_swap_id,
+      res.req.store_path, res.req.diff_key64, res.req.donor_label,
+  };
+  g_has_active_binding = true;
+
+  VhEntity car = GetCurrentPlayerVehicle();
+  if (!car.valid()) car = res.req.vehicle;
+  if (!car.valid()) {
+    SetDrawerStatus("Texture loaded in RAM; enter " + res.req.vehicle_id + " and press Apply!", false);
+    NotifyAndLog(res.req.display_name + ": ready in RAM (get in car & press Enter)");
+    return;
+  }
+
+  if (res.req.respawn_refresh && g_vh.spawnVehicle && g_vh.getVehicleParts && g_vh.addVehiclePart) {
+    const uint64_t model_key = GetEntityModelKey64(car);
+    const VhVector3 cur_pos = GetEntityCoords(car);
+    const float heading = GetEntityHeading(car);
+    uint32_t saved_parts[128] = {};
+    int saved_count = g_vh.getVehicleParts(car, saved_parts, 128);
+    if (saved_count > 128) saved_count = 128;
+
+    const float rad = heading * (3.14159265f / 180.0f);
+    VhVector3 spawn_pos = cur_pos;
+    spawn_pos.x += std::cos(rad) * 3.8f;
+    spawn_pos.y += std::sin(rad) * 3.8f;
+
+    VhEntity new_car{};
+    if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
+      for (int i = 0; i < saved_count; i++) {
+        if (saved_parts[i] != 0 && !IsKnownLiveryPart(saved_parts[i], res.req.vehicle_id)) {
+          g_vh.addVehiclePart(new_car, saved_parts[i]);
+        }
+      }
+      g_vh.addVehiclePart(new_car, res.req.part_id);
+      g_last_applied_part = res.req.part_id;
+      const VhEntity me = GetPlayerPed();
+      if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
+      SetVehicleAsNoLongerNeeded(car);
+      SetVehicleAsNoLongerNeeded(new_car);
+      SetDrawerStatus("Respawned copy with " + res.req.display_name + " (" + res.req.donor_label + ")", false);
+      NotifyAndLog("Applied + respawned: " + res.req.display_name);
+      return;
     }
   }
 
-  if (!still_running.empty()) {
-    std::lock_guard<std::mutex> lock(g_job_mutex);
-    g_active_jobs.insert(g_active_jobs.end(), still_running.begin(), still_running.end());
+  StripExistingLiveryParts(car, res.req.vehicle_id);
+  const BOOL added = g_vh.addVehiclePart ? g_vh.addVehiclePart(car, res.req.part_id) : FALSE;
+  if (added) {
+    g_last_applied_part = res.req.part_id;
+    SetDrawerStatus("Applied " + res.req.display_name + " via " + res.req.donor_label, false);
+    NotifyAndLog("Applied: " + res.req.display_name);
+  } else {
+    SetDrawerStatus("Part 0x" + std::to_string(res.req.part_id) + " refused by current vehicle (sit in " +
+                        res.req.vehicle_id + ")",
+                    true);
+    NotifyAndLog("addVehiclePart failed — check you are sitting in " + res.req.vehicle_id);
   }
-  if (should_refresh_registry && g_vh.rpfModList) {
-    QueueRpfJob(g_vh.rpfModList(), "Refresh RPF Mod Registry", true, true);
+}
+
+void TriggerApplySelected(bool respawn_refresh) {
+  if (g_report.valid_entries.empty()) {
+    SetDrawerStatus("No packages found in VODKA/VITASHA/", true);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_worker_mutex);
+    if (g_worker_busy) {
+      SetDrawerStatus("Encoding previous PNG... wait 1s", false);
+      return;
+    }
+  }
+  const VhEntity car = GetCurrentPlayerVehicle();
+  SwapJobRequest req;
+  std::string err;
+  if (!BuildApplyRequest(static_cast<std::size_t>(g_selected_idx), car, respawn_refresh, &req, &err)) {
+    SetDrawerStatus(err, true);
+    NotifyAndLog(err);
+    return;
+  }
+  SetDrawerStatus("Encoding PNG -> RAM swap (" + req.donor_label + ")...", false);
+  EnqueueSwapJob(std::move(req));
+}
+
+void TriggerRevertAll() {
+  SwapJobRequest req;
+  req.is_revert = true;
+  const VhEntity car = GetCurrentPlayerVehicle();
+  if (car.valid()) {
+    req.vehicle_id = vitasha::IdentifyVehicleIdByModelKey(GetEntityModelKey64(car));
+  }
+  EnqueueSwapJob(std::move(req));
+}
+
+void SetDrawerOpen(bool open) {
+  if (g_drawer_open == open) return;
+  g_drawer_open = open;
+  if (open) {
+    if (g_vh.inputOwnerPush && g_input_owner_id == 0) {
+      g_input_owner_id =
+          g_vh.inputOwnerPush(g_module, "VITASHA Livery Studio", VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV | VH_BLOCK_MOUSE);
+    }
+    if (!g_report.valid_entries.empty()) {
+      EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+    }
+    g_has_mouse_wheel_init = false;
+  } else {
+    if (g_vh.inputOwnerPop && g_input_owner_id > 0) {
+      g_vh.inputOwnerPop(g_input_owner_id);
+    }
+    g_input_owner_id = 0;
+  }
+}
+
+void OnKeyboard(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExtended*/, BOOL /*isWithAlt*/,
+                BOOL wasDownBefore, BOOL isUpNow) {
+  if (isUpNow) return;
+  const bool fresh = !wasDownBefore;
+  const bool is_nav = (key == VK_UP || key == VK_DOWN || key == 'W' || key == 'S');
+  if (!fresh && !(g_drawer_open && is_nav)) return;
+  if (static_cast<int>(key) != g_toggle_vk && !g_drawer_open) return;
+  std::lock_guard<std::mutex> lk(g_key_mutex);
+  g_pressed_keys.push_back(key);
+}
+
+void HandleKeyAction(DWORD key) {
+  if (static_cast<int>(key) == g_toggle_vk) {
+    SetDrawerOpen(!g_drawer_open);
+    return;
+  }
+  if (!g_drawer_open) return;
+
+  if (key == VK_ESCAPE || key == VK_BACK) {
+    SetDrawerOpen(false);
+    return;
+  }
+  if (key == VK_F5) {
+    RescanPackages();
+    return;
+  }
+  if (key == VK_DELETE || key == 'X') {
+    TriggerRevertAll();
+    return;
+  }
+  const int count = static_cast<int>(g_report.valid_entries.size());
+  if (count <= 0) return;
+
+  if (key == VK_UP || key == 'W') {
+    g_selected_idx = (g_selected_idx - 1 + count) % count;
+    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+  } else if (key == VK_DOWN || key == 'S') {
+    g_selected_idx = (g_selected_idx + 1) % count;
+    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+  } else if (key == VK_RETURN || key == VK_SPACE) {
+    TriggerApplySelected(false);
+  } else if (key == 'R') {
+    TriggerApplySelected(true);
+  }
+}
+
+void DrawButton(float x, float y, float w, float h, const char* label, uint32_t bg, uint32_t border,
+                bool hovered) {
+  const uint32_t fill = hovered ? 0x2563EBE6u : bg;
+  if (g_vh.drawRect) g_vh.drawRect(x, y, w, h, fill);
+  if (g_vh.drawLine) {
+    g_vh.drawLine(x, y, x + w, y, 0.0018f, border);
+    g_vh.drawLine(x, y + h, x + w, y + h, 0.0018f, border);
+    g_vh.drawLine(x, y, x, y + h, 0.0012f, border);
+    g_vh.drawLine(x + w, y, x + w, y + h, 0.0012f, border);
+  }
+  if (g_vh.drawTextFont) {
+    g_vh.drawTextFont(label, x + w * 0.5f, y + h * 0.22f, 0.0155f, 0xF8FAFCFFu, 1, 2);
+  }
+}
+
+bool PointInRect(float px, float py, float x, float y, float w, float h) {
+  return px >= x && px <= (x + w) && py >= y && py <= (y + h);
+}
+
+void RenderF7Drawer() {
+  if (!g_drawer_open || !g_vh.drawRect || !g_vh.drawTextFont) return;
+
+  constexpr float px = 0.03f;
+  constexpr float py = 0.08f;
+  constexpr float pw = 0.52f;
+  constexpr float ph = 0.72f;
+  constexpr int kVisibleRows = 9;
+
+  VhMouse mouse{};
+  bool has_mouse = false;
+  bool left_click = false;
+  if (g_vh.getMouseState) {
+    mouse.size = sizeof(VhMouse);
+    has_mouse = g_vh.getMouseState(&mouse) != FALSE && mouse.inside != FALSE;
+    const bool down_now = (mouse.buttons & 1u) != 0;
+    const bool was_down = (g_last_mouse_buttons & 1u) != 0;
+    left_click = has_mouse && down_now && !was_down;
+    g_last_mouse_buttons = mouse.buttons;
+    if (has_mouse) {
+      if (!g_has_mouse_wheel_init) {
+        g_last_mouse_wheel = mouse.wheel;
+        g_has_mouse_wheel_init = true;
+      } else if (mouse.wheel != g_last_mouse_wheel) {
+        const int delta = (g_last_mouse_wheel - mouse.wheel) / 120;
+        g_last_mouse_wheel = mouse.wheel;
+        const int n = static_cast<int>(g_report.valid_entries.size());
+        if (n > 0 && delta != 0) {
+          g_selected_idx = std::clamp(g_selected_idx + delta, 0, n - 1);
+          EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+        }
+      }
+    }
+  }
+
+  // Backdrop panel
+  if (g_vh.drawGradient) {
+    g_vh.drawGradient(px, py, pw, ph, 0x0B1020ECu, 0x111827F0u, 0, 0.0f, 0.0f);
+  } else {
+    g_vh.drawRect(px, py, pw, ph, 0x0F172AE8u);
+  }
+  if (g_vh.drawLine) {
+    g_vh.drawLine(px, py, px + pw, py, 0.0025f, 0xEC4899FFu);
+    g_vh.drawLine(px, py + ph, px + pw, py + ph, 0.0025f, 0x38BDF8FFu);
+    g_vh.drawLine(px, py, px, py + ph, 0.0015f, 0x334155FFu);
+    g_vh.drawLine(px + pw, py, px + pw, py + ph, 0.0015f, 0x334155FFu);
+  }
+
+  // Header
+  g_vh.drawRect(px, py, pw, 0.055f, 0x1E293BE8u);
+  std::string title = "VITASHA LIVERY STUDIO  [" + g_report.config.toggle_key + "]";
+  g_vh.drawTextFont(title.c_str(), px + 0.014f, py + 0.014f, 0.021f, 0xF8FAFCFFu, 0, 2);
+  g_vh.drawTextFont("EXTERNAL RAM · 0 GB RPF", px + pw - 0.082f, py + 0.017f, 0.014f, 0xF472B6FFu, 1, 2);
+
+  // Close [X] button top-right
+  const float close_x = px + pw - 0.032f;
+  const float close_y = py + 0.011f;
+  const bool hover_close = has_mouse && PointInRect(mouse.x, mouse.y, close_x, close_y, 0.024f, 0.032f);
+  DrawButton(close_x, close_y, 0.024f, 0.032f, "X", 0x334155CCu, 0x64748BFFu, hover_close);
+  if (left_click && hover_close) {
+    SetDrawerOpen(false);
+    return;
+  }
+
+  // Current vehicle bar
+  const VhEntity car = GetCurrentPlayerVehicle();
+  std::string veh_line = "Status: On Foot (enter Elegy or Sultan to apply)";
+  uint32_t veh_color = 0xFBBF24FFu;
+  if (car.valid()) {
+    const uint64_t mk = GetEntityModelKey64(car);
+    const std::string vid = vitasha::IdentifyVehicleIdByModelKey(mk);
+    if (!vid.empty()) {
+      veh_line = "Current Vehicle: " + vid + " (Ready for Non-Anime External Swap)";
+      veh_color = 0x34D399FFu;
+    } else {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "Current Vehicle: 0x%016llX", static_cast<unsigned long long>(mk));
+      veh_line = buf;
+      veh_color = 0x38BDF8FFu;
+    }
+  }
+  g_vh.drawTextFont(veh_line.c_str(), px + 0.014f, py + 0.064f, 0.0155f, veh_color, 0, 3);
+
+  // Scroll adjustment
+  const int total = static_cast<int>(g_report.valid_entries.size());
+  if (total > 0) {
+    if (g_selected_idx < g_scroll_offset) g_scroll_offset = g_selected_idx;
+    if (g_selected_idx >= g_scroll_offset + kVisibleRows) g_scroll_offset = g_selected_idx - kVisibleRows + 1;
+    g_scroll_offset = std::clamp(g_scroll_offset, 0, std::max(0, total - kVisibleRows));
+  }
+
+  // Left Column: Scrollable Package List
+  constexpr float lx = px + 0.014f;
+  constexpr float ly = py + 0.095f;
+  constexpr float lw = 0.255f;
+  constexpr float row_h = 0.056f;
+  g_vh.drawRect(lx, ly, lw, kVisibleRows * row_h, 0x090D18AAu);
+
+  if (total == 0) {
+    g_vh.drawTextFont("No PNG liveries found.", lx + 0.012f, ly + 0.025f, 0.016f, 0x94A3B8FFu, 0, 3);
+    g_vh.drawTextFont("Add folders in VODKA/VITASHA/", lx + 0.012f, ly + 0.055f, 0.0145f, 0x64748BFFu, 0, 3);
+  } else {
+    const int end_idx = std::min(total, g_scroll_offset + kVisibleRows);
+    for (int i = g_scroll_offset; i < end_idx; i++) {
+      const auto& e = g_report.valid_entries[static_cast<std::size_t>(i)];
+      const int vis = i - g_scroll_offset;
+      const float ry = ly + vis * row_h + 0.002f;
+      const float rh = row_h - 0.004f;
+      const bool selected = (i == g_selected_idx);
+      const bool hovered = has_mouse && PointInRect(mouse.x, mouse.y, lx + 0.003f, ry, lw - 0.006f, rh);
+      const bool active_here = g_has_active_binding && g_active_binding.pkg_index == static_cast<std::size_t>(i);
+
+      uint32_t row_bg = selected ? 0xEC489944u : (hovered ? 0x1E293BCCu : 0x11182799u);
+      g_vh.drawRect(lx + 0.003f, ry, lw - 0.006f, rh, row_bg);
+      if (selected && g_vh.drawLine) {
+        g_vh.drawLine(lx + 0.003f, ry, lx + 0.003f, ry + rh, 0.0025f, 0xEC4899FFu);
+      }
+
+      std::string title_lbl = e.display_name;
+      if (title_lbl.size() > 26) title_lbl = title_lbl.substr(0, 23) + "...";
+      g_vh.drawTextFont(title_lbl.c_str(), lx + 0.012f, ry + 0.006f, 0.016f,
+                        selected ? 0xFFFFFFFFu : 0xE2E8F0FFu, 0, 2);
+
+      std::string sub_lbl = (e.vehicle_id.empty() ? "car" : e.vehicle_id);
+      if (active_here && g_vh.textureSwapReads) {
+        const int reads = g_vh.textureSwapReads(g_active_binding.diff_swap_id);
+        sub_lbl += "  |  ACTIVE (reads: " + std::to_string(reads) + ")";
+      } else {
+        sub_lbl += "  |  External PNG";
+      }
+      g_vh.drawTextFont(sub_lbl.c_str(), lx + 0.012f, ry + 0.028f, 0.013f,
+                        active_here ? 0x34D399FFu : 0x94A3B8FFu, 0, 3);
+
+      if (left_click && hovered) {
+        if (selected) {
+          TriggerApplySelected(false);
+        } else {
+          g_selected_idx = i;
+          EnsureThumbnailLoaded(static_cast<std::size_t>(i));
+        }
+      }
+    }
+  }
+
+  // Right Column: Live PNG Preview + Donor Details + Action Buttons
+  constexpr float rx = lx + lw + 0.014f;
+  constexpr float rw = px + pw - rx - 0.014f;
+  g_vh.drawRect(rx, ly, rw, 0.275f, 0x090D18BBu);
+  if (total > 0) {
+    const std::size_t sel = static_cast<std::size_t>(g_selected_idx);
+    EnsureThumbnailLoaded(sel);
+    const int tex = (sel < g_thumb_textures.size()) ? g_thumb_textures[sel] : -1;
+    if (tex >= 0 && g_vh.drawImage) {
+      // h <= 0 keeps original 1:1 aspect ratio cleanly inside the right panel
+      g_vh.drawImage(tex, rx + 0.038f, ly + 0.010f, 0.145f, 0.0f, 1.0f);
+    } else {
+      g_vh.drawTextFont("Preview Loading / Unavailable", rx + rw * 0.5f, ly + 0.125f, 0.015f, 0x64748BFFu, 1, 3);
+    }
+
+    const auto& sel_entry = g_report.valid_entries[sel];
+    const auto donors = vitasha::GetNonAnimeDonorSlots(sel_entry.vehicle_id);
+    std::string donor_txt = "Donor: ";
+    if (!sel_entry.part_id_hex.empty()) {
+      donor_txt += sel_entry.part_id_hex + " (" + sel_entry.target_hash + ")";
+    } else if (!donors.empty()) {
+      donor_txt += donors[0].donor_name;
+    } else {
+      donor_txt += "Unmapped vehicle";
+    }
+    if (donor_txt.size() > 38) donor_txt = donor_txt.substr(0, 35) + "...";
+    g_vh.drawTextFont(donor_txt.c_str(), rx + 0.004f, ly + 0.285f, 0.0135f, 0x94A3B8FFu, 0, 3);
+
+    const std::string fname = "File: " + sel_entry.diffuse_png_path.filename().string();
+    g_vh.drawTextFont(fname.c_str(), rx + 0.004f, ly + 0.307f, 0.0135f, 0x64748BFFu, 0, 3);
+  }
+
+  // Action Buttons on Right Column
+  const float by = ly + 0.340f;
+  const float bh = 0.042f;
+  const float bw = (rw - 0.008f) * 0.5f;
+
+  const bool h_apply = has_mouse && PointInRect(mouse.x, mouse.y, rx, by, bw, bh);
+  const bool h_respawn = has_mouse && PointInRect(mouse.x, mouse.y, rx + bw + 0.008f, by, bw, bh);
+  const bool h_revert = has_mouse && PointInRect(mouse.x, mouse.y, rx, by + bh + 0.008f, bw, bh);
+  const bool h_rescan = has_mouse && PointInRect(mouse.x, mouse.y, rx + bw + 0.008f, by + bh + 0.008f, bw, bh);
+
+  DrawButton(rx, by, bw, bh, "Apply Live [Enter]", 0xDB2777CCu, 0xF472B6FFu, h_apply);
+  DrawButton(rx + bw + 0.008f, by, bw, bh, "Refresh Car [R]", 0x0284C7CCu, 0x38BDF8FFu, h_respawn);
+  DrawButton(rx, by + bh + 0.008f, bw, bh, "Revert [Del]", 0x334155CCu, 0x94A3B8FFu, h_revert);
+  DrawButton(rx + bw + 0.008f, by + bh + 0.008f, bw, bh, "Rescan [F5]", 0x1E293BCCu, 0x64748BFFu, h_rescan);
+
+  if (left_click) {
+    if (h_apply) TriggerApplySelected(false);
+    else if (h_respawn) TriggerApplySelected(true);
+    else if (h_revert) TriggerRevertAll();
+    else if (h_rescan) RescanPackages();
+  }
+
+  // Status banner + footer hints
+  g_vh.drawRect(px + 0.014f, py + ph - 0.072f, pw - 0.028f, 0.032f, 0x090D18DDu);
+  std::string msg = g_status_banner;
+  if (msg.size() > 74) msg = msg.substr(0, 71) + "...";
+  g_vh.drawTextFont(msg.c_str(), px + 0.022f, py + ph - 0.064f, 0.014f,
+                    g_status_error ? 0xF87171FFu : 0x34D399FFu, 0, 3);
+
+  std::string hints =
+      "Up/Down/Scroll: Select  |  Enter/DblClick: Apply  |  R: Respawn Car  |  Del: Revert  |  F5: Rescan  |  " +
+      g_report.config.toggle_key + "/Esc: Close";
+  g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.013f, 0x94A3B8FFu, 0, 3);
+}
+
+// Optional minimal ViceMenu shortcut ONLY when user explicitly sets register_vicemenu=true
+const char* KeepStr(std::string s) {
+  g_menu_strings.push_back(std::make_unique<std::string>(std::move(s)));
+  return g_menu_strings.back()->c_str();
+}
+
+void OnViceMenuOpenDrawer(int /*page*/, int /*item*/, int /*value*/, void* /*ctx*/) {
+  SetDrawerOpen(true);
+}
+
+void MaybeRegisterMinimalViceMenu() {
+  if (!g_report.config.register_vicemenu || !g_vh.menuPageAdd || !g_vh.menuItemAdd) return;
+  const int page = g_vh.menuPageAdd(g_module, "VITASHA Livery Studio");
+  if (page <= 0) return;
+  VhMenuItem item{};
+  item.size = sizeof(VhMenuItem);
+  item.kind = VH_ITEM_ACTION;
+  item.label = KeepStr("Open VITASHA Drawer (" + g_report.config.toggle_key + ")");
+  item.callback = OnViceMenuOpenDrawer;
+  g_vh.menuItemAdd(page, &item);
+}
+
+void StopSwapWorker() {
+  {
+    std::lock_guard<std::mutex> lk(g_worker_mutex);
+    g_worker_stop = true;
+  }
+  g_worker_cv.notify_all();
+  if (g_swap_worker.joinable()) {
+    g_swap_worker.join();
+  }
+  if (g_vh.textureSwapRemove) {
+    for (const auto& kv : g_swap_by_key) {
+      if (kv.second > 0) g_vh.textureSwapRemove(kv.second);
+    }
+    g_swap_by_key.clear();
   }
 }
 
 void ScriptMain() {
   g_runner_root = ResolveRunnerRoot(g_module);
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
-  vitasha::AppendLogLine(g_report.vitasha_root,
-                         "[VITASHA.asi] Initialized with ViceHook (" +
-                             std::to_string(g_report.valid_entries.size()) + " packages discovered).");
+  g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
+  g_thumb_textures.assign(g_report.valid_entries.size(), -1);
+
+  LogLine("Initialized VITASHA.asi v0.5.0 External Drawer (key=" + g_report.config.toggle_key +
+          ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
+          std::to_string(g_report.valid_entries.size()) + ").");
   for (const auto& warn : g_report.warnings) {
-    vitasha::AppendLogLine(g_report.vitasha_root, "[WARN] " + warn);
+    LogLine("[WARN] " + warn);
   }
 
-  BuildVitashaMenu();
-  if (g_vh.rpfModList) {
-    QueueRpfJob(g_vh.rpfModList(), "Initial RPF Mod Registry Scan", true, true);
+  g_swap_worker = std::thread(SwapWorkerLoop);
+  if (g_vh.keyboardHandlerRegister) {
+    g_vh.keyboardHandlerRegister(OnKeyboard);
+  }
+  MaybeRegisterMinimalViceMenu();
+
+  if (g_vh.showNotification) {
+    std::string toast = "VITASHA ready: press " + g_report.config.toggle_key + " for Livery Studio (" +
+                        std::to_string(g_report.valid_entries.size()) + " packs)";
+    g_vh.showNotification(toast.c_str());
   }
 
   while (g_running.load()) {
-    PollActiveRpfJobs();
-    g_vh.scriptWait(250);
+    // 1. Drain keyboard presses
+    std::deque<DWORD> keys;
+    {
+      std::lock_guard<std::mutex> lk(g_key_mutex);
+      keys.swap(g_pressed_keys);
+    }
+    for (DWORD k : keys) {
+      HandleKeyAction(k);
+    }
+
+    // 2. Drain background textureReplace results & apply vehicle parts on script thread
+    std::deque<SwapJobResult> done;
+    {
+      std::lock_guard<std::mutex> lk(g_worker_mutex);
+      done.swap(g_completed_results);
+    }
+    for (const auto& r : done) {
+      ApplyResultOnScriptThread(r);
+    }
+
+    // 3. Render dedicated F7 overlay at smooth frame rate when open
+    if (g_drawer_open) {
+      RenderF7Drawer();
+      g_vh.scriptWait(0);
+    } else {
+      g_vh.scriptWait(80);
+    }
   }
 }
 
 void OnUnload() {
   g_running.store(false);
+  SetDrawerOpen(false);
+  if (g_vh.keyboardHandlerUnregister) {
+    g_vh.keyboardHandlerUnregister(OnKeyboard);
+  }
+  ReleaseThumbnails();
+  StopSwapWorker();
   g_menu_strings.clear();
 }
 
@@ -502,13 +1123,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
         g_vh.unloadHandlerRegister(hModule, OnUnload);
       }
     } else {
-      // Fallback when loaded outside ViceHook (e.g., standalone first-run probe)
       g_fallback_worker = std::thread([hModule]() {
         g_runner_root = ResolveRunnerRoot(hModule);
         g_report = vitasha::ScanVitashaPackages(g_runner_root);
-        vitasha::AppendLogLine(g_report.vitasha_root,
-                               "[VITASHA.asi] ViceHook.dll not loaded; completed offline folder scan (" +
-                                   std::to_string(g_report.valid_entries.size()) + " packages).");
+        LogLine("ViceHook.dll not loaded; completed offline folder scan (" +
+                std::to_string(g_report.valid_entries.size()) + " packages).");
       });
     }
   } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
@@ -516,6 +1135,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
     if (g_vh.scriptUnregister) {
       g_vh.scriptUnregister(hModule);
     }
+    StopSwapWorker();
     if (g_fallback_worker.joinable()) {
       g_fallback_worker.join();
     }
