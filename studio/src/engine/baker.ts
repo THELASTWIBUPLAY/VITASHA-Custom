@@ -6,18 +6,160 @@ import {
   type UvZoneRect,
 } from "./uvZones.js";
 
+export const PANEL_RGB_PALETTE: Record<Exclude<UvZone, "full_uv">, [number, number, number]> = {
+  hood: [167, 139, 250],
+  roof: [52, 211, 153],
+  trunk: [251, 191, 36],
+  body_left: [56, 189, 248],
+  body_right: [244, 114, 182],
+  front_bumper: [251, 113, 133],
+  rear_bumper: [96, 165, 250],
+  spoiler: [20, 184, 166],
+};
+
 export interface BakeOptions {
   showUvOverlay?: boolean;
   showBleedMargin?: boolean;
   showUvHeatmap?: boolean;
   selectedLayerId?: string | null;
   zones?: Record<UvZone, UvZoneRect>;
+  panelClipMasks?: Map<UvZone, CanvasImageSource>;
   uvWireframeImage?: CanvasImageSource | null;
   uvWireframeOpacity?: number;
   uvHeatmapImage?: CanvasImageSource | null;
   skipBackground?: boolean;
   maskPreview?: boolean;
   maskCutoff?: number;
+}
+
+/**
+ * Classifies an RGBA heatmap buffer (color-coded by panel) into per-panel alpha masks (Uint8ClampedArray RGBA).
+ */
+export function buildPanelMaskMapFromRgba(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number
+): Map<UvZone, Uint8ClampedArray> {
+  const masks = new Map<UvZone, Uint8ClampedArray>();
+  const zoneEntries = Object.entries(PANEL_RGB_PALETTE) as Array<
+    [Exclude<UvZone, "full_uv">, [number, number, number]]
+  >;
+  const pixelCount = width * height;
+  for (const [zone] of zoneEntries) {
+    masks.set(zone, new Uint8ClampedArray(pixelCount * 4));
+  }
+
+  for (let i = 0; i < pixelCount; i++) {
+    const off = i * 4;
+    const a = rgba[off + 3] ?? 0;
+    if (a < 24) continue;
+    const r = rgba[off] ?? 0;
+    const g = rgba[off + 1] ?? 0;
+    const b = rgba[off + 2] ?? 0;
+
+    let bestZone: Exclude<UvZone, "full_uv"> | null = null;
+    let bestDist = 85 * 85 * 3;
+    for (const [zone, [pr, pg, pb]] of zoneEntries) {
+      const dr = r - pr;
+      const dg = g - pg;
+      const db = b - pb;
+      const d = dr * dr + dg * dg + db * db;
+      if (d < bestDist) {
+        bestDist = d;
+        bestZone = zone;
+      }
+    }
+    if (bestZone) {
+      const buf = masks.get(bestZone)!;
+      buf[off] = 255;
+      buf[off + 1] = 255;
+      buf[off + 2] = 255;
+      buf[off + 3] = 255;
+    }
+  }
+  return masks;
+}
+
+/**
+ * Builds cached per-panel HTMLCanvasElement cutout masks from an extracted heatmap.png image.
+ */
+export function buildPanelClipCanvasesFromHeatmap(
+  heatmapImage: CanvasImageSource,
+  size = 512
+): Map<UvZone, HTMLCanvasElement> {
+  const result = new Map<UvZone, HTMLCanvasElement>();
+  if (typeof document === "undefined") return result;
+
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = size;
+  srcCanvas.height = size;
+  const sctx = srcCanvas.getContext("2d");
+  if (!sctx) return result;
+  sctx.drawImage(heatmapImage, 0, 0, size, size);
+  const srcData = sctx.getImageData(0, 0, size, size);
+  const rawMasks = buildPanelMaskMapFromRgba(srcData.data, size, size);
+
+  for (const [zone, rgba] of rawMasks.entries()) {
+    let hasPixels = false;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if ((rgba[i] ?? 0) > 0) {
+        hasPixels = true;
+        break;
+      }
+    }
+    if (!hasPixels) continue;
+
+    const zCanvas = document.createElement("canvas");
+    zCanvas.width = size;
+    zCanvas.height = size;
+    const zctx = zCanvas.getContext("2d");
+    if (!zctx) continue;
+    const imgData = zctx.createImageData(size, size);
+    imgData.data.set(rgba);
+    zctx.putImageData(imgData, 0, 0);
+    result.set(zone, zCanvas);
+  }
+  return result;
+}
+
+/**
+ * Resolves which UV panel zone sits at a normalized [0..1] UV coordinate (prefers smallest containing rect).
+ */
+export function findPanelZoneAtUv(
+  u: number,
+  v: number,
+  zones: Record<UvZone, UvZoneRect> = REFERENCE_UV_ZONES,
+  heatmapSampleRgba?: [number, number, number, number] | null
+): UvZone | null {
+  if (heatmapSampleRgba && heatmapSampleRgba[3] >= 24) {
+    const [r, g, b] = heatmapSampleRgba;
+    let bestZone: Exclude<UvZone, "full_uv"> | null = null;
+    let bestDist = 75 * 75 * 3;
+    for (const [zone, [pr, pg, pb]] of Object.entries(PANEL_RGB_PALETTE) as Array<
+      [Exclude<UvZone, "full_uv">, [number, number, number]]
+    >) {
+      const d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        bestZone = zone;
+      }
+    }
+    if (bestZone) return bestZone;
+  }
+
+  let best: UvZone | null = null;
+  let bestArea = Number.POSITIVE_INFINITY;
+  for (const zone of Object.values(zones)) {
+    if (zone.id === "full_uv") continue;
+    if (u >= zone.x && u <= zone.x + zone.width && v >= zone.y && v <= zone.y + zone.height) {
+      const area = zone.width * zone.height;
+      if (area < bestArea) {
+        bestArea = area;
+        best = zone.id;
+      }
+    }
+  }
+  return best;
 }
 
 export function parseHexColorRgba(hex: string): [number, number, number, number] {
@@ -268,11 +410,51 @@ export function renderRecipeTo2dCanvas(
   }
 
   // Render layers in bottom-to-top order
+  const scratchCanvas =
+    typeof document !== "undefined" ? document.createElement("canvas") : null;
+  if (scratchCanvas) {
+    scratchCanvas.width = w;
+    scratchCanvas.height = h;
+  }
+  const scratchCtx = scratchCanvas ? scratchCanvas.getContext("2d") : null;
+
   for (const layer of recipe.layers) {
     if (!layer.visible) continue;
     const img = layer.asset_ref ? imagesByAssetRef.get(layer.asset_ref) : undefined;
     const placements = computeLayerPlacements(layer, activeZones);
     for (const p of placements) {
+      if (layer.clip_to_zone && p.zone !== "full_uv") {
+        const maskImg = options.panelClipMasks?.get(p.zone);
+        if (maskImg && scratchCanvas && scratchCtx) {
+          scratchCtx.clearRect(0, 0, w, h);
+          drawPlacement(scratchCtx, { ...layer, blend: { ...layer.blend, mode: "normal" } }, p, img, w, h);
+          scratchCtx.save();
+          scratchCtx.globalCompositeOperation = "destination-in";
+          scratchCtx.drawImage(maskImg, 0, 0, w, h);
+          scratchCtx.restore();
+
+          ctx.save();
+          ctx.globalCompositeOperation = mapBlendMode(layer.blend.mode);
+          ctx.drawImage(scratchCanvas, 0, 0, w, h);
+          ctx.restore();
+          continue;
+        }
+        const clipZone = activeZones[p.zone];
+        if (clipZone) {
+          const pad = recipe.canvas.bleed_margin * 0.5;
+          const cx0 = Math.max(0, (clipZone.x - pad) * w);
+          const cy0 = Math.max(0, (clipZone.y - pad) * h);
+          const cw = Math.min(w - cx0, (clipZone.width + pad * 2) * w);
+          const ch = Math.min(h - cy0, (clipZone.height + pad * 2) * h);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(cx0, cy0, cw, ch);
+          ctx.clip();
+          drawPlacement(ctx, layer, p, img, w, h);
+          ctx.restore();
+          continue;
+        }
+      }
       drawPlacement(ctx, layer, p, img, w, h);
     }
   }

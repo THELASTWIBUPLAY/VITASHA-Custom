@@ -11,6 +11,11 @@ import {
   parseVicerpfModListJsonl,
   resolveVicerpfExe,
 } from "../../importer/bridge.js";
+import {
+  buildStandaloneVehicleXmlPatches,
+  generateParityHash16,
+  reverseHex16,
+} from "../../importer/standaloneSlot.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
 import type { RecipeDocument } from "../../core/schema/types.js";
 
@@ -221,5 +226,88 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
     const detected = resolveVicerpfExe({} as unknown as NodeJS.ProcessEnv);
     expect(typeof detected).toBe("string");
     expect(detected.length).toBeGreaterThan(0);
+  });
+
+  it("exposes PNA headers, vicerpf-live-status, and injects standalone slot XML patches cleanly", async () => {
+    const preflight = await fetch(`${baseUrl}/health`, {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:5173" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-private-network")).toBe("true");
+
+    const liveStatus = await fetch(`${baseUrl}/api/vicerpf-live-status`);
+    expect(liveStatus.status).toBe(200);
+    const liveJson = (await liveStatus.json()) as { ok: boolean; active: boolean };
+    expect(liveJson.ok).toBe(true);
+    expect(liveJson.active).toBe(false);
+
+    expect(reverseHex16("e2cfb6b812f8f892")).toBe("92f8f812b8b6cfe2");
+    expect(generateParityHash16("seed-a", 0)).toMatch(/^[0-9a-f]{15}[02468ace]$/);
+    expect(generateParityHash16("seed-a", 1)).toMatch(/^[0-9a-f]{15}[13579bdf]$/);
+
+    const sampleViXml = [
+      `<\_0xD25FFB01 type="_0xD25FFB01" block="3">`,
+      `  <_0xB411FA7E n="4">`,
+      `    <Item type="_0x44CC9D8C">`,
+      `      <name>0x1F600A09</name>`,
+      `      <data>0x755D5EEE</data>`,
+      `    </Item>`,
+      `    <Item type="_0x57C88A9C">`,
+      `      <name>0x4311516B</name>`,
+      `      <_0xA4A9EFD4>0x1F600A09</_0xA4A9EFD4>`,
+      `    </Item>`,
+      `    <Item type="_0x0CAEF606">`,
+      `      <name>0x44F1BBE2</name>`,
+      `      <slot>0x46268FEE</slot>`,
+      `      <_0x73B59518>0x8A5D99BF</_0x73B59518>`,
+      `      <_0x61E1E572 n="2">`,
+      `        <Item>0x1F600A09</Item>`,
+      `        <Item>0x4311516B</Item>`,
+      `      </_0x61E1E572>`,
+      `    </Item>`,
+      `    <Item type="_0x78814510">`,
+      `      <_0x381BAF1B n="1">`,
+      `        <Item>0x44F1BBE2</Item>`,
+      `      </_0x381BAF1B>`,
+      `    </Item>`,
+      `  </_0xB411FA7E>`,
+      `</_0xD25FFB01>`,
+    ].join("\n").replace("\\_0x", "_0x");
+
+    const sampleVstrXml = [
+      `<_0xD25FFB01 type="_0xD25FFB01" block="9">`,
+      `  <_0xB411FA7E n="1">`,
+      `    <Item type="_0xF14244FD">`,
+      `      <_0x09BD7C2C n="32" />`,
+      `    </Item>`,
+      `    <Item type="_0xB07176AB">`,
+      `      <name>0x755D5EEE</name>`,
+      `      <_0x8AA8268C hex="1">114272e5cca20223</_0x8AA8268C>`,
+      `      <_0x5985B36D hex="1">92f8f812b8b6cfe2</_0x5985B36D>`,
+      `    </Item>`,
+      `  </_0xB411FA7E>`,
+      `</_0xD25FFB01>`,
+    ].join("\n");
+
+    const patched = buildStandaloneVehicleXmlPatches({
+      vehicleInfoXmlText: sampleViXml,
+      vehicleInfoStrXmlText: sampleVstrXml,
+      targetHash: "7a6b5c4d3e2f1098",
+      maskHash: null,
+      seed: "vitasha-unit-test",
+    });
+
+    expect(patched.clonedInfostrId).toMatch(/^0x[0-9A-F]{8}$/);
+    expect(patched.clonedPartId).toMatch(/^0x[0-9A-F]{8}$/);
+    expect(patched.labelHash32).toMatch(/^0x[0-9A-F]{8}$/);
+    expect(patched.vehicleInfoStrXml).toContain('<_0xB411FA7E n="2">');
+    expect(patched.vehicleInfoStrXml).toContain('<_0x09BD7C2C n="32" />');
+    expect(patched.vehicleInfoStrXml).toContain('<Item type="_0xB07176AB" new="1">');
+    expect(patched.vehicleInfoStrXml).toContain("<_0x5985B36D hex=\"1\">98102f3e4d5c6b7a</_0x5985B36D>");
+    expect(patched.vehicleInfoXml).toContain('<_0xB411FA7E n="7">');
+    expect(patched.vehicleInfoXml).toContain('<_0x381BAF1B n="2">');
+    expect(patched.vehicleInfoXml).toContain(`<Item new="1">${patched.clonedPartId}</Item>`);
+    expect(patched.vehicleInfoXml).toContain(`<Item type="_0x0CAEF606" new="1">`);
   });
 });

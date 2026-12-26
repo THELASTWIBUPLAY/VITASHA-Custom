@@ -10,7 +10,10 @@ import {
   type GlbUvProjectionMode,
   type MeshInspectSummary,
 } from "../engine/meshFilter.js";
+import { findPanelZoneAtUv } from "../engine/baker.js";
 import type { UvZone } from "../../../core/schema/types.js";
+
+export type CameraViewPreset = "iso" | "top" | "left" | "right" | "front" | "rear";
 
 export type PaintFinishPreset = "glossy" | "satin" | "matte" | "metallic";
 
@@ -33,6 +36,8 @@ interface Viewport3DProps {
   customGlbBytes?: Uint8Array | null;
   flipTextureY?: boolean;
   projectionMode?: GlbUvProjectionMode;
+  uvHeatmapImage?: CanvasImageSource | null;
+  onSelectZoneFrom3D?: (zone: UvZone) => void;
   onMeshInspect?: (summary: MeshInspectSummary | null) => void;
   onMeshLoadError?: (message: string) => void;
 }
@@ -186,14 +191,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   customGlbBytes,
   flipTextureY,
   projectionMode = "auto",
+  uvHeatmapImage,
+  onSelectZoneFrom3D,
   onMeshInspect,
   onMeshLoadError,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
   const modelRootRef = useRef<THREE.Group | null>(null);
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const textureRef = useRef<THREE.CanvasTexture | null>(null);
+  const heatmapLookupCtxRef = useRef<{
+    src: CanvasImageSource;
+    data: Uint8ClampedArray;
+    size: number;
+  } | null>(null);
+  const onSelectZoneRef = useRef(onSelectZoneFrom3D);
+  onSelectZoneRef.current = onSelectZoneFrom3D;
+  const zonesRef = useRef(zones);
+  zonesRef.current = zones;
+  const desiredFlipYRef = useRef(flipTextureY ?? !customGlbBytes);
+  desiredFlipYRef.current = flipTextureY ?? !customGlbBytes;
   const onMeshInspectRef = useRef(onMeshInspect);
   onMeshInspectRef.current = onMeshInspect;
   const onMeshLoadErrorRef = useRef(onMeshLoadError);
@@ -214,6 +234,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       100
     );
     camera.position.set(3.8, 2.2, 4.4);
+    cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -224,6 +245,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.target.set(0, 0.65, 0);
+    controlsRef.current = controls;
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.85));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -266,10 +288,61 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     });
     resizeObs.observe(container);
 
+    const raycaster = new THREE.Raycaster();
+    let downX = 0;
+    let downY = 0;
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.button !== 0 || !onSelectZoneRef.current) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(root.children, true);
+      const hitWithUv = hits.find((h) => Boolean(h.uv));
+      if (!hitWithUv?.uv) return;
+
+      const u = Math.min(1, Math.max(0, hitWithUv.uv.x));
+      const v = Math.min(
+        1,
+        Math.max(0, desiredFlipYRef.current ? 1 - hitWithUv.uv.y : hitWithUv.uv.y)
+      );
+      let sampleRgba: [number, number, number, number] | null = null;
+      const hm = heatmapLookupCtxRef.current;
+      if (hm) {
+        const px = Math.min(hm.size - 1, Math.max(0, Math.floor(u * hm.size)));
+        const py = Math.min(hm.size - 1, Math.max(0, Math.floor(v * hm.size)));
+        const off = (py * hm.size + px) * 4;
+        sampleRgba = [
+          hm.data[off] ?? 0,
+          hm.data[off + 1] ?? 0,
+          hm.data[off + 2] ?? 0,
+          hm.data[off + 3] ?? 0,
+        ];
+      }
+      const picked = findPanelZoneAtUv(u, v, zonesRef.current ?? REFERENCE_UV_ZONES, sampleRgba);
+      if (picked) {
+        onSelectZoneRef.current(picked);
+      }
+    };
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    renderer.domElement.addEventListener("pointerup", onPointerUp);
+
     return () => {
       cancelAnimationFrame(rafId);
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("pointerup", onPointerUp);
       resizeObs.disconnect();
       controls.dispose();
+      cameraRef.current = null;
+      controlsRef.current = null;
       textureRef.current?.dispose();
       textureRef.current = null;
       liveryMat.dispose();
@@ -511,11 +584,66 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     }
   }, [sourceCanvas, revision, customGlbBytes, flipTextureY]);
 
+  useEffect(() => {
+    if (!uvHeatmapImage) {
+      heatmapLookupCtxRef.current = null;
+      return;
+    }
+    const size = 256;
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(uvHeatmapImage, 0, 0, size, size);
+    heatmapLookupCtxRef.current = {
+      src: uvHeatmapImage,
+      data: ctx.getImageData(0, 0, size, size).data,
+      size,
+    };
+  }, [uvHeatmapImage]);
+
+  const snapCamera = (preset: CameraViewPreset) => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!cam || !ctrl) return;
+    const frontSign = customGlbBytes ? -1 : 1;
+    ctrl.target.set(0, 0.65, 0);
+    switch (preset) {
+      case "iso":
+        cam.position.set(3.8, 2.2, 4.4 * frontSign);
+        break;
+      case "top":
+        cam.position.set(0, 5.8, 0.05 * frontSign);
+        break;
+      case "left":
+        cam.position.set(-4.8, 1.15, 0);
+        break;
+      case "right":
+        cam.position.set(4.8, 1.15, 0);
+        break;
+      case "front":
+        cam.position.set(0, 1.15, 4.9 * frontSign);
+        break;
+      case "rear":
+        cam.position.set(0, 1.25, -4.9 * frontSign);
+        break;
+    }
+    ctrl.update();
+  };
+
   return (
     <div className="viewport-3d-wrapper">
+      <div className="canvas-zoom-hud" title="3D Camera Angles (Click body panels to select UV zone)">
+        {(["iso", "top", "left", "right", "front", "rear"] as CameraViewPreset[]).map((p) => (
+          <button key={p} type="button" onClick={() => snapCamera(p)}>
+            {p.toUpperCase()}
+          </button>
+        ))}
+      </div>
       <div ref={containerRef} className="viewport-3d-canvas" />
       <div className="viewport-3d-hint">
-        Drag to orbit · Scroll to zoom ·{" "}
+        Drag to orbit · Scroll to zoom · Click panel to pick zone ·{" "}
         {customGlbBytes ? "Custom Local GLB Mesh" : "Synthetic Reference Coupe UV"}
       </div>
     </div>

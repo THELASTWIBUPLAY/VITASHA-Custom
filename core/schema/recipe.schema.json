@@ -189,6 +189,9 @@
             "type": "string",
             "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
           },
+          "clip_to_zone": {
+            "type": "boolean"
+          },
           "ai_assisted": {
             "type": "boolean"
           },

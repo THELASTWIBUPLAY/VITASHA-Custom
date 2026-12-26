@@ -24,6 +24,7 @@ interface Canvas2DEditorProps {
   uvWireframeOpacity?: number;
   showUvHeatmap?: boolean;
   uvHeatmapImage?: CanvasImageSource | null;
+  panelClipMasks?: Map<UvZone, CanvasImageSource>;
   maskPreview?: boolean;
   maskCutoff?: number;
   onSelectLayer: (id: string) => void;
@@ -71,6 +72,7 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
   uvWireframeOpacity,
   showUvHeatmap,
   uvHeatmapImage,
+  panelClipMasks,
   maskPreview = false,
   maskCutoff = 12,
   onSelectLayer,
@@ -105,6 +107,7 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
         uvWireframeOpacity,
         showUvHeatmap,
         uvHeatmapImage,
+        panelClipMasks,
         maskPreview,
         maskCutoff,
       }
@@ -120,6 +123,7 @@ export const Canvas2DEditor: React.FC<Canvas2DEditorProps> = ({
     uvWireframeOpacity,
     showUvHeatmap,
     uvHeatmapImage,
+    panelClipMasks,
     maskPreview,
     maskCutoff,
   ]);

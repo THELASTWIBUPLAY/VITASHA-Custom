@@ -16,7 +16,10 @@ import {
   Lock,
   Plus,
   Redo2,
+  Scissors,
+  Sparkles,
   Trash2,
+  Type,
   Undo2,
   Unlock,
   Upload,
@@ -46,6 +49,7 @@ import {
 } from "./components/ImporterBridgePanel.js";
 import { TemplateGalleryModal } from "./components/TemplateGalleryModal.js";
 import {
+  buildPanelClipCanvasesFromHeatmap,
   canvasToPngBytes,
   finalizeCutoutMaskAndDiffuse,
   renderRecipeTo2dCanvas,
@@ -179,6 +183,7 @@ interface LocalVehiclePreset {
   defaultMaskStore?: string;
   liveries?: LocalVehicleLivery[];
   hashCandidates?: StockHashCandidate[];
+  uvPanels?: UvZone[];
 }
 
 const INITIAL_RECIPE: RecipeDocument = {
@@ -345,6 +350,12 @@ export const App: React.FC = () => {
   const [activeLocalVehicleId, setActiveLocalVehicleId] = useState<string>("");
   const [glbInspectSummary, setGlbInspectSummary] = useState<MeshInspectSummary | null>(null);
   const [templateLabel, setTemplateLabel] = useState("Built-in Reference Coupe");
+  const [textToolOpen, setTextToolOpen] = useState(false);
+  const [decalTextValue, setDecalTextValue] = useState("VITASHA");
+  const [decalTextColor, setDecalTextColor] = useState("#f8fafc");
+  const [decalStrokeColor, setDecalStrokeColor] = useState("#ec4899");
+  const [decalTextFont, setDecalTextFont] = useState("Impact, Arial Black, sans-serif");
+  const [decalTextItalic, setDecalTextItalic] = useState(true);
 
   // Offscreen canvas used as live 3D texture source (1024x1024 preview)
   const preview3dCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -375,6 +386,11 @@ export const App: React.FC = () => {
     };
   }, [replaceRecipeSilent]);
 
+  const panelClipMasks = useMemo(
+    () => (uvHeatmapImg ? buildPanelClipCanvasesFromHeatmap(uvHeatmapImg, 512) : undefined),
+    [uvHeatmapImg]
+  );
+
   // Re-render 3D preview texture whenever recipe or assets change
   useEffect(() => {
     if (!preview3dCanvasRef.current) {
@@ -390,12 +406,13 @@ export const App: React.FC = () => {
         showBleedMargin,
         selectedLayerId: null,
         zones: customZones,
+        panelClipMasks,
         maskPreview,
         maskCutoff,
       }
     );
     setTextureRevision((r) => r + 1);
-  }, [recipe, imagesByRef, showBleedMargin, customZones, maskPreview, maskCutoff]);
+  }, [recipe, imagesByRef, showBleedMargin, customZones, panelClipMasks, maskPreview, maskCutoff]);
 
   const selectedLayer = useMemo(
     () => recipe.layers.find((l) => l.id === selectedLayerId) ?? null,
@@ -522,6 +539,131 @@ export const App: React.FC = () => {
     setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
     setSelectedLayerId(newId);
   };
+
+  const handleAddTextDecal = async () => {
+    const label = decalTextValue.trim() || "VITASHA";
+    const c = document.createElement("canvas");
+    c.width = 1024;
+    c.height = 320;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.font = `${decalTextItalic ? "italic " : ""}900 176px ${decalTextFont}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 22;
+    ctx.strokeStyle = decalStrokeColor;
+    ctx.strokeText(label, c.width / 2, c.height / 2);
+    ctx.fillStyle = decalTextColor;
+    ctx.fillText(label, c.width / 2, c.height / 2);
+
+    const pngBytes = await canvasToPngBytes(c);
+    const img = await bytesToHtmlImage(pngBytes, "image/png");
+    const assetRef = `assets/text_${Date.now()}.png`;
+    const sha = await sha256Bytes(pngBytes);
+    setAssetsBytes((prev) => new Map(prev).set(assetRef, pngBytes));
+    setImagesByRef((prev) => new Map(prev).set(assetRef, img));
+
+    const targetZoneId =
+      selectedLayer?.uv_zone && selectedLayer.uv_zone !== "full_uv"
+        ? selectedLayer.uv_zone
+        : availableZoneIds?.find((z) => z !== "full_uv") ?? "body_left";
+    const fit = fitTransformInZone(customZones[targetZoneId] ?? customZones.full_uv, c.width / c.height, 0.8);
+    const newId = `text_${Date.now().toString(36)}`;
+    const layer: RecipeLayer = {
+      id: newId,
+      type: "vector",
+      name: `Text: ${label.slice(0, 24)}`,
+      asset_ref: assetRef,
+      uv_zone: targetZoneId,
+      transform: { ...fit, rotation_deg: 0, anchor: "center" },
+      blend: { mode: "normal", opacity: 1 },
+      mirror: {
+        enabled: targetZoneId === "body_left" || targetZoneId === "body_right",
+        axis: "horizontal",
+        target_zone: getSymmetricPartnerZone(targetZoneId),
+      },
+      clip_to_zone: true,
+      locked: false,
+      visible: true,
+      asset_sha256: sha,
+    };
+    setRecipe((prev) => ({ ...prev, layers: [...prev.layers, layer] }));
+    setSelectedLayerId(newId);
+    setTextToolOpen(false);
+    setExportStatus(`Added typography decal '${label}' to ${targetZoneId}.`);
+  };
+
+  const handleAddStripeDecal = async () => {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 1024;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const grad = ctx.createLinearGradient(0, 0, c.width, c.height);
+    grad.addColorStop(0, decalStrokeColor);
+    grad.addColorStop(1, decalTextColor);
+    ctx.fillStyle = grad;
+    ctx.fillRect(110, 0, 110, 1024);
+    ctx.fillRect(292, 0, 110, 1024);
+    ctx.fillStyle = "#090d16";
+    ctx.fillRect(228, 0, 16, 1024);
+    ctx.fillRect(268, 0, 16, 1024);
+
+    const pngBytes = await canvasToPngBytes(c);
+    const img = await bytesToHtmlImage(pngBytes, "image/png");
+    const assetRef = `assets/stripe_${Date.now()}.png`;
+    const sha = await sha256Bytes(pngBytes);
+    setAssetsBytes((prev) => new Map(prev).set(assetRef, pngBytes));
+    setImagesByRef((prev) => new Map(prev).set(assetRef, img));
+
+    const targetZoneId: UvZone =
+      availableZoneIds && !availableZoneIds.includes("hood")
+        ? availableZoneIds.find((z) => z !== "full_uv") ?? "hood"
+        : "hood";
+    const fit = fitTransformInZone(customZones[targetZoneId] ?? customZones.full_uv, c.width / c.height, 0.9);
+    const newId = `stripe_${Date.now().toString(36)}`;
+    const layer: RecipeLayer = {
+      id: newId,
+      type: "vector",
+      name: "Dual Racing Stripes",
+      asset_ref: assetRef,
+      uv_zone: targetZoneId,
+      transform: { ...fit, rotation_deg: 0, anchor: "center" },
+      blend: { mode: "normal", opacity: 0.94 },
+      mirror: { enabled: false, axis: "horizontal" },
+      clip_to_zone: true,
+      locked: false,
+      visible: true,
+      asset_sha256: sha,
+    };
+    setRecipe((prev) => ({ ...prev, layers: [...prev.layers, layer] }));
+    setSelectedLayerId(newId);
+    setExportStatus(`Added clipped Dual Racing Stripes to ${targetZoneId}.`);
+  };
+
+  const handleSelectZoneFrom3D = useCallback(
+    (clickedZone: UvZone) => {
+      const zoneInfo = customZones[clickedZone];
+      if (selectedLayer && !selectedLayer.locked) {
+        updateLayer(selectedLayer.id, (l) => moveLayerToZone(l, clickedZone, customZones));
+        setExportStatus(
+          `Moved '${selectedLayer.name}' to 3D clicked panel: ${zoneInfo?.label ?? clickedZone}.`
+        );
+        return;
+      }
+      const existingInZone = [...recipe.layers]
+        .reverse()
+        .find((l) => l.visible && l.uv_zone === clickedZone);
+      if (existingInZone) {
+        setSelectedLayerId(existingInZone.id);
+      }
+      setExportStatus(`3D Panel selected: ${zoneInfo?.label ?? clickedZone} (${clickedZone}).`);
+    },
+    [selectedLayer, customZones, recipe.layers, updateLayer]
+  );
 
   const handleAddFillLayer = () => {
     const newId = `fill_${Date.now().toString(36)}`;
@@ -807,7 +949,13 @@ export const App: React.FC = () => {
       { ...recipe, project_id: projectId },
       imagesByRef,
       { width: 512, height: 512 },
-      { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
+      {
+        showUvOverlay: false,
+        showBleedMargin: false,
+        selectedLayerId: null,
+        zones: customZones,
+        panelClipMasks,
+      }
     );
     const previewPng = await canvasToPngBytes(previewCanvas);
 
@@ -823,6 +971,7 @@ export const App: React.FC = () => {
         { width: resolutionSize, height: resolutionSize },
         {
           zones: customZones,
+          panelClipMasks,
           showUvOverlay: false,
           showBleedMargin: false,
           showUvHeatmap: false,
@@ -858,7 +1007,13 @@ export const App: React.FC = () => {
         { ...recipe, project_id: projectId },
         imagesByRef,
         { width: resolutionSize, height: resolutionSize },
-        { showUvOverlay: false, showBleedMargin: false, selectedLayerId: null, zones: customZones }
+        {
+          showUvOverlay: false,
+          showBleedMargin: false,
+          selectedLayerId: null,
+          zones: customZones,
+          panelClipMasks,
+        }
       );
       bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
     }
@@ -1583,25 +1738,59 @@ export const App: React.FC = () => {
             })()}
             {(() => {
               const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
-              if (!activePreset?.liveries || activePreset.liveries.length === 0) return null;
+              const panels =
+                activePreset?.uvPanels ??
+                availableZoneIds?.filter((z) => z !== "full_uv") ??
+                [];
               return (
-                <div style={{ marginBottom: "8px" }}>
-                  <div className="field-label" style={{ marginBottom: "4px" }}>
-                    Built-in Liveries ({activePreset.id})
-                  </div>
-                  <div className="btn-row" style={{ flexWrap: "wrap", gap: "4px" }}>
-                    {activePreset.liveries.map((liv) => (
-                      <button
-                        key={liv.id}
-                        type="button"
-                        className="btn-secondary small"
-                        onClick={() => void handleApplyLocalLivery(liv)}
-                      >
-                        {liv.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <>
+                  {panels.length > 0 && (
+                    <div style={{ marginBottom: "8px" }}>
+                      <div className="field-label" style={{ marginBottom: "3px" }}>
+                        Mapped UV2 Panels ({panels.length}/8)
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "3px" }}>
+                        {panels.map((pid) => {
+                          const z = customZones[pid];
+                          return (
+                            <span
+                              key={pid}
+                              style={{
+                                fontSize: "10px",
+                                padding: "2px 6px",
+                                borderRadius: "4px",
+                                border: `1px solid ${z?.color ?? "#475569"}`,
+                                color: z?.color ?? "#cbd5e1",
+                                background: "rgba(15,23,42,0.7)",
+                              }}
+                            >
+                              {z?.label ?? pid}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {activePreset?.liveries && activePreset.liveries.length > 0 && (
+                    <div style={{ marginBottom: "8px" }}>
+                      <div className="field-label" style={{ marginBottom: "4px" }}>
+                        Built-in Liveries ({activePreset.id})
+                      </div>
+                      <div className="btn-row" style={{ flexWrap: "wrap", gap: "4px" }}>
+                        {activePreset.liveries.map((liv) => (
+                          <button
+                            key={liv.id}
+                            type="button"
+                            className="btn-secondary small"
+                            onClick={() => void handleApplyLocalLivery(liv)}
+                          >
+                            {liv.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
               );
             })()}
             <div className="btn-row" style={{ flexWrap: "wrap", marginTop: "4px" }}>
@@ -1732,7 +1921,7 @@ export const App: React.FC = () => {
               <span className="panel-title">
                 <Layers size={15} /> Layers ({recipe.layers.length})
               </span>
-              <div className="btn-row">
+              <div className="btn-row" style={{ flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className="btn-secondary small"
@@ -1749,6 +1938,22 @@ export const App: React.FC = () => {
                 >
                   Starter
                 </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  title="Generate sharp racing/brand typography layer"
+                  onClick={() => setTextToolOpen((v) => !v)}
+                >
+                  <Type size={13} /> Text
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  title="Add clipped dual racing stripes"
+                  onClick={() => void handleAddStripeDecal()}
+                >
+                  <Sparkles size={13} /> Stripes
+                </button>
                 <label className="btn-secondary small file-btn">
                   <Upload size={13} /> Decal
                   <input
@@ -1762,6 +1967,68 @@ export const App: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {textToolOpen && (
+              <div className="mask-box" style={{ marginBottom: "8px" }}>
+                <div className="grid-2">
+                  <label className="field-label">
+                    Decal Text
+                    <input
+                      type="text"
+                      value={decalTextValue}
+                      onChange={(e) => setDecalTextValue(e.target.value)}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Font Style
+                    <select
+                      value={decalTextFont}
+                      onChange={(e) => setDecalTextFont(e.target.value)}
+                    >
+                      <option value="Impact, Arial Black, sans-serif">Impact Racing</option>
+                      <option value="Arial Black, sans-serif">Heavy Sans</option>
+                      <option value="Georgia, serif">Classic Serif</option>
+                      <option value="Consolas, monospace">Tech Mono</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="btn-row" style={{ marginTop: "6px", flexWrap: "wrap" }}>
+                  <label className="field-label" style={{ flexDirection: "row", alignItems: "center", gap: "4px" }}>
+                    Fill
+                    <input
+                      type="color"
+                      value={decalTextColor}
+                      onChange={(e) => setDecalTextColor(e.target.value)}
+                      style={{ width: "28px", height: "22px", padding: 0 }}
+                    />
+                  </label>
+                  <label className="field-label" style={{ flexDirection: "row", alignItems: "center", gap: "4px" }}>
+                    Outline
+                    <input
+                      type="color"
+                      value={decalStrokeColor}
+                      onChange={(e) => setDecalStrokeColor(e.target.value)}
+                      style={{ width: "28px", height: "22px", padding: 0 }}
+                    />
+                  </label>
+                  <label className="checkbox-inline" style={{ fontSize: "11px" }}>
+                    <input
+                      type="checkbox"
+                      checked={decalTextItalic}
+                      onChange={(e) => setDecalTextItalic(e.target.checked)}
+                    />
+                    Italic
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-primary small"
+                    onClick={() => void handleAddTextDecal()}
+                  >
+                    Add Text Layer
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="layer-list">
               {[...recipe.layers].reverse().map((layer) => {
@@ -1964,6 +2231,7 @@ export const App: React.FC = () => {
                 uvWireframeOpacity={uvWireframeOpacity}
                 showUvHeatmap={showUvHeatmap}
                 uvHeatmapImage={uvHeatmapImg}
+                panelClipMasks={panelClipMasks}
                 maskPreview={maskPreview}
                 maskCutoff={maskCutoff}
                 onSelectLayer={setSelectedLayerId}
@@ -1999,6 +2267,8 @@ export const App: React.FC = () => {
                 customGlbBytes={customGlbBytes}
                 flipTextureY={customGlbBytes ? flipGlbUvY : true}
                 projectionMode={glbProjectionMode}
+                uvHeatmapImage={uvHeatmapImg}
+                onSelectZoneFrom3D={handleSelectZoneFrom3D}
                 onMeshInspect={setGlbInspectSummary}
                 onMeshLoadError={(msg) => setExportStatus(`GLB load error: ${msg}`)}
               />
@@ -2041,11 +2311,18 @@ export const App: React.FC = () => {
                       )
                     }
                   >
-                    {Object.values(customZones).map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.label} ({z.id})
-                      </option>
-                    ))}
+                    {Object.values(customZones).map((z) => {
+                      const unmapped =
+                        z.id !== "full_uv" &&
+                        availableZoneIds &&
+                        availableZoneIds.filter((id) => id !== "full_uv").length > 0 &&
+                        !availableZoneIds.includes(z.id);
+                      return (
+                        <option key={z.id} value={z.id}>
+                          {z.label} ({z.id}){unmapped ? " [no UV2]" : ""}
+                        </option>
+                      );
+                    })}
                   </select>
                 </label>
               </div>
@@ -2446,7 +2723,21 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              <div className="mirror-box">
+              <div className="mirror-box" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    disabled={selectedLayer.locked || selectedLayer.uv_zone === "full_uv"}
+                    checked={Boolean(selectedLayer.clip_to_zone)}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) => ({
+                        ...l,
+                        clip_to_zone: e.target.checked,
+                      }))
+                    }
+                  />
+                  <Scissors size={14} /> Clip Layer to Panel ({selectedLayer.uv_zone})
+                </label>
                 <label className="checkbox-inline">
                   <input
                     type="checkbox"

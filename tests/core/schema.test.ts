@@ -191,4 +191,29 @@ describe("Core Schema, Checksum & PNG Validators", () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("accepts clip_to_zone boolean flag on RecipeLayer schema", () => {
+    const res = validateRecipeDocument({
+      schema_version: "1.0.0",
+      project_id: "clip_zone_proj",
+      canvas: { aspect_ratio: 1.0, bleed_margin: 0.015, background_color: "#111827ff" },
+      layers: [
+        {
+          id: "hood_clip",
+          type: "vector",
+          name: "Clipped Stripe",
+          asset_ref: "assets/stripe.png",
+          uv_zone: "hood",
+          transform: { x: 0.25, y: 0.5, scale_x: 0.2, scale_y: 0.2, rotation_deg: 0 },
+          blend: { mode: "normal", opacity: 1 },
+          mirror: { enabled: false, axis: "horizontal" },
+          clip_to_zone: true,
+          locked: false,
+          visible: true,
+        },
+      ],
+    });
+    expect(res.valid).toBe(true);
+    expect(res.errors).toEqual([]);
+  });
 });

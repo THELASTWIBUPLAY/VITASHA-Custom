@@ -17,6 +17,13 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    proxy: {
+      "/bridge-proxy": {
+        target: "http://127.0.0.1:47832",
+        changeOrigin: true,
+        rewrite: (reqPath) => reqPath.replace(/^\/bridge-proxy/, "") || "/",
+      },
+    },
     fs: {
       allow: [repoRoot],
     },

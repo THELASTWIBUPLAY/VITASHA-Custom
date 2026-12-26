@@ -117,6 +117,8 @@ export interface RecipeLayer {
   locked: boolean;
   visible: boolean;
   fill_color?: string;
+  /** Clips rendered pixels to the assigned UV panel silhouette / zone bounds */
+  clip_to_zone?: boolean;
   /** Optional BYOK AI provenance metadata */
   ai_assisted?: boolean;
   prompt_hash?: string;

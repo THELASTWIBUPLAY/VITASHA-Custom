@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.5.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.6.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.5.0` Alpha)**
+> **Status: Active Development (`v0.6.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,12 +20,17 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.5.0`
-- **Full `115 / 115` Vehicle Stock Hash Mapping:** `scripts/extract_vehicles.py` now parses extracted `vehicle_metadata.rpf` (`<vehicle>/vehicleinfostr.zmt.xml` `_0xB07176AB` / `_0xD62C0436` pairs) alongside `vicerpf names textures` (`texture-labels.tsv`) and silhouette IoU fallback — resolving diffuse/mask slots and stock preview thumbnails for all `115` local vehicles (including partial decals like `paragon`, `iota`, `zorrusso`, `emperor`, and `ruiner`).
-- **Native `TEXCOORD_2`, Per-Panel `uv_zones.json` & Cab-Over Classification Fix:** `extract_vehicles.py` & `importer/bridge.ts` auto-detect the newest `vicerpf.exe` (`vicerpf 0.15.0` tested), read native `TEXCOORD_2` directly from `vicerpf 0.10+` `.glb` exports (with `.zft` fallback), fix cab-over/truck panel normals (`iota`), and write contiguous per-panel bounding boxes (`hood`, `roof`, `trunk`, `body_left`, `body_right`, `front_bumper`, `rear_bumper`, `spoiler`, `full_uv`) into each car's `uv_zones.json`.
-- **Studio Vehicle-Switching Fit, "Starter" Reset & Bridge Health Indicator:** Switching vehicles cleanly remaps matching zones and re-anchors missing zones onto available panels; the Layers bar adds 1-click **Fit** and **Starter** controls, and the Importer Bridge badge shows the detected `vicerpf` version from `/health`.
-- **Standalone Decal Slot Research (`vicerpf 0.15.0` Offline Prototype):** Verified offline via `vicerpf mod check` (`0 errors`) that appending a new `_0xB07176AB` + `_0x0CAEF606` (`0x46268FEE`) record into `sultan/vehicleinfo.zmt.xml` & `sultan/vehicleinfostr.zmt.xml` paired with an added `<hash>.png` in `ttdb_vehicles_loose_0_1.ttpf` validates cleanly without overwriting stock liveries (live in-game verification of added metadata slots remains future work).
-- **Updated Toolchain Sync:** Tested against **`vicerpf 0.15.0`**, **`vicerpf_mods.dll v0.2.7`**, and **`ViceHook 0.34.0`**, with rebuilt `VITASHA.asi` deployed to `VODKA`.
+### What's New in `v0.6.0`
+- **Experimental Standalone Decal Slot Mode (`packs.rpf` + `global.json`):** New [standaloneSlot.ts](importer/standaloneSlot.ts) builder + Bridge `/api/vicerpf-standalone-check`, **Deploy Mode** selector (*Replace Stock Livery* vs *Standalone Slot*), custom `global.json` display name input, and 1-click **Check XML Slot** (verified offline with `vicerpf 0.15.0 mod check` -> `0 errors` without overwriting stock liveries).
+- **`vicerpf mod live` Watcher + Vite Dev Proxy & Chrome PNA:** Local Importer Bridge now includes `Access-Control-Allow-Private-Network: true`, `/bridge-proxy` dev routing in `vite.config.ts`, and **Start Live / Push Live / Stop Live** endpoints to hot-write PNG revisions while testing.
+- **Studio Forza-Grade Tools (Clip-to-Panel, 3D Click/Cameras, Text & Stripes, UV2 Badges):**
+  - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Clips rendered pixels cleanly inside the active panel mask derived from `heatmap.png` both during preview and final bake.
+  - **3D Click-to-Select Panel & Quick Camera Angles:** Click directly on any body panel in `Viewport3D` (`Iso`, `Top`, `Left`, `Right`, `Front`, `Rear`) to target its UV zone cleanly.
+  - **Built-in Typography Decal & Dual Racing Stripes Tool:** Generate crisp outlined text layers and clipped racing stripes directly inside Studio.
+  - **Mapped UV2 Panels Badges & Enriched Slot Labels:** `extract_vehicles.py` now records per-car `uvPanels` (`115/115` vehicles) and kit `Slot #` / `--lang-dir` / shader role tags.
+
+### Highlights from `v0.5.0`
+- **Full `115 / 115` Vehicle Stock Hash Mapping:** `scripts/extract_vehicles.py` parses `vehicle_metadata.rpf`, `texture-labels.tsv`, and silhouette fallbacks with native `TEXCOORD_2`, cab-over fixes (`iota`), per-panel `uv_zones.json`, and **`vicerpf 0.15.0`** / **`ViceHook 0.34.0`** support.
 
 ### Highlights from `v0.4.0` & `v0.3.0`
 - **Pro 2D Canvas Manipulation & 3D Paint Finish Presets (`v0.4.0`):** Scroll-wheel **2D Zoom** (`100%–800%`), **Space+Drag / Middle-Drag Pan**, on-canvas resize/rotate handles, **Aspect Ratio Lock**, **3D Finish** presets (**Glossy**, **Satin**, **Matte**, **Metallic**), layered `.svg` / `.zip` template packs, and `VITASHA.asi` Auto-Switch / Rescan menu actions.

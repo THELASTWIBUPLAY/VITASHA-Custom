@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.5.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.6.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.5.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.6.0` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,12 +20,17 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.5.0`
-- **Pemetaan Hash Stock `115 / 115` Kendaraan (100%):** `scripts/extract_vehicles.py` kini membaca `vehicle_metadata.rpf` (`<vehicle>/vehicleinfostr.zmt.xml` record `_0xB07176AB` / `_0xD62C0436`), `vicerpf names textures` (`texture-labels.tsv`), serta fallback IoU siluet — memetakan hash difus/mask dan thumbnail preview untuk seluruh `115` kendaraan lokal (termasuk livery parsial seperti `paragon`, `iota`, `zorrusso`, `emperor`, dan `ruiner`).
-- **Native `TEXCOORD_2`, Bound Panel `uv_zones.json` & Perbaikan Cab-Over (`iota`):** `extract_vehicles.py` dan `importer/bridge.ts` otomatis mendeteksi versi `vicerpf.exe` terbaru (`vicerpf 0.15.0`), membaca `TEXCOORD_2` langsung dari `.glb` (`vicerpf 0.10+`, tetap mendukung fallback `.zft`), memperbaiki klasifikasi panel truk/kabin datar seperti `iota`, dan menulis bounding box per-panel (`hood`, `roof`, `trunk`, `body_left`, `body_right`, `front_bumper`, `rear_bumper`, `spoiler`, `full_uv`) ke setiap `uv_zones.json`.
-- **Remapping Studio, Tombol "Fit / Starter" & Status `vicerpf` Bridge:** Perpindahan kendaraan kini memetakan ulang layer dengan rapi dan menambatkan ulang layer yang panelnya tidak tersedia di mobil tujuan, ditambah tombol 1-klik **Fit** & **Starter** di bar **Layers** serta tampilan versi `vicerpf` pada status **Local Importer Bridge**.
-- **Riset Slot Dekal Standalone (`vicerpf 0.15.0` Offline Prototype):** Terverifikasi secara offline lewat `vicerpf mod check` (`0 errors`) bahwa penambahan item `_0xB07176AB` + `_0x0CAEF606` (`0x46268FEE`) ke `sultan/vehicleinfo.zmt.xml` & `vehicleinfostr.zmt.xml` beserta tekstur baru `<hash>.png` di `ttdb_vehicles_loose_0_1.ttpf` lolos validasi schema tanpa menimpa livery bawaan (pengujian langsung di dalam game menjadi langkah riset berikutnya).
-- **Sinkronisasi Toolchain Terbaru:** Divalidasi dengan **`vicerpf 0.15.0`**, **`vicerpf_mods.dll v0.2.7`**, dan **`ViceHook 0.34.0`**, dengan `VITASHA.asi` (`v0.4.0` Auto-Switch / Rescan) sudah dipasang & di-probe di `VODKA`.
+### Pembaruan di `v0.6.0`
+- **Mode Experimental Standalone Decal Slot (`packs.rpf` + `global.json`):** Modul [standaloneSlot.ts](importer/standaloneSlot.ts) + endpoint `/api/vicerpf-standalone-check`, pilihan **Deploy Mode** (*Replace Stock Livery* vs *Standalone Slot*), input nama livery in-game (`global.json`), serta tombol **Check XML Slot** (terverifikasi offline via `vicerpf 0.15.0 mod check` -> `0 errors` tanpa menimpa livery bawaan).
+- **`vicerpf mod live` Watcher + Proxy Dev Vite & PNA Chromium:** Local Importer Bridge menambahkan `Access-Control-Allow-Private-Network: true`, routing `/bridge-proxy` di `vite.config.ts`, serta tombol **Start Live / Push Live / Stop Live** untuk dorong update PNG secara langsung.
+- **Fitur Studio Baru (Clip-to-Panel, Klik Panel 3D & Kamera, Text Tool, Badge UV2):**
+  - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Memotong stiker agar rapi mengikuti bentuk siluet panel dari `heatmap.png` di kanvas maupun saat bake akhir.
+  - **Klik Panel di Viewport 3D & Quick Camera:** Klik langsung bagian bodi mobil 3D + tombol **Iso / Top / Left / Right / Front / Rear**.
+  - **Text Decal & Dual Racing Stripes Bawaan:** Membuat stiker teks ber-outline dan strip balap langsung di Studio tanpa app eksternal.
+  - **Badge `Mapped UV2 Panels` & Info Slot Diperkaya:** Menampilkan panel UV2 apa saja yang aktif per kendaraan (`115/115`) beserta metadata urutan `Slot #` / jenis shader.
+
+### Fitur Utama `v0.5.0`
+- **Pemetaan Hash `115 / 115` Kendaraan (100%):** `extract_vehicles.py` membaca `vehicle_metadata.rpf`, `texture-labels.tsv`, serta siluet IoU dengan `TEXCOORD_2` asli, perbaikan `iota`, bounding `uv_zones.json` per-panel, serta dukungan **`vicerpf 0.15.0`** & **`ViceHook 0.34.0`**.
 
 ### Fitur Utama `v0.4.0` & `v0.3.0`
 - **Kontrol Kanvas 2D Pro & Preset Cat 3D (`v0.4.0`):** **2D Zoom** (`100%–800%`), **Pan** (`Space+Drag`), resize/rotate handle di kanvas, **Aspect Lock**, preset **3D Finish** (**Glossy**, **Satin**, **Matte**, **Metallic**), paket template berlapis `.svg`/`.zip`, serta tombol **Activate Livery (Auto-Switch)** & **Rescan** di `VITASHA.asi`.

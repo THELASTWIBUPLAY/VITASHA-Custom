@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { unzipSync } from "fflate";
 import { decodePngToRgba } from "../core/converter/dds.js";
+import { stageStandaloneSlotModFolder } from "./standaloneSlot.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -233,6 +234,7 @@ function sendJson(
     ...(allowedOrigin ? { "Access-Control-Allow-Origin": allowedOrigin } : {}),
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Private-Network": "true",
     Vary: "Origin",
   });
   res.end(body);
@@ -280,10 +282,13 @@ function resolveSafeZipEntry(rootDir: string, entryPath: string): string {
 interface PreparedVicerpfMod {
   modName: string;
   vehicleId: string;
+  deployMode: "replace" | "standalone";
   targetHash: string;
   targetStore: string;
   maskHash: string | null;
   maskStore: string | null;
+  labelHash32?: string;
+  checkOutput?: string;
   tmpRoot: string;
   modDir: string;
 }
@@ -298,6 +303,11 @@ async function stageVicerpfModFolder(
   const rawHash = typeof body.targetHash === "string" ? body.targetHash.trim().toLowerCase() : "";
   const rawMaskHash = typeof body.maskHash === "string" ? body.maskHash.trim().toLowerCase() : "";
   const rawModName = typeof body.modName === "string" ? body.modName.trim() : "";
+  const deployMode = body.deployMode === "standalone" ? "standalone" : "replace";
+  const displayName =
+    typeof body.displayName === "string" && body.displayName.trim()
+      ? body.displayName.trim().slice(0, 64)
+      : rawModName || "VITASHA Custom Livery";
 
   if (!exportZipBase64) {
     throw new Error("Missing 'exportZipBase64' payload.");
@@ -317,19 +327,12 @@ async function stageVicerpfModFolder(
   }
   const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
     mod_id?: string;
+    name?: string;
     target?: { vehicle_id?: string; livery_slot?: string };
     files?: { diffuse?: string; mask?: string };
   };
   const vehicleId = (manifest.target?.vehicle_id ?? "unknown").toLowerCase();
   const liverySlot = (manifest.target?.livery_slot ?? "").toLowerCase();
-  const targetHash =
-    rawHash ||
-    (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
-  if (!targetHash) {
-    throw new Error(
-      `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash or run npm run extract-vehicles -- --match-hashes.`
-    );
-  }
 
   const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
   const diffuseBytes = entries[diffusePath];
@@ -341,7 +344,48 @@ async function stageVicerpfModFolder(
     (maskRel ? entries[maskRel] : undefined) ??
     Object.entries(entries).find(([k]) => k.endsWith("_mask.png"))?.[1];
 
-  const modName = (rawModName || `vitasha-${vehicleId}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const modName = (rawModName || `vitasha-${deployMode === "standalone" ? "slot-" : ""}${vehicleId}`).replace(
+    /[^a-zA-Z0-9_-]/g,
+    "_"
+  );
+
+  if (deployMode === "standalone") {
+    const resolvedGameDir =
+      typeof body.gameDir === "string" && body.gameDir.trim() ? body.gameDir.trim() : gameDir;
+    const standalone = await stageStandaloneSlotModFolder({
+      gameDir: resolvedGameDir,
+      vicerpfExe,
+      vehicleId,
+      modName,
+      displayName: displayName || manifest.name || modName,
+      diffusePngBytes: diffuseBytes,
+      maskPngBytes: maskBytes ? buildGtaLiveryMaskPng(maskBytes) : undefined,
+      targetHash: rawHash || undefined,
+      maskHash: rawMaskHash || undefined,
+    });
+    return {
+      modName: standalone.modName,
+      vehicleId: standalone.vehicleId,
+      deployMode: "standalone",
+      targetHash: standalone.targetHash,
+      targetStore: standalone.targetStore,
+      maskHash: standalone.maskHash,
+      maskStore: standalone.maskStore,
+      labelHash32: standalone.labelHash32,
+      checkOutput: standalone.checkOutput,
+      tmpRoot: standalone.tmpRoot,
+      modDir: standalone.modDir,
+    };
+  }
+
+  const targetHash =
+    rawHash ||
+    (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
+  if (!targetHash) {
+    throw new Error(
+      `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash or run npm run extract-vehicles -- --match-hashes.`
+    );
+  }
   const targetStore =
     typeof body.targetStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.targetStore.trim())
       ? body.targetStore.trim()
@@ -380,6 +424,7 @@ async function stageVicerpfModFolder(
     return {
       modName,
       vehicleId,
+      deployMode: "replace",
       targetHash,
       targetStore,
       maskHash,
@@ -393,8 +438,36 @@ async function stageVicerpfModFolder(
   }
 }
 
+interface LiveWatchSession {
+  proc: ChildProcess | null;
+  runner: RunnerKind;
+  modDir: string;
+  tmpRoot: string;
+  modName: string;
+  targetHash: string;
+  targetStore: string;
+  logs: string[];
+  active: boolean;
+}
+
 export function createImporterBridgeServer(): http.Server {
-  return http.createServer(async (req, res) => {
+  let liveSession: LiveWatchSession | null = null;
+
+  const stopLiveSession = async () => {
+    if (!liveSession) return;
+    const prev = liveSession;
+    liveSession = null;
+    if (prev.proc && !prev.proc.killed) {
+      try {
+        prev.proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    await fs.rm(prev.tmpRoot, { recursive: true, force: true }).catch(() => {});
+  };
+
+  const server = http.createServer(async (req, res) => {
     const allowedOrigin = isAllowedOrigin(req.headers.origin);
 
     if (req.method === "OPTIONS") {
@@ -402,6 +475,7 @@ export function createImporterBridgeServer(): http.Server {
         ...(allowedOrigin ? { "Access-Control-Allow-Origin": allowedOrigin } : {}),
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Private-Network": "true",
         Vary: "Origin",
       });
       res.end();
@@ -570,8 +644,42 @@ export function createImporterBridgeServer(): http.Server {
               "--mods",
               resolvedVicerpfMods,
             ],
-            { timeout: 120_000 }
+            { timeout: 240_000 }
           );
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              modName: staged.modName,
+              vehicleId: staged.vehicleId,
+              deployMode: staged.deployMode,
+              targetHash: staged.targetHash,
+              targetStore: staged.targetStore,
+              maskHash: staged.maskHash,
+              maskStore: staged.maskStore,
+              ...(staged.labelHash32 ? { labelHash32: staged.labelHash32 } : {}),
+              ...(staged.checkOutput ? { checkOutput: staged.checkOutput } : {}),
+              layer: runner,
+              output: (stdout || stderr || "Installed").trim(),
+            },
+            allowedOrigin
+          );
+        } finally {
+          await fs.rm(staged.tmpRoot, { recursive: true, force: true });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-standalone-check") {
+        const body = await readJsonBody(req);
+        const vicerpfExe = resolveVicerpfExe();
+        const staged = await stageVicerpfModFolder(
+          { ...body, deployMode: "standalone" },
+          vicerpfExe,
+          DEFAULT_GAME_DIR
+        );
+        try {
           sendJson(
             res,
             200,
@@ -583,14 +691,168 @@ export function createImporterBridgeServer(): http.Server {
               targetStore: staged.targetStore,
               maskHash: staged.maskHash,
               maskStore: staged.maskStore,
-              layer: runner,
-              output: (stdout || stderr || "Installed").trim(),
+              labelHash32: staged.labelHash32,
+              checkOutput: staged.checkOutput,
             },
             allowedOrigin
           );
         } finally {
           await fs.rm(staged.tmpRoot, { recursive: true, force: true });
         }
+        return;
+      }
+
+      if (req.method === "GET" && reqUrl.pathname === "/api/vicerpf-live-status") {
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            active: Boolean(liveSession?.active),
+            runner: liveSession?.runner ?? null,
+            modName: liveSession?.modName ?? null,
+            targetHash: liveSession?.targetHash ?? null,
+            targetStore: liveSession?.targetStore ?? null,
+            logs: liveSession?.logs.slice(-12) ?? [],
+          },
+          allowedOrigin
+        );
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-live-start") {
+        const body = await readJsonBody(req);
+        const runner = (body.runner ?? "vodka") as RunnerKind;
+        if (!SUPPORTED_RUNNERS.includes(runner)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
+          return;
+        }
+        await stopLiveSession();
+        const resolvedVicerpfMods = resolveVicerpfModsRoot(runner, body.modsRoot);
+        const vicerpfExe = resolveVicerpfExe();
+        const staged = await stageVicerpfModFolder(
+          { ...body, deployMode: "replace" },
+          vicerpfExe,
+          DEFAULT_GAME_DIR
+        );
+        const outRpfDir = path.join(resolvedVicerpfMods, "rpf");
+        const proc = spawn(
+          vicerpfExe,
+          [
+            "mod",
+            "live",
+            DEFAULT_GAME_DIR,
+            staged.modDir,
+            "--layer",
+            runner,
+            "-o",
+            outRpfDir,
+          ],
+          { stdio: ["ignore", "pipe", "pipe"] }
+        );
+        const session: LiveWatchSession = {
+          proc,
+          runner,
+          modDir: staged.modDir,
+          tmpRoot: staged.tmpRoot,
+          modName: staged.modName,
+          targetHash: staged.targetHash,
+          targetStore: staged.targetStore,
+          logs: [],
+          active: true,
+        };
+        const appendLog = (chunk: Buffer) => {
+          for (const ln of chunk.toString("utf8").split(/\r?\n/)) {
+            const clean = ln.trim();
+            if (clean) {
+              session.logs.push(clean);
+              if (session.logs.length > 40) session.logs.shift();
+            }
+          }
+        };
+        proc.stdout?.on("data", appendLog);
+        proc.stderr?.on("data", appendLog);
+        proc.on("exit", (code) => {
+          session.active = false;
+          session.logs.push(`vicerpf mod live exited (${code ?? "signal"})`);
+        });
+        liveSession = session;
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            active: true,
+            runner,
+            modName: staged.modName,
+            targetHash: staged.targetHash,
+            targetStore: staged.targetStore,
+          },
+          allowedOrigin
+        );
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-live-push") {
+        if (!liveSession || !liveSession.active) {
+          sendJson(
+            res,
+            409,
+            { error: "No active vicerpf mod live session. Click Start Live first." },
+            allowedOrigin
+          );
+          return;
+        }
+        const body = await readJsonBody(req);
+        const exportZipBase64 =
+          typeof body.exportZipBase64 === "string" ? body.exportZipBase64 : "";
+        if (!exportZipBase64) {
+          sendJson(res, 400, { error: "Missing 'exportZipBase64' payload." }, allowedOrigin);
+          return;
+        }
+        const entries = unzipSync(new Uint8Array(Buffer.from(exportZipBase64, "base64")));
+        const manifestBytes = entries["mod_manifest.json"];
+        if (!manifestBytes) {
+          sendJson(res, 400, { error: "Missing mod_manifest.json in export ZIP." }, allowedOrigin);
+          return;
+        }
+        const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
+          files?: { diffuse?: string; mask?: string };
+        };
+        const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
+        const diffuseBytes = entries[diffusePath];
+        if (!diffuseBytes) {
+          sendJson(res, 400, { error: `Missing diffuse PNG '${diffusePath}'` }, allowedOrigin);
+          return;
+        }
+        const targetHash =
+          typeof body.targetHash === "string" && /^[0-9a-f]{16}$/i.test(body.targetHash.trim())
+            ? body.targetHash.trim().toLowerCase()
+            : liveSession.targetHash;
+        const targetStore =
+          typeof body.targetStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.targetStore.trim())
+            ? body.targetStore.trim()
+            : storeForHash(targetHash);
+        const texDst = path.join(liveSession.modDir, "data", "ttdb", "vehicles", targetStore, `${targetHash}.png`);
+        await fs.mkdir(path.dirname(texDst), { recursive: true });
+        await fs.writeFile(texDst, diffuseBytes);
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            pushedHash: targetHash,
+            pushedStore: targetStore,
+            logs: liveSession.logs.slice(-8),
+          },
+          allowedOrigin
+        );
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-live-stop") {
+        await stopLiveSession();
+        sendJson(res, 200, { ok: true, active: false }, allowedOrigin);
         return;
       }
 
@@ -674,6 +936,10 @@ export function createImporterBridgeServer(): http.Server {
       );
     }
   });
+  server.on("close", () => {
+    void stopLiveSession();
+  });
+  return server;
 }
 
 const isMainModule =

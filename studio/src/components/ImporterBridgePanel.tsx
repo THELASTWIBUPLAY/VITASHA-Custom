@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Download, HardDriveDownload, Play, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { Download, HardDriveDownload, Play, Radio, RefreshCw, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
 import type { RunnerKind } from "../../../core/schema/types.js";
 import type { ImportResult, RevertResult } from "../../../importer/service.js";
 
@@ -87,6 +87,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [installedMods, setInstalledMods] = useState<InstalledVicerpfMod[]>([]);
   const [modConflictCount, setModConflictCount] = useState(0);
   const [bridgeVicerpfLabel, setBridgeVicerpfLabel] = useState<string>("");
+  const [deployMode, setDeployMode] = useState<"replace" | "standalone">("replace");
+  const [standaloneLabel, setStandaloneLabel] = useState("");
+  const [liveActive, setLiveActive] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
 
@@ -95,11 +98,32 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const effectiveMaskHash = maskHash.trim().toLowerCase() || defaultMaskHash || "";
   const effectiveMaskStore = maskStore.trim() || defaultMaskStore || "";
 
+  const fetchBridgeJson = useCallback(
+    async (reqPath: string, init?: RequestInit, baseOverride?: string) => {
+      const cleanBase = (baseOverride ?? bridgeUrl).replace(/\/+$/, "");
+      try {
+        return await fetch(`${cleanBase}${reqPath}`, init);
+      } catch (err) {
+        const canUseDevProxy =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
+          cleanBase !== "/bridge-proxy";
+        if (!canUseDevProxy) throw err;
+        const proxyResp = await fetch(`/bridge-proxy${reqPath}`, init);
+        if (proxyResp.ok) setBridgeUrl("/bridge-proxy");
+        return proxyResp;
+      }
+    },
+    [bridgeUrl]
+  );
+
   const refreshInstalledMods = useCallback(
     async (baseUrl = bridgeUrl, targetRunner = runner) => {
       try {
-        const res = await fetch(
-          `${baseUrl.replace(/\/+$/, "")}/api/vicerpf-mods?runner=${encodeURIComponent(targetRunner)}`
+        const res = await fetchBridgeJson(
+          `/api/vicerpf-mods?runner=${encodeURIComponent(targetRunner)}`,
+          undefined,
+          baseUrl
         );
         if (!res.ok) return;
         const data = (await res.json()) as {
@@ -116,7 +140,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         // Ignore if offline
       }
     },
-    [bridgeUrl, runner]
+    [bridgeUrl, runner, fetchBridgeJson]
   );
 
   useEffect(() => {
@@ -130,7 +154,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const checkBridge = async () => {
     setBusy(true);
     try {
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/health`);
+      const resp = await fetchBridgeJson("/health");
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = (await resp.json()) as {
         ok?: boolean;
@@ -145,6 +169,15 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       setStatusText(
         `Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"}${vTag ? ` · ${vTag}` : ""})`
       );
+      try {
+        const liveRes = await fetchBridgeJson("/api/vicerpf-live-status");
+        if (liveRes.ok) {
+          const liveData = (await liveRes.json()) as { active?: boolean };
+          setLiveActive(Boolean(liveData.active));
+        }
+      } catch {
+        // ignore live status check failure
+      }
       await refreshInstalledMods();
     } catch {
       setConnected(false);
@@ -162,7 +195,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     try {
       const zipBytes = await onBuildExportZip();
       const exportZipBase64 = uint8ToBase64(zipBytes);
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/import`, {
+      const resp = await fetchBridgeJson("/api/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -217,7 +250,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setBusy(true);
     try {
       const targetPath = lastBackupMetaPath || modsRoot;
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/revert`, {
+      const resp = await fetchBridgeJson("/api/revert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetPath }),
@@ -247,18 +280,24 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
 
   const runVicerpfInstall = async () => {
     setBusy(true);
-    setStatusText(`Packing & installing via vicerpf (--layer ${runner})...`);
+    setStatusText(
+      deployMode === "standalone"
+        ? `Packing standalone slot & XML patch via vicerpf (--layer ${runner})...`
+        : `Packing & installing via vicerpf (--layer ${runner})...`
+    );
     try {
       const zipBytes = await onBuildExportZip();
       const exportZipBase64 = uint8ToBase64(zipBytes);
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-install`, {
+      const resp = await fetchBridgeJson("/api/vicerpf-install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           runner,
-          targetHash: effectiveTargetHash,
+          deployMode,
+          displayName: standaloneLabel.trim() || undefined,
+          targetHash: deployMode === "standalone" ? targetHash.trim().toLowerCase() || undefined : effectiveTargetHash,
           targetStore: effectiveTargetStore || undefined,
-          maskHash: effectiveMaskHash,
+          maskHash: deployMode === "standalone" ? maskHash.trim().toLowerCase() || undefined : effectiveMaskHash,
           maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
@@ -267,9 +306,11 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       const result = (await resp.json()) as {
         ok?: boolean;
         modName?: string;
+        deployMode?: string;
         targetHash?: string;
         targetStore?: string;
         maskHash?: string;
+        labelHash32?: string;
         layer?: string;
         error?: string;
       };
@@ -281,7 +322,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       }
       setStatusOk(true);
       setStatusText(
-        `Installed '${result.modName}' (${result.targetHash} -> ${result.targetStore}${
+        `${result.deployMode === "standalone" ? "Standalone Slot Installed" : "Installed"} '${result.modName}' (${result.targetHash} -> ${result.targetStore}${
           result.maskHash ? ` + mask ${result.maskHash}` : ""
         }) to ${result.layer} mods!`
       );
@@ -295,19 +336,155 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     }
   };
 
+  const runVicerpfStandaloneCheck = async () => {
+    setBusy(true);
+    setStatusText("Checking standalone slot XML + loose .ttpf with vicerpf mod check...");
+    try {
+      const zipBytes = await onBuildExportZip();
+      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const resp = await fetchBridgeJson("/api/vicerpf-standalone-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: standaloneLabel.trim() || undefined,
+          targetHash: targetHash.trim().toLowerCase() || undefined,
+          maskHash: maskHash.trim().toLowerCase() || undefined,
+          modName: customModName.trim() || undefined,
+          exportZipBase64,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        targetHash?: string;
+        labelHash32?: string;
+        checkOutput?: string;
+        error?: string;
+      };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setStatusOk(true);
+      setStatusText(
+        `Standalone mod check OK (${result.targetHash}, label ${result.labelHash32}): ${result.checkOutput ?? "0 errors"}`
+      );
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVicerpfLiveToggle = async () => {
+    setBusy(true);
+    try {
+      if (liveActive) {
+        const resp = await fetchBridgeJson("/api/vicerpf-live-stop", { method: "POST" });
+        const result = (await resp.json()) as { ok?: boolean; error?: string };
+        setConnected(true);
+        if (!resp.ok || result.error) {
+          setStatusOk(false);
+          setStatusText(result.error ?? `HTTP ${resp.status}`);
+          return;
+        }
+        setLiveActive(false);
+        setStatusOk(true);
+        setStatusText("Stopped vicerpf mod live watcher.");
+      } else {
+        setStatusText(`Starting vicerpf mod live (${runner})...`);
+        const zipBytes = await onBuildExportZip();
+        const exportZipBase64 = uint8ToBase64(zipBytes);
+        const resp = await fetchBridgeJson("/api/vicerpf-live-start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            runner,
+            modsRoot: modsRoot.trim() || undefined,
+            targetHash: effectiveTargetHash,
+            targetStore: effectiveTargetStore || undefined,
+            maskHash: effectiveMaskHash,
+            maskStore: effectiveMaskStore || undefined,
+            modName: customModName.trim() || undefined,
+            exportZipBase64,
+          }),
+        });
+        const result = (await resp.json()) as {
+          ok?: boolean;
+          targetHash?: string;
+          targetStore?: string;
+          error?: string;
+        };
+        setConnected(true);
+        if (!resp.ok || result.error) {
+          setStatusOk(false);
+          setStatusText(result.error ?? `HTTP ${resp.status}`);
+          return;
+        }
+        setLiveActive(true);
+        setStatusOk(true);
+        setStatusText(`Live Watch active for ${result.targetHash} (${result.targetStore}).`);
+      }
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVicerpfLivePush = async () => {
+    setBusy(true);
+    setStatusText("Pushing updated PNG to vicerpf mod live...");
+    try {
+      const zipBytes = await onBuildExportZip();
+      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const resp = await fetchBridgeJson("/api/vicerpf-live-push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetHash: effectiveTargetHash,
+          targetStore: effectiveTargetStore || undefined,
+          exportZipBase64,
+        }),
+      });
+      const result = (await resp.json()) as { ok?: boolean; pushedHash?: string; error?: string };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setStatusOk(true);
+      setStatusText(`Pushed live texture update (${result.pushedHash}) to watched .ttpf!`);
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runVicerpfExportZip = async () => {
     setBusy(true);
     setStatusText("Packing shareable vicerpf mod .zip...");
     try {
       const zipBytes = await onBuildExportZip();
       const exportZipBase64 = uint8ToBase64(zipBytes);
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-export-zip`, {
+      const resp = await fetchBridgeJson("/api/vicerpf-export-zip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          targetHash: effectiveTargetHash,
+          deployMode,
+          displayName: standaloneLabel.trim() || undefined,
+          targetHash: deployMode === "standalone" ? targetHash.trim().toLowerCase() || undefined : effectiveTargetHash,
           targetStore: effectiveTargetStore || undefined,
-          maskHash: effectiveMaskHash,
+          maskHash: deployMode === "standalone" ? maskHash.trim().toLowerCase() || undefined : effectiveMaskHash,
           maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
@@ -342,7 +519,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setBusy(true);
     setStatusText(`Uninstalling '${modName}' from ${runner}...`);
     try {
-      const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/api/vicerpf-uninstall`, {
+      const resp = await fetchBridgeJson("/api/vicerpf-uninstall", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ runner, modName }),
@@ -471,7 +648,30 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
 
       <hr className="divider" />
 
-      {hashCandidates.length > 0 && (
+      <label className="field-label">
+        Deploy Mode
+        <select
+          value={deployMode}
+          onChange={(e) => setDeployMode(e.target.value as "replace" | "standalone")}
+        >
+          <option value="replace">Replace Stock Livery (Fast .ttpf)</option>
+          <option value="standalone">Standalone Slot (Experimental · packs.rpf)</option>
+        </select>
+      </label>
+
+      {deployMode === "standalone" && (
+        <label className="field-label">
+          In-Game Livery Display Name (global.json)
+          <input
+            type="text"
+            placeholder="e.g. Ibuki Itasha"
+            value={standaloneLabel}
+            onChange={(e) => setStandaloneLabel(e.target.value)}
+          />
+        </label>
+      )}
+
+      {deployMode === "replace" && hashCandidates.length > 0 && (
         <label className="field-label">
           Stock Livery Hash Slot ({hashCandidates.length} matched)
           <select
@@ -545,7 +745,10 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           disabled={busy}
           onClick={runVicerpfInstall}
         >
-          <HardDriveDownload size={12} /> Install to {runner.toUpperCase()}
+          <HardDriveDownload size={12} />{" "}
+          {deployMode === "standalone"
+            ? `Install Slot to ${runner.toUpperCase()}`
+            : `Install to ${runner.toUpperCase()}`}
         </button>
         <button
           type="button"
@@ -555,6 +758,36 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         >
           <Download size={12} /> Export Mod .zip
         </button>
+        {deployMode === "standalone" && (
+          <button
+            type="button"
+            className="btn-secondary small"
+            disabled={busy}
+            onClick={runVicerpfStandaloneCheck}
+          >
+            <ShieldCheck size={12} /> Check XML Slot
+          </button>
+        )}
+        <button
+          type="button"
+          className={liveActive ? "btn-danger-ghost small" : "btn-secondary small"}
+          disabled={busy}
+          onClick={runVicerpfLiveToggle}
+          title="Watch a temporary mod folder via vicerpf mod live for instant texture hot-writes"
+        >
+          {liveActive ? <Square size={12} /> : <Radio size={12} />}{" "}
+          {liveActive ? "Stop Live" : "Start Live"}
+        </button>
+        {liveActive && (
+          <button
+            type="button"
+            className="btn-primary small"
+            disabled={busy}
+            onClick={runVicerpfLivePush}
+          >
+            Push Live
+          </button>
+        )}
       </div>
 
       {installedMods.length > 0 && (

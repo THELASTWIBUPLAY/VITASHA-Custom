@@ -10,8 +10,10 @@ import { importExportPackage, revertBackup } from "../../importer/index.js";
 import { computeLayerPlacements } from "../../studio/src/engine/uvZones.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
 import {
+  buildPanelMaskMapFromRgba,
   dilateTransparentRgbEdges,
   finalizeCutoutMaskAndDiffuse,
+  findPanelZoneAtUv,
 } from "../../studio/src/engine/baker.js";
 import {
   createHistory,
@@ -366,5 +368,23 @@ describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
     expect(PAINT_FINISH_PRESETS.metallic.metalness).toBeGreaterThan(
       PAINT_FINISH_PRESETS.matte.metalness
     );
+  });
+
+  it("extracts per-panel alpha masks and resolves clicked UV zones from heatmap colors", () => {
+    // Pixel 0 = hood (#a78bfa), Pixel 1 = body_left (#38bdf8), Pixel 2 = transparent, Pixel 3 = roof (#34d399)
+    const rgba = new Uint8ClampedArray([
+      167, 139, 250, 120,
+      56, 189, 248, 120,
+      0, 0, 0, 0,
+      52, 211, 153, 120,
+    ]);
+    const masks = buildPanelMaskMapFromRgba(rgba, 2, 2);
+    expect(masks.get("hood")?.[3]).toBe(255);
+    expect(masks.get("hood")?.[7]).toBe(0);
+    expect(masks.get("body_left")?.[7]).toBe(255);
+    expect(masks.get("roof")?.[15]).toBe(255);
+
+    expect(findPanelZoneAtUv(0.2, 0.2, REFERENCE_UV_ZONES, [167, 139, 250, 120])).toBe("hood");
+    expect(findPanelZoneAtUv(0.1, 0.1, REFERENCE_UV_ZONES, null)).toBe("body_left");
   });
 });

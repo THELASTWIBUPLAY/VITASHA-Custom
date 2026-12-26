@@ -738,8 +738,86 @@ def load_texture_labels(labels_tsv: Path | None) -> dict[str, list[tuple[str, st
     return out
 
 
-def load_vehicleinfostr_pairs(meta_dir: Path | None, vid: str) -> list[tuple[str, str]]:
-    """Reads byte-reversed (diffuse_hash, mask_hash) pairs from <meta_dir>/<vid>/vehicleinfostr.zmt.xml."""
+def load_lang_strings(lang_dir: Path | None) -> dict[str, str]:
+    """Loads lowercase 0x-prefixed hex keys -> localized strings from extracted *.json text tables."""
+    out: dict[str, str] = {}
+    if not lang_dir or not lang_dir.is_dir():
+        return out
+    for jp in glob.glob(str(lang_dir / "**" / "*.json"), recursive=True):
+        try:
+            data = json.loads(Path(jp).read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for k, v in data.items():
+            if isinstance(k, str) and isinstance(v, str) and k.startswith("0x") and v.strip():
+                out[k.lower()] = v.strip()
+    return out
+
+
+def load_vehicleinfo_slot_meta(
+    meta_dir: Path | None,
+    vid: str,
+    lang_strings: dict[str, str],
+) -> dict[str, str]:
+    """Maps vehicleinfostr record id (e.g. 0x755D5EEE) -> readable Slot # + label tag."""
+    if not meta_dir or not meta_dir.is_dir():
+        return {}
+    vi_path = meta_dir / vid / "vehicleinfo.zmt.xml"
+    if not vi_path.is_file():
+        return {}
+    try:
+        root = ET.parse(vi_path).getroot()
+    except Exception:
+        return {}
+
+    wrap_to_infostr: dict[str, str] = {}
+    for w in root.findall(".//Item[@type='_0x44CC9D8C']"):
+        wname = (w.findtext("name") or "").strip().lower()
+        inf_id = (w.findtext("data") or "").strip().lower()
+        if wname and inf_id:
+            wrap_to_infostr[wname] = inf_id
+
+    part_info: dict[str, tuple[str, str]] = {}
+    for p in root.findall(".//Item[@type='_0x0CAEF606']"):
+        slot = (p.findtext("slot") or "").strip().lower()
+        if slot != "0x46268fee":
+            continue
+        pname = (p.findtext("name") or "").strip().lower()
+        lbl_h = (p.findtext("_0x73B59518") or "").strip()
+        first_wrap = (p.findtext("_0x61E1E572/Item") or "").strip().lower()
+        if pname and first_wrap:
+            part_info[pname] = (lbl_h, first_wrap)
+
+    kit_order: dict[str, int] = {}
+    for kit in root.findall(".//Item[@type='_0x78814510']"):
+        slot_idx = 0
+        for child in kit.findall("_0x381BAF1B/Item"):
+            ref = (child.text or "").strip().lower()
+            if ref in part_info and ref not in kit_order:
+                slot_idx += 1
+                kit_order[ref] = slot_idx
+
+    out: dict[str, str] = {}
+    for pname, (lbl_h, wrap_id) in part_info.items():
+        inf_id = wrap_to_infostr.get(wrap_id)
+        if not inf_id:
+            continue
+        idx = kit_order.get(pname)
+        idx_prefix = f"Slot #{idx}" if idx else "Livery"
+        resolved_txt = lang_strings.get(lbl_h.lower(), "") if lbl_h else ""
+        if resolved_txt:
+            out[inf_id] = f"{idx_prefix} · {resolved_txt[:28]}"
+        elif lbl_h and lbl_h != "0x00000000":
+            out[inf_id] = f"{idx_prefix} ({lbl_h})"
+        else:
+            out[inf_id] = idx_prefix
+    return out
+
+
+def load_vehicleinfostr_pairs(meta_dir: Path | None, vid: str) -> list[tuple[str, str, str]]:
+    """Reads byte-reversed (diffuse_hash, mask_hash, infostr_name) tuples from <meta_dir>/<vid>/vehicleinfostr.zmt.xml."""
     if not meta_dir or not meta_dir.is_dir():
         return []
     vstr = meta_dir / vid / "vehicleinfostr.zmt.xml"
@@ -749,9 +827,10 @@ def load_vehicleinfostr_pairs(meta_dir: Path | None, vid: str) -> list[tuple[str
         root = ET.parse(vstr).getroot()
     except Exception:
         return []
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for item in root.findall(".//Item[@type='_0xB07176AB']") + root.findall(".//Item[@type='_0xD62C0436']"):
+        inf_name = (item.findtext("name") or "").strip().lower()
         diff_h = rev16_hex(item.findtext("_0x5985B36D") or "")
         mask_h = rev16_hex(item.findtext("_0x8AA8268C") or "")
         if not is_nonzero_hash16(diff_h) and not is_nonzero_hash16(mask_h):
@@ -759,7 +838,7 @@ def load_vehicleinfostr_pairs(meta_dir: Path | None, vid: str) -> list[tuple[str
         pair = (diff_h if is_nonzero_hash16(diff_h) else "", mask_h if is_nonzero_hash16(mask_h) else "")
         if pair not in seen:
             seen.add(pair)
-            pairs.append(pair)
+            pairs.append((pair[0], pair[1], inf_name))
     return pairs
 
 
@@ -770,6 +849,7 @@ def match_vehicle_hashes(
     size: int = 64,
     meta_dir: Path | None = None,
     labels_tsv: Path | None = None,
+    lang_dir: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     veh_ids: list[str] = []
     veh_masks: list[np.ndarray] = []
@@ -815,6 +895,9 @@ def match_vehicle_hashes(
                 continue
 
     labels_by_model = load_texture_labels(labels_tsv)
+    lang_strings = load_lang_strings(lang_dir)
+    if lang_strings:
+        print(f"[match] Loaded {len(lang_strings)} language strings from {lang_dir}", flush=True)
 
     def silhouette_score_for_path(vi: int, fpath: str) -> float:
         if vi < 0 or vi >= len(veh_ids):
@@ -1009,6 +1092,7 @@ def match_vehicle_hashes(
     for vid in built_ids:
         vi = veh_idx_by_id.get(vid, -1)
         meta_pairs = load_vehicleinfostr_pairs(meta_dir, vid)
+        slot_meta = load_vehicleinfo_slot_meta(meta_dir, vid, lang_strings)
         lbl_rows = labels_by_model.get(vid, [])
         if not meta_pairs and not lbl_rows:
             continue
@@ -1028,38 +1112,42 @@ def match_vehicle_hashes(
         )
         cands_out: list[dict[str, Any]] = []
         seen_c: set[str] = set()
-        seen_masks: list[tuple[str, str, int, int]] = []
+        seen_masks: list[tuple[str, str, int, int, str]] = []
 
         # Collect paired diffuse + mask entries from vehicleinfostr.zmt.xml
-        diff_records: list[tuple[int, float, str, str, int, int, str, str | None, str | None]] = []
-        for diff_h, mask_h in meta_pairs:
+        diff_records: list[tuple[int, float, str, str, int, int, str, str | None, str | None, str]] = []
+        for diff_h, mask_h, inf_name in meta_pairs:
+            slot_tag = slot_meta.get(inf_name, "")
             m_info_tup = all_png_by_hash.get(mask_h) if mask_h else None
             resolved_mask_h = mask_h or None
             resolved_mask_store = m_info_tup[3] if m_info_tup else (store_for_hash(mask_h) if mask_h else None)
             if mask_h and m_info_tup:
-                seen_masks.append((mask_h, m_info_tup[3], m_info_tup[1], m_info_tup[2]))
+                seen_masks.append((mask_h, m_info_tup[3], m_info_tup[1], m_info_tup[2], slot_tag))
 
             if diff_h:
                 d_tup = all_png_by_hash.get(diff_h)
                 if d_tup:
                     dpath, dw, dh_dim, dstore = d_tup
                     sc = silhouette_score_for_path(vi, dpath) if vi >= 0 else 0.5
-                    diff_records.append((dw * dh_dim, sc, diff_h, dpath, dw, dh_dim, dstore, resolved_mask_h, resolved_mask_store))
+                    diff_records.append((dw * dh_dim, sc, diff_h, dpath, dw, dh_dim, dstore, resolved_mask_h, resolved_mask_store, slot_tag))
                 else:
-                    diff_records.append((0, 0.25, diff_h, "", 2048, 2048, store_for_hash(diff_h), resolved_mask_h, resolved_mask_store))
+                    diff_records.append((0, 0.25, diff_h, "", 2048, 2048, store_for_hash(diff_h), resolved_mask_h, resolved_mask_store, slot_tag))
 
         # Prefer highest resolution + higher silhouette IoU among metadata diff_records
         diff_records.sort(key=lambda r: (1 if r[3] else 0, r[0], r[1]), reverse=True)
-        for _, sc, dh, dpath, dw, dh_dim, dstore, mh, mstore in diff_records[:8]:
+        for _, sc, dh, dpath, dw, dh_dim, dstore, mh, mstore, slot_tag in diff_records[:8]:
             if dh in seen_c:
                 continue
             seen_c.add(dh)
             fallback_mask = mh or (seen_masks[0][0] if seen_masks else None)
             fallback_mstore = mstore or (seen_masks[0][1] if seen_masks else None)
+            kind_lbl = "Decal+Mask" if fallback_mask else "Decal"
+            prefix = f"{slot_tag} · {kind_lbl}" if slot_tag else f"Stock {kind_lbl}"
             cands_out.append(
                 {
                     "id": f"meta_{dh[:8]}",
-                    "label": f"Stock {dh[:8]} ({dw}x{dh_dim} · {dstore.replace('.ttpf', '')})",
+                    "label": f"{prefix} {dh[:8]} ({dw}x{dh_dim} · {dstore.replace('.ttpf', '')})",
+                    "slotLabel": slot_tag or None,
                     "targetHash": dh,
                     "targetStore": dstore,
                     **({"targetPath": dpath} if dpath else {}),
@@ -1086,6 +1174,7 @@ def match_vehicle_hashes(
                     {
                         "id": f"lbl_{lh[:8]}",
                         "label": f"{lbl_txt} ({lw}x{lh_dim} · {lstore.replace('.ttpf', '')})",
+                        "slotLabel": lbl_txt,
                         "targetHash": lh,
                         "targetStore": lstore,
                         "targetPath": lpath,
@@ -1099,17 +1188,20 @@ def match_vehicle_hashes(
                 )
 
         # Add standalone mask entries for mask-only overrides / multi-tone liveries
-        for _, mask_h in meta_pairs:
+        for _, mask_h, inf_name in meta_pairs:
             if not mask_h or mask_h in seen_c:
                 continue
             seen_c.add(mask_h)
             mtup = all_png_by_hash.get(mask_h)
             mw, mh_dim = (mtup[1], mtup[2]) if mtup else (2048, 2048)
             mstore = mtup[3] if mtup else store_for_hash(mask_h)
+            slot_tag = slot_meta.get(inf_name, "")
+            mprefix = f"{slot_tag} · Vector Mask" if slot_tag else "Mask"
             cands_out.append(
                 {
                     "id": f"mask_{mask_h[:8]}",
-                    "label": f"Mask {mask_h[:8]} ({mw}x{mh_dim} · {mstore.replace('.ttpf', '')})",
+                    "label": f"{mprefix} {mask_h[:8]} ({mw}x{mh_dim} · {mstore.replace('.ttpf', '')})",
+                    "slotLabel": slot_tag or None,
                     "targetHash": mask_h,
                     "targetStore": mstore,
                     "maskHash": mask_h,
@@ -1165,6 +1257,7 @@ def main() -> int:
     parser.add_argument("--glb-dir", default="", help="Optional pre-extracted directory containing *_hi.zft.glb files")
     parser.add_argument("--zft-dir", default="", help="Optional pre-extracted directory containing *_hi.zft files")
     parser.add_argument("--meta-dir", default="", help="Optional extracted vehicle_metadata.rpf directory containing <vehicle>/vehicleinfostr.zmt.xml")
+    parser.add_argument("--lang-dir", default="", help="Optional extracted language *.json directory (american_final.rpf)")
     parser.add_argument(
         "--labels-tsv",
         default=str(Path(os.environ.get("LOCALAPPDATA", "")) / "vicerpf" / "texture-labels.tsv") if os.environ.get("LOCALAPPDATA") else "",
@@ -1450,6 +1543,11 @@ def main() -> int:
                     meta_dir_resolved = candidate_meta
                     break
         labels_tsv_resolved = Path(args.labels_tsv).resolve() if args.labels_tsv and Path(args.labels_tsv).is_file() else None
+        lang_dir_resolved: Path | None = None
+        if args.lang_dir and Path(args.lang_dir).is_dir():
+            lang_dir_resolved = Path(args.lang_dir).resolve()
+        elif (work_dir / "lang").is_dir():
+            lang_dir_resolved = (work_dir / "lang").resolve()
         if store_dirs or meta_dir_resolved:
             matched_hashes = match_vehicle_hashes(
                 out_root,
@@ -1457,6 +1555,7 @@ def main() -> int:
                 store_dirs,
                 meta_dir=meta_dir_resolved,
                 labels_tsv=labels_tsv_resolved,
+                lang_dir=lang_dir_resolved,
             )
             print(f"[match] Mapped stock hashes for {len(matched_hashes)}/{len(built_ids)} vehicles (meta={'yes' if meta_dir_resolved else 'no'}).", flush=True)
 
@@ -1478,6 +1577,15 @@ def main() -> int:
         }
         if want_tpl or (out_root / vid / "template_2048.png").exists():
             entry["template_2048"] = f"/local_vehicles/{vid}/template_2048.png"
+        uz_file = out_root / vid / "uv_zones.json"
+        if uz_file.is_file():
+            try:
+                uz_json = json.loads(uz_file.read_text(encoding="utf-8"))
+                panels = [k for k in (uz_json.get("zones") or {}).keys() if k != "full_uv"]
+                if panels:
+                    entry["uvPanels"] = panels
+            except Exception:
+                pass
 
         liveries = list(known.get("liveries") or [])
         m_info = matched_hashes.get(vid, {})
@@ -1529,7 +1637,7 @@ def main() -> int:
             if cand.get("kind") == "diffuse" and ch in known_mask_hashes:
                 continue
             seen_cand_hashes.add(ch)
-            clean_cand = {k: v for k, v in cand.items() if k != "targetPath"}
+            clean_cand = {k: v for k, v in cand.items() if k not in ("targetPath", "slotLabel")}
             candidates_out.append(clean_cand)
             cpath = cand.get("targetPath")
             if cand.get("kind") == "diffuse" and copied_stock < 3 and cpath and Path(cpath).exists():
@@ -1540,9 +1648,11 @@ def main() -> int:
                     if not dst_png.exists():
                         shutil.copy2(cpath, dst_png)
                     copied_stock += 1
+                    slot_lbl = cand.get("slotLabel")
+                    liv_title = f"{slot_lbl} ({ch[:8]})" if slot_lbl else f"Stock {cand.get('width', 2048)}px ({ch[:8]})"
                     liv_entry: dict[str, Any] = {
                         "id": f"stock_{ch[:8]}",
-                        "label": f"Auto-Matched {cand.get('width', 2048)}px ({ch[:8]})",
+                        "label": liv_title,
                         "image": f"/local_vehicles/{vid}/liveries/{dst_png.name}",
                         "targetHash": ch,
                         "targetStore": cand.get("targetStore") or store_for_hash(ch),
