@@ -225,6 +225,15 @@ struct ActivePackageBinding {
   std::string donor_label;
 };
 
+struct VehicleBeforeSnapshot {
+  bool valid = false;
+  VhEntity vehicle{};
+  uint64_t model_key = 0;
+  std::string vehicle_id;
+  std::vector<uint32_t> all_parts;
+  std::vector<uint32_t> livery_parts;
+};
+
 HMODULE g_module = nullptr;
 ViceHookApi g_vh;
 std::atomic<bool> g_running{false};
@@ -248,6 +257,9 @@ int32_t g_last_mouse_wheel = 0;
 bool g_has_mouse_wheel_init = false;
 ActivePackageBinding g_active_binding;
 bool g_has_active_binding = false;
+VehicleBeforeSnapshot g_before_snapshot;
+ULONGLONG g_last_action_tick = 0;
+DWORD g_last_action_vk = 0;
 
 // Optional ViceMenu backing storage if enabled by config
 std::vector<std::unique_ptr<std::string>> g_menu_strings;
@@ -444,6 +456,60 @@ void StripExistingLiveryParts(VhEntity car, const std::string& vid) {
   }
 }
 
+void CaptureBeforeSnapshotIfNeeded(VhEntity car, const std::string& vid) {
+  if (!car.valid() || !g_vh.getVehicleParts) return;
+  const uint64_t mk = GetEntityModelKey64(car);
+  if (g_before_snapshot.valid && g_before_snapshot.vehicle.a == car.a &&
+      g_before_snapshot.vehicle.b == car.b && g_before_snapshot.model_key == mk) {
+    return;
+  }
+
+  VehicleBeforeSnapshot snap;
+  snap.valid = true;
+  snap.vehicle = car;
+  snap.model_key = mk;
+  snap.vehicle_id = vid;
+
+  uint32_t parts[128] = {};
+  const int count = g_vh.getVehicleParts(car, parts, 128);
+  const int limit = std::min(count, 128);
+  for (int i = 0; i < limit; i++) {
+    if (parts[i] == 0) continue;
+    snap.all_parts.push_back(parts[i]);
+    if (IsKnownLiveryPart(parts[i], vid) &&
+        std::find(snap.livery_parts.begin(), snap.livery_parts.end(), parts[i]) == snap.livery_parts.end()) {
+      snap.livery_parts.push_back(parts[i]);
+    }
+  }
+
+  std::string summary = "Captured BEFORE snapshot (" + (vid.empty() ? "car" : vid) + "): " +
+                        std::to_string(snap.all_parts.size()) + " parts, " +
+                        std::to_string(snap.livery_parts.size()) + " original livery";
+  for (uint32_t lp : snap.livery_parts) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), " 0x%08X", lp);
+    summary += buf;
+  }
+  LogLine(summary);
+  g_before_snapshot = std::move(snap);
+}
+
+void RemoveWhiteRoofSpoilerFromCar(VhEntity car) {
+  if (!car.valid()) {
+    SetDrawerStatus("Sit inside Elegy first to remove roof spoiler.", true);
+    return;
+  }
+  if (!g_vh.removeVehiclePart) return;
+  const uint32_t roof_spoiler_hash = vitasha::Joaat32("elegy_roof_spoiler_histr_01");
+  const BOOL ok = g_vh.removeVehiclePart(car, roof_spoiler_hash);
+  if (ok) {
+    SetDrawerStatus("Removed preset white roof spoiler (elegy_roof_spoiler_histr_01).", false);
+    NotifyAndLog("Removed white roof spoiler!");
+  } else {
+    SetDrawerStatus("No white roof spoiler (0x" + std::to_string(roof_spoiler_hash) + ") active on car.", false);
+  }
+}
+
 bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, SwapJobRequest* out,
                        std::string* err_out) {
   if (pkg_idx >= g_report.valid_entries.size() || !out) return false;
@@ -599,11 +665,31 @@ void SwapWorkerLoop() {
 void ApplyResultOnScriptThread(const SwapJobResult& res) {
   if (res.req.is_revert) {
     const VhEntity car = GetCurrentPlayerVehicle();
-    if (car.valid()) StripExistingLiveryParts(car, res.req.vehicle_id);
+    std::string status_msg = res.message;
+    if (car.valid()) {
+      const uint64_t mk = GetEntityModelKey64(car);
+      const std::string detected_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
+      const std::string vid = !detected_vid.empty() ? detected_vid : res.req.vehicle_id;
+      StripExistingLiveryParts(car, vid);
+
+      if (g_before_snapshot.valid && g_before_snapshot.model_key == mk && !g_before_snapshot.livery_parts.empty() &&
+          g_vh.addVehiclePart) {
+        int restored = 0;
+        for (uint32_t orig_part : g_before_snapshot.livery_parts) {
+          if (g_vh.addVehiclePart(car, orig_part)) restored++;
+        }
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "Reverted to original livery (%d part restored: 0x%08X).", restored,
+                      g_before_snapshot.livery_parts[0]);
+        status_msg = buf;
+      } else {
+        status_msg = "Reverted RAM swap and removed custom donor livery.";
+      }
+    }
     g_has_active_binding = false;
     g_last_applied_part = 0;
-    SetDrawerStatus(res.message, false);
-    NotifyAndLog(res.message);
+    SetDrawerStatus(status_msg, false);
+    NotifyAndLog(status_msg);
     return;
   }
 
@@ -627,6 +713,8 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
     return;
   }
 
+  CaptureBeforeSnapshotIfNeeded(car, res.req.vehicle_id);
+
   if (res.req.respawn_refresh && g_vh.spawnVehicle && g_vh.getVehicleParts && g_vh.addVehiclePart) {
     const uint64_t model_key = GetEntityModelKey64(car);
     const VhVector3 cur_pos = GetEntityCoords(car);
@@ -642,6 +730,17 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
     VhEntity new_car{};
     if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
+      // Strip any random RNG layout liveries and optional roof spoiler before cloning parts
+      StripExistingLiveryParts(new_car, res.req.vehicle_id);
+      const uint32_t roof_spoiler_hash = vitasha::Joaat32("elegy_roof_spoiler_histr_01");
+      bool old_had_roof_spoiler = false;
+      for (int i = 0; i < saved_count; i++) {
+        if (saved_parts[i] == roof_spoiler_hash) old_had_roof_spoiler = true;
+      }
+      if (!old_had_roof_spoiler && g_vh.removeVehiclePart) {
+        g_vh.removeVehiclePart(new_car, roof_spoiler_hash);
+      }
+
       for (int i = 0; i < saved_count; i++) {
         if (saved_parts[i] != 0 && !IsKnownLiveryPart(saved_parts[i], res.req.vehicle_id)) {
           g_vh.addVehiclePart(new_car, saved_parts[i]);
@@ -649,6 +748,9 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       }
       g_vh.addVehiclePart(new_car, res.req.part_id);
       g_last_applied_part = res.req.part_id;
+      if (g_before_snapshot.valid && g_before_snapshot.model_key == model_key) {
+        g_before_snapshot.vehicle = new_car;
+      }
       const VhEntity me = GetPlayerPed();
       if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
       SetVehicleAsNoLongerNeeded(car);
@@ -692,6 +794,9 @@ void TriggerApplySelected(bool respawn_refresh) {
     SetDrawerStatus(err, true);
     NotifyAndLog(err);
     return;
+  }
+  if (car.valid()) {
+    CaptureBeforeSnapshotIfNeeded(car, req.vehicle_id);
   }
   SetDrawerStatus("Encoding PNG -> RAM swap (" + req.donor_label + ")...", false);
   EnqueueSwapJob(std::move(req));
@@ -739,6 +844,14 @@ void OnKeyboard(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExtende
 }
 
 void HandleKeyAction(DWORD key) {
+  const ULONGLONG now = GetTickCount64();
+  const bool is_nav = (key == VK_UP || key == VK_DOWN || key == 'W' || key == 'S');
+  if (!is_nav && key == g_last_action_vk && (now - g_last_action_tick) < 180) {
+    return;
+  }
+  g_last_action_vk = key;
+  g_last_action_tick = now;
+
   if (static_cast<int>(key) == g_toggle_vk) {
     SetDrawerOpen(!g_drawer_open);
     return;
@@ -755,6 +868,10 @@ void HandleKeyAction(DWORD key) {
   }
   if (key == VK_DELETE || key == 'X') {
     TriggerRevertAll();
+    return;
+  }
+  if (key == 'C') {
+    RemoveWhiteRoofSpoilerFromCar(GetCurrentPlayerVehicle());
     return;
   }
   const int count = static_cast<int>(g_report.valid_entries.size());
@@ -998,8 +1115,7 @@ void RenderF7Drawer() {
                     g_status_error ? 0xF87171FFu : 0x34D399FFu, 0, 3);
 
   std::string hints =
-      "Up/Down/Scroll: Select  |  Enter/DblClick: Apply  |  R: Respawn Car  |  Del: Revert  |  F5: Rescan  |  " +
-      g_report.config.toggle_key + "/Esc: Close";
+      "Enter: Apply | R: Respawn | Del: Revert | C: No RoofWing | F5: Rescan | " + g_report.config.toggle_key + ": Close";
   g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.013f, 0x94A3B8FFu, 0, 3);
 }
 
