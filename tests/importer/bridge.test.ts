@@ -12,8 +12,10 @@ import {
   resolveVicerpfExe,
 } from "../../importer/bridge.js";
 import {
+  buildStandaloneCatalogPatches,
   buildStandaloneVehicleXmlPatches,
   generateParityHash16,
+  patchMergedLightsAndVehicleInfoXml,
   reverseHex16,
 } from "../../importer/standaloneSlot.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
@@ -309,5 +311,134 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
     expect(patched.vehicleInfoXml).toContain('<_0x381BAF1B n="2">');
     expect(patched.vehicleInfoXml).toContain(`<Item new="1">${patched.clonedPartId}</Item>`);
     expect(patched.vehicleInfoXml).toContain(`<Item type="_0x0CAEF606" new="1">`);
+
+    // Regression: when the donor part ID is also referenced earlier inside a preset (_0xBF340AAB, e.g. Elegy),
+    // injection must target the ModKit <_0x381BAF1B> rather than the preset array.
+    const presetFirstViXml = sampleViXml.replace(
+      `  <_0xB411FA7E n="4">`,
+      [
+        `  <_0xB411FA7E n="5">`,
+        `    <Item type="_0xF5E9D7DF">`,
+        `      <_0xBF340AAB n="1">`,
+        `        <Item>0x44F1BBE2</Item>`,
+        `      </_0xBF340AAB>`,
+        `    </Item>`,
+      ].join("\n")
+    );
+    const patchedPresetCase = buildStandaloneVehicleXmlPatches({
+      vehicleInfoXmlText: presetFirstViXml,
+      vehicleInfoStrXmlText: sampleVstrXml,
+      targetHash: "7a6b5c4d3e2f1098",
+      maskHash: null,
+      seed: "vitasha-elegy-regression",
+    });
+    expect(patchedPresetCase.vehicleInfoXml).toContain('<_0xBF340AAB n="1">');
+    expect(patchedPresetCase.vehicleInfoXml).toContain('<_0x381BAF1B n="2">');
+    expect(patchedPresetCase.vehicleInfoXml).not.toMatch(
+      /<_0xBF340AAB[\s\S]*new="1"[\s\S]*<\/_0xBF340AAB>/
+    );
+
+    // Verify merged lights_and_vehicleinfo + catalog_sp + catalog_unlocks_sp patches cleanly preserve sorted order
+    const patchedLvi = patchMergedLightsAndVehicleInfoXml({
+      lightsAndVehicleInfoXmlText: presetFirstViXml.replace(
+        `    <Item type="_0x78814510">`,
+        `    <Item type="_0x78814510">\n      <name>0x6E011784</name>`
+      ),
+      donorPartId: patchedPresetCase.donorPartId,
+      donorWrapId: patchedPresetCase.donorWrapId,
+      donorSecId: patchedPresetCase.donorSecId,
+      donorInfostrId: patchedPresetCase.donorInfostrId,
+      donorItemKey: patchedPresetCase.donorItemKey,
+      kitId: "0x6E011784",
+      newPartId: patchedPresetCase.clonedPartId,
+      newWrapId: patchedPresetCase.clonedWrapId,
+      newSecId: patchedPresetCase.clonedSecId,
+      newInfostrId: patchedPresetCase.clonedInfostrId,
+      newItemKey32: patchedPresetCase.itemKey32,
+    });
+    expect(patchedLvi).toContain('<_0x381BAF1B n="2">');
+    expect(patchedLvi).toContain(`<Item new="1">${patchedPresetCase.clonedPartId}</Item>`);
+    expect(patchedLvi).toContain(`<_0x73B59518>${patchedPresetCase.itemKey32}</_0x73B59518>`);
+
+    const sampleCatalogSp = [
+      `<?xml version="1.0"?>`,
+      `<_0x756E62E7 type="_0x756E62E7" block="15">`,
+      `  <_0x5B78DB8F n="1">`,
+      `    <Item type="_0x00000100">`,
+      `      <_0xC53812FF n="1">`,
+      `        <Item type="_0x10B1D781"><kEY>0x00000001</kEY></Item>`,
+      `      </_0xC53812FF>`,
+      `    </Item>`,
+      `  </_0x5B78DB8F>`,
+      `  <_0x0622EDA3 type="_0xEEE7C663">`,
+      `    <_0xC53812FF n="2">`,
+      `    <Item type="_0x00000101">`,
+      `      <_0x6098A50E>0x11111111</_0x6098A50E>`,
+      `      <_0x063FA3F2 type="_0x78A842AD">`,
+      `        <kEY>0x11111111</kEY>`,
+      `      </_0x063FA3F2>`,
+      `    </Item>`,
+      `    <Item type="_0x00000101">`,
+      `      <_0x6098A50E>0x8A5D99BF</_0x6098A50E>`,
+      `      <_0x063FA3F2 type="_0x78A842AD">`,
+      `        <kEY>0x8A5D99BF</kEY>`,
+      `        <_0xA56A5DFC hex="1">0123456789abcdef</_0xA56A5DFC>`,
+      `        <_0x6C42F444>0x44F1BBE2</_0x6C42F444>`,
+      `      </_0x063FA3F2>`,
+      `    </Item>`,
+      `    </_0xC53812FF>`,
+      `  </_0x0622EDA3>`,
+      `  <_0x50B297C8 n="1">`,
+      `    <Item type="_0x00000106">`,
+      `      <_0x6098A50E>0x8A5D99BF</_0x6098A50E>`,
+      `      <_0x063FA3F2 type="_0xBE8D71A3">`,
+      `        <kEY>0x8A5D99BF</kEY>`,
+      `        <_0xC9B8217D n="2">`,
+      `          <Item type="_0x102B3CF2">`,
+      `            <type>0x73186832</type>`,
+      `            <_0x33429E55 n="1">`,
+      `              <Item>0x9AA72CDB</Item>`,
+      `            </_0x33429E55>`,
+      `          </Item>`,
+      `          <Item type="_0x102B3CF2">`,
+      `            <type>0x1E32A1BB</type>`,
+      `            <_0x33429E55 n="1">`,
+      `              <Item>0x9AA72CDB</Item>`,
+      `            </_0x33429E55>`,
+      `          </Item>`,
+      `        </_0xC9B8217D>`,
+      `      </_0x063FA3F2>`,
+      `    </Item>`,
+      `  </_0x50B297C8>`,
+      `</_0x756E62E7>`,
+    ].join("\n");
+    const sampleUnlocks = [
+      `<?xml version="1.0"?>`,
+      `<_0xF06F9EE3 type="_0xF06F9EE3" block="1">`,
+      `  <_0xD7010B19 type="_0x0260AC58">`,
+      `    <_0xD7010B19 n="1">`,
+      `      <Item>0x8A5D99BF</Item>`,
+      `    </_0xD7010B19>`,
+      `  </_0xD7010B19>`,
+      `</_0xF06F9EE3>`,
+    ].join("\n");
+
+    const catPatched = buildStandaloneCatalogPatches({
+      catalogSpXmlText: sampleCatalogSp,
+      catalogUnlocksSpXmlText: sampleUnlocks,
+      donorItemKey: "0x8A5D99BF",
+      donorPartId: "0x44F1BBE2",
+      newItemKey32: "0x8C000001",
+      newPartId: patchedPresetCase.clonedPartId,
+      newLabelHash32: patchedPresetCase.labelHash32,
+      seed: "vitasha-elegy-regression",
+    });
+    expect(catPatched.catalogSpXml).toContain('<_0xC53812FF n="3">');
+    expect(catPatched.catalogSpXml).toContain('<_0x50B297C8 n="2">');
+    expect(catPatched.catalogSpXml).toContain(`<Item type="_0x00000101" new="1">`);
+    expect(catPatched.catalogSpXml).toContain(`<_0x6C42F444>${patchedPresetCase.clonedPartId}</_0x6C42F444>`);
+    expect(catPatched.catalogSpXml).toContain(`<Item>${patchedPresetCase.labelHash32}</Item>`);
+    expect(catPatched.catalogUnlocksSpXml).toContain('<_0xD7010B19 n="2">');
+    expect(catPatched.catalogUnlocksSpXml).toContain(`<Item new="1">0x8C000001</Item>`);
   });
 });

@@ -644,7 +644,7 @@ export function createImporterBridgeServer(): http.Server {
               "--mods",
               resolvedVicerpfMods,
             ],
-            { timeout: 240_000 }
+            { timeout: 900_000 }
           );
           sendJson(
             res,
