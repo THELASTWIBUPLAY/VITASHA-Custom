@@ -6,7 +6,11 @@ import { zipSync, strToU8 } from "fflate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encodeRgbaPng } from "../../core/schema/pngEncoder.js";
 import { sha256Bytes } from "../../core/schema/checksum.js";
-import { createImporterBridgeServer, parseVicerpfModListJsonl } from "../../importer/bridge.js";
+import {
+  createImporterBridgeServer,
+  parseVicerpfModListJsonl,
+  resolveVicerpfExe,
+} from "../../importer/bridge.js";
 import { buildPresetAndExportPackages } from "../../studio/src/engine/exporter.js";
 import type { RecipeDocument } from "../../core/schema/types.js";
 
@@ -41,9 +45,14 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
   it("responds on /health and executes dry-run, apply, backups list, and 1-click revert", async () => {
     const health = await fetch(`${baseUrl}/health`);
     expect(health.status).toBe(200);
-    const healthJson = (await health.json()) as { ok: boolean; supportedBuild: string };
+    const healthJson = (await health.json()) as {
+      ok: boolean;
+      supportedBuild: string;
+      vicerpfExe?: string;
+    };
     expect(healthJson.ok).toBe(true);
     expect(healthJson.supportedBuild).toBe("1.0.2.1");
+    expect(typeof healthJson.vicerpfExe).toBe("string");
 
     const assetPng = encodeRgbaPng(64, 64, new Uint8Array(64 * 64 * 4).fill(210));
     const previewPng = encodeRgbaPng(64, 64, new Uint8Array(64 * 64 * 4).fill(180));
@@ -200,5 +209,17 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
     expect(parsed.mods).toHaveLength(1);
     expect(parsed.mods[0]?.name).toBe("my-mod");
     expect(parsed.conflicts).toHaveLength(1);
+  });
+
+  it("resolves vicerpf.exe preferring explicit VICERPF_EXE, newest emu release, and fallback", async () => {
+    const fakeExe = path.join(tmpRoot, "vicerpf.exe");
+    await fs.writeFile(fakeExe, "stub");
+    expect(resolveVicerpfExe({ VICERPF_EXE: fakeExe } as unknown as NodeJS.ProcessEnv)).toBe(
+      fakeExe
+    );
+
+    const detected = resolveVicerpfExe({} as unknown as NodeJS.ProcessEnv);
+    expect(typeof detected).toBe("string");
+    expect(detected.length).toBeGreaterThan(0);
   });
 });

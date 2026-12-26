@@ -29,6 +29,7 @@ import struct
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -178,6 +179,34 @@ def read_accessor(gltf: dict[str, Any], bdata: bytearray, idx: int) -> tuple[np.
     return np.frombuffer(bdata, dtype=dt, count=cnt * nc, offset=off).reshape(cnt, nc), off
 
 
+def resolve_vicerpf_exe(cli_arg: str = "") -> str:
+    """Finds vicerpf.exe from CLI override, env VICERPF_EXE, C:\\Games\\gta6-emu, ViceHook, or PATH."""
+    if cli_arg and cli_arg != "vicerpf":
+        return cli_arg
+    env_exe = os.environ.get("VICERPF_EXE", "").strip()
+    if env_exe and Path(env_exe).is_file():
+        return env_exe
+
+    emu_root = Path(r"C:\Games\gta6-emu")
+    if emu_root.is_dir():
+        candidates: list[tuple[tuple[int, ...], float, str]] = []
+        for exe in emu_root.glob("vicerpf-*\\**\\vicerpf.exe"):
+            m = re.search(r"vicerpf-v?(\d+(?:\.\d+)*)", str(exe), re.IGNORECASE)
+            ver = tuple(int(p) for p in m.group(1).split(".")) if m else (0,)
+            candidates.append((ver, exe.stat().st_mtime, str(exe)))
+        if candidates:
+            candidates.sort(key=lambda r: (r[0], r[1]), reverse=True)
+            return candidates[0][2]
+
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        vh_exe = Path(local_app) / "ViceHook" / "vicerpf" / "vicerpf.exe"
+        if vh_exe.is_file():
+            return str(vh_exe)
+
+    return cli_arg or "vicerpf"
+
+
 PAINT_SHADER_RE = re.compile(r"shader([012])(?:_|$)")
 EXCLUDED_JOINT_RE = re.compile(r"^(?:window|windscreen|foglight|headlight|brakelight|indicator|reverselight|taillight)", re.IGNORECASE)
 
@@ -247,13 +276,22 @@ def classify_triangles_for_prims(
 ) -> tuple[bool, dict[str, list[np.ndarray]]]:
     """Classifies all triangles across body primitives into 3D car panels."""
     all_pos = np.vstack([b["pos"] for b in prim_batches])
+    all_cent_z = np.concatenate(
+        [((b["pos"][b["idx"][:, 0], 2] + b["pos"][b["idx"][:, 1], 2] + b["pos"][b["idx"][:, 2], 2]) / 3.0) for b in prim_batches]
+    )
     pmin = all_pos.min(axis=0)
     pmax = all_pos.max(axis=0)
     x_mid = float((pmin[0] + pmax[0]) * 0.5)
-    y_min, y_max = float(pmin[1]), float(pmax[1])
-    y_span = max(0.01, y_max - y_min)
+    x_span = max(0.01, float(pmax[0] - pmin[0]))
     z_min, z_max = float(pmin[2]), float(pmax[2])
     z_span = max(0.01, z_max - z_min)
+    # Use 2nd..98th percentile Z body core so cab-over trucks / long tow hitches don't skew hood/roof splits
+    zp2, zp98 = float(np.percentile(all_cent_z, 2)), float(np.percentile(all_cent_z, 98))
+    body_z_min, body_z_max = (zp2, zp98) if (zp98 - zp2) < z_span * 0.78 else (z_min, z_max)
+    body_z_span = max(0.01, body_z_max - body_z_min)
+    z_mid_body = (body_z_min + body_z_max) * 0.5
+    y_min, y_max = float(pmin[1]), float(pmax[1])
+    y_span = max(0.01, y_max - y_min)
 
     bonnet_zs: list[float] = []
     boot_zs: list[float] = []
@@ -280,8 +318,8 @@ def classify_triangles_for_prims(
         if (bonnet_zs and boot_zs)
         else True
     )
-    hood_end_z = (z_min + z_span * 0.36) if front_is_neg_z else (z_max - z_span * 0.36)
-    trunk_start_z = (z_min + z_span * 0.72) if front_is_neg_z else (z_max - z_span * 0.72)
+    hood_end_z = (body_z_min + body_z_span * 0.36) if front_is_neg_z else (body_z_max - body_z_span * 0.36)
+    trunk_start_z = (body_z_min + body_z_span * 0.72) if front_is_neg_z else (body_z_max - body_z_span * 0.72)
 
     for b in prim_batches:
         pos = b["pos"]
@@ -313,6 +351,14 @@ def classify_triangles_for_prims(
             cx, cy, cz = float(cent[ti, 0]), float(cent[ti, 1]), float(cent[ti, 2])
             ax, ay, az = float(abs_x[ti]), float(abs_y[ti]), float(abs_z[ti])
 
+            # Position determines left/right body flank so inward mirrors/vents on right don't flip left
+            if cx < x_mid - 0.12:
+                side_label = "body_left"
+            elif cx > x_mid + 0.12:
+                side_label = "body_right"
+            else:
+                side_label = "body_left" if nx <= 0 else "body_right"
+
             if "spoiler" in bname:
                 labels[ti] = "spoiler"
             elif "bumper_f" in bname:
@@ -323,33 +369,142 @@ def classify_triangles_for_prims(
                 labels[ti] = "hood"
             elif ("boot" in bname or "trunk" in bname) and ny > 0.2:
                 labels[ti] = "trunk"
-            elif ax >= ay * 0.75 and ax >= az * 0.75:
-                labels[ti] = "body_left" if (nx < -0.15 or cx < x_mid - 0.1) else "body_right"
-            elif ny > 0.25 and ay >= az:
+            elif ax >= ay * 0.72 and ax >= az * 0.72:
+                labels[ti] = side_label
+            elif ny > 0.28 and ay >= az * 0.85:
                 in_hood = cz < hood_end_z if front_is_neg_z else cz > hood_end_z
                 in_trunk = cz > trunk_start_z if front_is_neg_z else cz < trunk_start_z
-                if in_hood:
+                # High top-of-cab surfaces belong to roof even on cab-over trucks/kei vans
+                if cy > y_min + y_span * 0.68:
+                    labels[ti] = "roof"
+                elif in_hood:
                     labels[ti] = "hood"
                 elif in_trunk:
                     labels[ti] = "trunk"
-                elif cy > y_min + y_span * 0.48:
+                elif cy > y_min + y_span * 0.45:
                     labels[ti] = "roof"
                 else:
-                    labels[ti] = "body_left" if cx < x_mid else "body_right"
+                    labels[ti] = side_label
+            elif abs(cx - x_mid) > x_span * 0.28 and ax >= az * 0.55 and az < 0.50:
+                labels[ti] = side_label
             else:
-                is_front = nz < 0 if front_is_neg_z else nz > 0
-                in_front_end = cz < hood_end_z if front_is_neg_z else cz > hood_end_z
-                in_rear_end = cz > trunk_start_z if front_is_neg_z else cz < trunk_start_z
-                if is_front or in_front_end:
+                is_front_norm = nz < 0 if front_is_neg_z else nz > 0
+                in_front_half = cz < z_mid_body if front_is_neg_z else cz > z_mid_body
+                if is_front_norm and in_front_half:
                     labels[ti] = "front_bumper"
-                elif not is_front or in_rear_end:
+                elif (not is_front_norm) and (not in_front_half):
                     labels[ti] = "rear_bumper"
+                elif abs(cx - x_mid) > x_span * 0.22 and ax > 0.25:
+                    labels[ti] = side_label
                 else:
-                    labels[ti] = "body_left" if cx < x_mid else "body_right"
+                    labels[ti] = "front_bumper" if in_front_half else "rear_bumper"
 
         b["labels"] = labels
 
     return front_is_neg_z, {}
+
+
+ZONE_DISPLAY_LABELS: dict[str, str] = {
+    "hood": "Hood",
+    "roof": "Roof",
+    "trunk": "Trunk",
+    "body_left": "Body Left",
+    "body_right": "Body Right",
+    "front_bumper": "Front Bumper",
+    "rear_bumper": "Rear Bumper",
+    "spoiler": "Spoiler",
+    "full_uv": "Full UV Canvas",
+}
+
+
+def compute_panel_uv_zones(
+    prim_batches: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Derives real per-panel [0..1] UV bounding boxes from classified triangles, ignoring stray UV shards."""
+    panel_pts: dict[str, list[tuple[float, float, float, float, float, float]]] = {}
+    for b in prim_batches:
+        uv2 = b["uv2"]
+        tri_idx = b["idx"]
+        labels = b["labels"]
+        for ti, (ia, ib, ic) in enumerate(tri_idx):
+            lbl = labels[ti]
+            if lbl not in ZONE_DISPLAY_LABELS or lbl == "full_uv":
+                continue
+            u0, v0 = float(uv2[ia, 0]), float(uv2[ia, 1])
+            u1, v1 = float(uv2[ib, 0]), float(uv2[ib, 1])
+            u2, v2 = float(uv2[ic, 0]), float(uv2[ic, 1])
+            area_uv = max(1e-7, abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5)
+            umin = max(0.0, min(1.0, min(u0, u1, u2)))
+            umax = max(0.0, min(1.0, max(u0, u1, u2)))
+            vmin = max(0.0, min(1.0, min(v0, v1, v2)))
+            vmax = max(0.0, min(1.0, max(v0, v1, v2)))
+            cu = max(0.0, min(1.0, (u0 + u1 + u2) / 3.0))
+            cv = max(0.0, min(1.0, (v0 + v1 + v2) / 3.0))
+            panel_pts.setdefault(lbl, []).append((umin, vmin, umax, vmax, cu, cv, area_uv))  # type: ignore[arg-type]
+
+    zones_out: dict[str, dict[str, Any]] = {}
+    for lbl, pts in panel_pts.items():
+        if len(pts) < 12:
+            continue
+        arr = np.array(pts, dtype=np.float32)
+        total_area = float(arr[:, 6].sum())
+        if total_area < 0.0015:
+            continue
+
+        # Isolate primary contiguous UV island via 24x24 connected component BFS from peak cell
+        gsz = 24
+        gx = np.clip((arr[:, 4] * gsz).astype(int), 0, gsz - 1)
+        gy = np.clip((arr[:, 5] * gsz).astype(int), 0, gsz - 1)
+        grid = np.zeros((gsz, gsz), dtype=np.float32)
+        np.add.at(grid, (gy, gx), arr[:, 6])
+        peak_val = float(grid.max())
+        py, px = np.unravel_index(int(np.argmax(grid)), grid.shape)
+        thresh = max(1e-6, peak_val * 0.04)
+        comp = np.zeros((gsz, gsz), dtype=bool)
+        queue: list[tuple[int, int]] = [(int(py), int(px))]
+        comp[int(py), int(px)] = True
+        while queue:
+            cy_i, cx_i = queue.pop()
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dy == 0 and dx == 0:
+                        continue
+                    ny_i, nx_i = cy_i + dy, cx_i + dx
+                    if 0 <= ny_i < gsz and 0 <= nx_i < gsz and not comp[ny_i, nx_i] and grid[ny_i, nx_i] >= thresh:
+                        comp[ny_i, nx_i] = True
+                        queue.append((ny_i, nx_i))
+
+        kept = comp[gy, gx]
+        if int(np.sum(kept)) < max(8, len(arr) // 5):
+            kept = grid[gy, gx] >= thresh
+        sub = arr[kept] if int(np.sum(kept)) >= 8 else arr
+
+        pad = 0.008
+        x0 = max(0.0, min(0.98, float(sub[:, 0].min()) - pad))
+        y0 = max(0.0, min(0.98, float(sub[:, 1].min()) - pad))
+        x1 = max(x0 + 0.02, min(1.0, float(sub[:, 2].max()) + pad))
+        y1 = max(y0 + 0.02, min(1.0, float(sub[:, 3].max()) + pad))
+        _, rgb = PANEL_STYLES.get(lbl, PANEL_STYLES["trim"])
+        zones_out[lbl] = {
+            "id": lbl,
+            "label": ZONE_DISPLAY_LABELS[lbl],
+            "x": round(x0, 4),
+            "y": round(y0, 4),
+            "width": round(min(1.0 - x0, x1 - x0), 4),
+            "height": round(min(1.0 - y0, y1 - y0), 4),
+            "color": f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}",
+        }
+
+    zones_out["full_uv"] = {
+        "id": "full_uv",
+        "label": "Full UV Canvas",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1.0,
+        "height": 1.0,
+        "color": "#94a3b8",
+    }
+    return zones_out
 
 
 def render_uv_assets(
@@ -360,7 +515,7 @@ def render_uv_assets(
     wf_out: Path,
     hm_out: Path,
     template_2048_out: Path | None = None,
-) -> None:
+) -> dict[str, dict[str, Any]]:
     sz_hm = 1024
     wf_img = Image.new("RGBA", (sz_hm, sz_hm), (0, 0, 0, 0))
     hm_img = Image.new("RGBA", (sz_hm, sz_hm), (0, 0, 0, 0))
@@ -383,9 +538,10 @@ def render_uv_assets(
 
     wf_img.save(wf_out)
     hm_img.save(hm_out)
+    panel_zones = compute_panel_uv_zones(prim_batches)
 
     if template_2048_out is None:
-        return
+        return panel_zones
 
     sz = 2048
     tpl = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
@@ -483,6 +639,7 @@ def render_uv_assets(
 
     template_2048_out.parent.mkdir(parents=True, exist_ok=True)
     tpl.save(template_2048_out)
+    return panel_zones
 
 
 def run_vicerpf(vicerpf_exe: str, args: list[str]) -> None:
@@ -547,32 +704,93 @@ def classify_and_extract_feature(item: tuple[str, int, int], size: int = 64) -> 
     )
 
 
+def rev16_hex(val: str) -> str:
+    h = val.strip().lower()
+    if len(h) == 16 and re.fullmatch(r"[0-9a-f]{16}", h):
+        return bytes.fromhex(h)[::-1].hex()
+    return ""
+
+
+def is_nonzero_hash16(h: str) -> bool:
+    return bool(h) and len(h) == 16 and h != "0" * 16
+
+
+def load_texture_labels(labels_tsv: Path | None) -> dict[str, list[tuple[str, str]]]:
+    """Parses vicerpf texture-labels.tsv into per-model (hash16, label) lists."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    if not labels_tsv or not labels_tsv.is_file():
+        return out
+    try:
+        lines = labels_tsv.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        if "\t" not in line:
+            continue
+        h, lbl = line.split("\t", 1)
+        h = h.strip().lower()
+        lbl = lbl.strip()
+        if not re.fullmatch(r"[0-9a-f]{16}", h):
+            continue
+        m = re.match(r"^([a-z0-9_]+)/(?:livery|sticker)_", lbl, re.IGNORECASE)
+        if m:
+            out.setdefault(m.group(1).lower(), []).append((h, lbl))
+    return out
+
+
+def load_vehicleinfostr_pairs(meta_dir: Path | None, vid: str) -> list[tuple[str, str]]:
+    """Reads byte-reversed (diffuse_hash, mask_hash) pairs from <meta_dir>/<vid>/vehicleinfostr.zmt.xml."""
+    if not meta_dir or not meta_dir.is_dir():
+        return []
+    vstr = meta_dir / vid / "vehicleinfostr.zmt.xml"
+    if not vstr.is_file():
+        return []
+    try:
+        root = ET.parse(vstr).getroot()
+    except Exception:
+        return []
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in root.findall(".//Item[@type='_0xB07176AB']") + root.findall(".//Item[@type='_0xD62C0436']"):
+        diff_h = rev16_hex(item.findtext("_0x5985B36D") or "")
+        mask_h = rev16_hex(item.findtext("_0x8AA8268C") or "")
+        if not is_nonzero_hash16(diff_h) and not is_nonzero_hash16(mask_h):
+            continue
+        pair = (diff_h if is_nonzero_hash16(diff_h) else "", mask_h if is_nonzero_hash16(mask_h) else "")
+        if pair not in seen:
+            seen.add(pair)
+            pairs.append(pair)
+    return pairs
+
+
 def match_vehicle_hashes(
     out_root: Path,
     built_ids: list[str],
     store_dirs: list[Path],
     size: int = 64,
+    meta_dir: Path | None = None,
+    labels_tsv: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     veh_ids: list[str] = []
     veh_masks: list[np.ndarray] = []
+    veh_idx_by_id: dict[str, int] = {}
     for vid in built_ids:
         hp = out_root / vid / "heatmap.png"
         if not hp.exists():
             continue
         arr = np.array(Image.open(hp).convert("RGBA").resize((size, size), Image.Resampling.NEAREST))
         m = arr[:, :, 3] > 20
-        if float(m.mean()) < 0.08:
+        if float(m.mean()) < 0.02:
             continue
+        veh_idx_by_id[vid] = len(veh_ids)
         veh_ids.append(vid)
         veh_masks.append(m.reshape(-1))
 
-    if not veh_ids:
-        return {}
-
-    v_mat = np.stack(veh_masks).astype(np.float32)
-    v_sum = v_mat.sum(axis=1)
+    v_mat = np.stack(veh_masks).astype(np.float32) if veh_ids else np.zeros((0, size * size), dtype=np.float32)
+    v_sum = v_mat.sum(axis=1) if veh_ids else np.zeros((0,), dtype=np.float32)
 
     seen_paths: set[str] = set()
+    all_png_by_hash: dict[str, tuple[str, int, int, str]] = {}
     cands: list[tuple[str, int, int]] = []
     for sdir in store_dirs:
         if not sdir.exists():
@@ -581,19 +799,44 @@ def match_vehicle_hashes(
             rf = os.path.normcase(os.path.abspath(f))
             if rf in seen_paths:
                 continue
+            tex_hash = Path(f).stem.split(".")[0].lower()
+            if not re.fullmatch(r"[0-9a-f]{16}", tex_hash):
+                continue
             try:
                 with open(f, "rb") as fp:
                     hdr = fp.read(24)
                 if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
                     w, h = struct.unpack(">II", hdr[16:24])
+                    seen_paths.add(rf)
+                    all_png_by_hash.setdefault(tex_hash, (f, int(w), int(h), infer_store_from_path(f, tex_hash)))
                     if (w, h) in TARGET_PNG_DIMS:
-                        seen_paths.add(rf)
                         cands.append((f, int(w), int(h)))
             except OSError:
                 continue
 
-    if not cands:
-        return {}
+    labels_by_model = load_texture_labels(labels_tsv)
+
+    def silhouette_score_for_path(vi: int, fpath: str) -> float:
+        if vi < 0 or vi >= len(veh_ids):
+            return 0.0
+        try:
+            with Image.open(fpath) as im:
+                arr = np.array(im.convert("RGBA").resize((size, size), Image.Resampling.NEAREST))
+        except Exception:
+            return 0.0
+        a_min = int(arr[:, :, 3].min())
+        if a_min < 200:
+            fg = arr[:, :, 3] > 30
+        else:
+            c00 = arr[0, 0, :3].astype(np.int16)
+            fg = ~np.all(np.abs(arr[:, :, :3].astype(np.int16) - c00) < 18, axis=2)
+        f0 = fg.reshape(-1).astype(np.float32)
+        f1 = fg[::-1].reshape(-1).astype(np.float32)
+        fsum = float(f0.sum())
+        if fsum < 1.0:
+            return 0.0
+        inter = float(max(v_mat[vi] @ f0, v_mat[vi] @ f1))
+        return round(inter / max(1.0, float(v_sum[vi]) + fsum - inter), 3)
 
     print(
         f"[match] Scanning {len(cands)} PNGs (2048x2048 & 1024x1024 across {len(store_dirs)} stores) against {len(veh_ids)} UV2 vehicles...",
@@ -762,6 +1005,154 @@ def match_vehicle_hashes(
             "mask_score": round(float(best_mask[2]), 3) if best_mask else 0.0,
             "candidates": candidates,
         }
+    # Metadata-authoritative matching from vehicleinfostr.zmt.xml + texture-labels.tsv first
+    for vid in built_ids:
+        vi = veh_idx_by_id.get(vid, -1)
+        meta_pairs = load_vehicleinfostr_pairs(meta_dir, vid)
+        lbl_rows = labels_by_model.get(vid, [])
+        if not meta_pairs and not lbl_rows:
+            continue
+
+        existing_entry = matched.setdefault(
+            vid,
+            {
+                "diff_hash": None,
+                "diff_path": None,
+                "diff_store": None,
+                "diff_score": 0.0,
+                "mask_hash": None,
+                "mask_store": None,
+                "mask_score": 0.0,
+                "candidates": [],
+            },
+        )
+        cands_out: list[dict[str, Any]] = []
+        seen_c: set[str] = set()
+        seen_masks: list[tuple[str, str, int, int]] = []
+
+        # Collect paired diffuse + mask entries from vehicleinfostr.zmt.xml
+        diff_records: list[tuple[int, float, str, str, int, int, str, str | None, str | None]] = []
+        for diff_h, mask_h in meta_pairs:
+            m_info_tup = all_png_by_hash.get(mask_h) if mask_h else None
+            resolved_mask_h = mask_h or None
+            resolved_mask_store = m_info_tup[3] if m_info_tup else (store_for_hash(mask_h) if mask_h else None)
+            if mask_h and m_info_tup:
+                seen_masks.append((mask_h, m_info_tup[3], m_info_tup[1], m_info_tup[2]))
+
+            if diff_h:
+                d_tup = all_png_by_hash.get(diff_h)
+                if d_tup:
+                    dpath, dw, dh_dim, dstore = d_tup
+                    sc = silhouette_score_for_path(vi, dpath) if vi >= 0 else 0.5
+                    diff_records.append((dw * dh_dim, sc, diff_h, dpath, dw, dh_dim, dstore, resolved_mask_h, resolved_mask_store))
+                else:
+                    diff_records.append((0, 0.25, diff_h, "", 2048, 2048, store_for_hash(diff_h), resolved_mask_h, resolved_mask_store))
+
+        # Prefer highest resolution + higher silhouette IoU among metadata diff_records
+        diff_records.sort(key=lambda r: (1 if r[3] else 0, r[0], r[1]), reverse=True)
+        for _, sc, dh, dpath, dw, dh_dim, dstore, mh, mstore in diff_records[:8]:
+            if dh in seen_c:
+                continue
+            seen_c.add(dh)
+            fallback_mask = mh or (seen_masks[0][0] if seen_masks else None)
+            fallback_mstore = mstore or (seen_masks[0][1] if seen_masks else None)
+            cands_out.append(
+                {
+                    "id": f"meta_{dh[:8]}",
+                    "label": f"Stock {dh[:8]} ({dw}x{dh_dim} · {dstore.replace('.ttpf', '')})",
+                    "targetHash": dh,
+                    "targetStore": dstore,
+                    **({"targetPath": dpath} if dpath else {}),
+                    "maskHash": fallback_mask,
+                    "maskStore": fallback_mstore,
+                    "width": dw,
+                    "height": dh_dim,
+                    "score": round(max(sc, 0.75 if dpath else 0.5), 3),
+                    "kind": "diffuse",
+                }
+            )
+
+        # Merge texture-labels.tsv sticker/livery entries if present on disk
+        for lh, lbl_txt in lbl_rows:
+            if lh in seen_c:
+                continue
+            ltup = all_png_by_hash.get(lh)
+            if not ltup:
+                continue
+            lpath, lw, lh_dim, lstore = ltup
+            seen_c.add(lh)
+            if lw >= 1024 and lh_dim >= 1024:
+                cands_out.append(
+                    {
+                        "id": f"lbl_{lh[:8]}",
+                        "label": f"{lbl_txt} ({lw}x{lh_dim} · {lstore.replace('.ttpf', '')})",
+                        "targetHash": lh,
+                        "targetStore": lstore,
+                        "targetPath": lpath,
+                        "maskHash": seen_masks[0][0] if seen_masks else None,
+                        "maskStore": seen_masks[0][1] if seen_masks else None,
+                        "width": lw,
+                        "height": lh_dim,
+                        "score": 0.7,
+                        "kind": "diffuse",
+                    }
+                )
+
+        # Add standalone mask entries for mask-only overrides / multi-tone liveries
+        for _, mask_h in meta_pairs:
+            if not mask_h or mask_h in seen_c:
+                continue
+            seen_c.add(mask_h)
+            mtup = all_png_by_hash.get(mask_h)
+            mw, mh_dim = (mtup[1], mtup[2]) if mtup else (2048, 2048)
+            mstore = mtup[3] if mtup else store_for_hash(mask_h)
+            cands_out.append(
+                {
+                    "id": f"mask_{mask_h[:8]}",
+                    "label": f"Mask {mask_h[:8]} ({mw}x{mh_dim} · {mstore.replace('.ttpf', '')})",
+                    "targetHash": mask_h,
+                    "targetStore": mstore,
+                    "maskHash": mask_h,
+                    "maskStore": mstore,
+                    "width": mw,
+                    "height": mh_dim,
+                    "score": 0.85,
+                    "kind": "mask",
+                }
+            )
+            if len([c for c in cands_out if c["kind"] == "mask"]) >= 4:
+                break
+
+        # Append any unique silhouette-matched candidates not already from metadata
+        for sc_cand in existing_entry.get("candidates") or []:
+            sh = str(sc_cand.get("targetHash") or "")
+            if sh and sh not in seen_c:
+                seen_c.add(sh)
+                cands_out.append(sc_cand)
+
+        if cands_out:
+            first_diff = next((c for c in cands_out if c["kind"] == "diffuse"), None)
+            first_mask = next((c for c in cands_out if c["kind"] == "mask"), None)
+            if first_diff:
+                existing_entry["diff_hash"] = first_diff["targetHash"]
+                existing_entry["diff_path"] = first_diff.get("targetPath")
+                existing_entry["diff_store"] = first_diff["targetStore"]
+                existing_entry["diff_score"] = first_diff.get("score", 0.75)
+            elif first_mask:
+                # Mask-only vehicle: promote primary mask hash so it still appears selectable
+                existing_entry["diff_hash"] = first_mask["targetHash"]
+                existing_entry["diff_store"] = first_mask["targetStore"]
+                existing_entry["diff_score"] = first_mask.get("score", 0.75)
+            if first_mask:
+                existing_entry["mask_hash"] = first_mask["targetHash"]
+                existing_entry["mask_store"] = first_mask["targetStore"]
+                existing_entry["mask_score"] = first_mask.get("score", 0.85)
+            elif first_diff and first_diff.get("maskHash"):
+                existing_entry["mask_hash"] = first_diff["maskHash"]
+                existing_entry["mask_store"] = first_diff.get("maskStore") or store_for_hash(str(first_diff["maskHash"]))
+                existing_entry["mask_score"] = 0.75
+            existing_entry["candidates"] = cands_out
+
     return matched
 
 
@@ -771,14 +1162,23 @@ def main() -> int:
     parser.add_argument("--vicerpf", default=os.environ.get("VICERPF_EXE", "vicerpf"), help="Path to vicerpf executable")
     parser.add_argument("--out", default="studio/public/local_vehicles", help="Output directory")
     parser.add_argument("--work", default="", help="Scratch working folder for extracted .zft/.glb/.ttpf files")
+    parser.add_argument("--glb-dir", default="", help="Optional pre-extracted directory containing *_hi.zft.glb files")
+    parser.add_argument("--zft-dir", default="", help="Optional pre-extracted directory containing *_hi.zft files")
+    parser.add_argument("--meta-dir", default="", help="Optional extracted vehicle_metadata.rpf directory containing <vehicle>/vehicleinfostr.zmt.xml")
+    parser.add_argument(
+        "--labels-tsv",
+        default=str(Path(os.environ.get("LOCALAPPDATA", "")) / "vicerpf" / "texture-labels.tsv") if os.environ.get("LOCALAPPDATA") else "",
+        help="Optional path to vicerpf texture-labels.tsv",
+    )
     parser.add_argument("--store-dir", action="append", default=[], help="Extra store PNG directories to include during --match-hashes")
     parser.add_argument("--skip-convert", action="store_true", help="Reuse already extracted files inside --work without running vicerpf")
     parser.add_argument("--match-only", action="store_true", help="Reuse existing --out vehicle directories and only re-run hash matching")
-    parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles*.ttpf (2048x2048 & 1024x1024) to auto-map diffuse & mask hashes")
+    parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles*.ttpf + metadata to auto-map diffuse & mask hashes")
     parser.add_argument("--templates", action="store_true", help="Generate 2048x2048 3D-labeled transparent GFX template PNG per vehicle")
     parser.add_argument("--templates-zip", default="", help="Optional output ZIP path packing all generated 2048x2048 templates by category (for GitHub Releases)")
     args = parser.parse_args()
 
+    vicerpf_exe = resolve_vicerpf_exe(args.vicerpf)
     out_root = Path(args.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     work_dir = Path(args.work).resolve() if args.work else (out_root.parent / ".extract_work")
@@ -800,19 +1200,26 @@ def main() -> int:
         glb_dir.mkdir(parents=True, exist_ok=True)
         catalog_dir.mkdir(parents=True, exist_ok=True)
 
-        print("[1/4] Exporting catalog metadata (display names)...", flush=True)
-        run_vicerpf(args.vicerpf, ["catalog", "export", args.game, "--out", str(catalog_dir)])
+        print(f"[1/4] Exporting catalog metadata using {vicerpf_exe}...", flush=True)
+        run_vicerpf(vicerpf_exe, ["catalog", "export", args.game, "--out", str(catalog_dir)])
 
         print("[2/4] Extracting vehicle *_hi.zft & converting to glTF (.glb)...", flush=True)
-        run_vicerpf(args.vicerpf, ["extract", str(levels_rpf), "--glob", "levels/americas/vehicles/*/*_hi.zft", "-o", str(zft_dir)])
-        run_vicerpf(args.vicerpf, ["convert", str(levels_rpf), "--glob", "levels/americas/vehicles/*/*_hi.zft", "-o", str(glb_dir)])
+        run_vicerpf(vicerpf_exe, ["extract", str(levels_rpf), "-r", "-p", "*_hi.zft", "-o", str(zft_dir)])
+        for zft_p in sorted(zft_dir.rglob("*_hi.zft")):
+            rel_inside = zft_p.relative_to(zft_dir).as_posix()
+            # Keep convert target rooted inside levels.rpf so vicerpf 0.10+ resolves shader/skeleton keys cleanly
+            target = str(Path(args.game) / rel_inside) if rel_inside.startswith("levels.rpf/") else f"{levels_rpf}/{rel_inside}"
+            run_vicerpf(vicerpf_exe, ["convert", target, "-o", str(glb_dir)])
 
         if args.match_hashes:
-            print("[3/4] Converting ttdb_vehicles*.ttpf for hash matching...", flush=True)
+            print("[3/4] Converting ttdb_vehicles*.ttpf and vehicle_metadata.rpf...", flush=True)
             for store_name in ("ttdb_vehicles.ttpf", "ttdb_vehicles_loose_0_1.ttpf", "ttdb_vehicles_loose_1_1.ttpf"):
                 store_path = Path(args.game) / "data" / "ttdb" / "vehicles" / store_name
                 if store_path.exists():
-                    run_vicerpf(args.vicerpf, ["convert", str(store_path), "-o", str(work_dir / "stores" / store_name)])
+                    run_vicerpf(vicerpf_exe, ["convert", str(store_path), "-o", str(work_dir / "stores" / store_name)])
+            meta_rpf = Path(args.game) / "packs.rpf" / "packs" / "base" / "data" / "vehicles" / "vehicle_metadata.rpf"
+            if (Path(args.game) / "packs.rpf").exists():
+                run_vicerpf(vicerpf_exe, ["convert", str(meta_rpf), "-r", "-o", str(work_dir / "meta")])
 
     existing_index: dict[str, dict[str, Any]] = {}
     existing_index_path = out_root / "index.json"
@@ -835,19 +1242,22 @@ def main() -> int:
         except Exception:
             pass
 
+    glb_search_root = Path(args.glb_dir).resolve() if args.glb_dir else work_dir
+    zft_search_root = Path(args.zft_dir).resolve() if args.zft_dir else work_dir
+
     glbs: dict[str, str] = {}
-    for g in glob.glob(str(work_dir / "**" / "*_hi.zft.glb"), recursive=True):
+    for g in glob.glob(str(glb_search_root / "**" / "*_hi.zft.glb"), recursive=True):
         vid = os.path.basename(g).replace("_hi.zft.glb", "").lower()
-        glbs[vid] = g
+        glbs.setdefault(vid, g)
 
     zfts: dict[str, str] = {}
-    for z in glob.glob(str(work_dir / "**" / "*_hi.zft"), recursive=True):
+    for z in glob.glob(str(zft_search_root / "**" / "*_hi.zft"), recursive=True):
         vid = os.path.basename(z).replace("_hi.zft", "").lower()
-        zfts[vid] = z
+        zfts.setdefault(vid, z)
 
-    common = [] if args.match_only else sorted(set(glbs) & set(zfts))
+    common = [] if args.match_only else sorted(glbs.keys())
     print(
-        f"[build] {'Reusing existing out_root vehicles (--match-only)' if args.match_only else f'Patching UV2 & 3D panel classification across {len(common)} GLB+ZFT pairs'}...",
+        f"[build] {'Reusing existing out_root vehicles (--match-only)' if args.match_only else f'Patching UV2 & 3D panel classification across {len(common)} GLBs ({len(zfts)} ZFT fallbacks available)'}...",
         flush=True,
     )
 
@@ -866,7 +1276,8 @@ def main() -> int:
 
     for idx_v, vid in enumerate(common):
         gltf, bdata = read_glb(glbs[vid])
-        zft = Path(zfts[vid]).read_bytes()
+        zft_path = zfts.get(vid)
+        zft = Path(zft_path).read_bytes() if zft_path else None
 
         mats = gltf.setdefault("materials", [])
         livery_mat_idx = len(mats)
@@ -899,16 +1310,21 @@ def main() -> int:
                 if v_cnt < 100:
                     continue
 
-                loc = find_uv0_location(zft, uv0)
-                if loc is None:
+                if "TEXCOORD_2" in attrs:
+                    uv2, _ = read_accessor(gltf, bdata, attrs["TEXCOORD_2"])
+                    uv2 = uv2.astype(np.float32, copy=False)
+                elif zft is not None:
+                    loc = find_uv0_location(zft, uv0)
+                    if loc is None:
+                        continue
+                    uv0_kind, base = loc
+                    uv0_bytes = v_cnt * 8 if uv0_kind == "f32" else v_cnt * 4
+                    off2 = base + uv0_bytes + v_cnt * 4
+                    if off2 + v_cnt * 4 > len(zft):
+                        continue
+                    uv2 = np.frombuffer(zft, dtype="<i2", count=v_cnt * 2, offset=off2).reshape(v_cnt, 2) / 8192.0
+                else:
                     continue
-                uv0_kind, base = loc
-                uv0_bytes = v_cnt * 8 if uv0_kind == "f32" else v_cnt * 4
-                off2 = base + uv0_bytes + v_cnt * 4
-                if off2 + v_cnt * 4 > len(zft):
-                    continue
-
-                uv2 = np.frombuffer(zft, dtype="<i2", count=v_cnt * 2, offset=off2).reshape(v_cnt, 2) / 8192.0
                 tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
                 tri_idx = tri_idx.flatten().reshape(-1, 3)
 
@@ -970,7 +1386,7 @@ def main() -> int:
         vdir = out_root / vid
         vdir.mkdir(parents=True, exist_ok=True)
         tpl_out = (vdir / "template_2048.png") if want_tpl else None
-        render_uv_assets(
+        panel_zones = render_uv_assets(
             prim_batches,
             front_is_neg_z,
             vid,
@@ -994,26 +1410,17 @@ def main() -> int:
             f.write(bdata)
 
         uz_path = vdir / "uv_zones.json"
-        if not uz_path.exists():
-            uz = {
-                "vehicle_id": vid,
-                "uv_template_version": "2.0.0",
-                "notes": f"Extracted native UV2 (TEXCOORD_2) from {vid}_hi.zft.",
-                "zones": {
-                    "full_uv": {
-                        "id": "full_uv",
-                        "label": "Full UV Canvas",
-                        "x": 0.0,
-                        "y": 0.0,
-                        "width": 1.0,
-                        "height": 1.0,
-                        "color": "#94a3b8",
-                    }
-                },
-            }
-            uz_path.write_text(json.dumps(uz, indent=2) + "\n", encoding="utf-8")
+        uz = {
+            "vehicle_id": vid,
+            "uv_template_version": "2.1.0",
+            "notes": f"Extracted native UV2 (TEXCOORD_2) from {vid}_hi.zft with per-panel bounds.",
+            "zones": panel_zones,
+        }
+        uz_path.write_text(json.dumps(uz, indent=2) + "\n", encoding="utf-8")
 
-        inferred = infer_category_from_path(zfts[vid])
+        inferred = infer_category_from_path(glbs[vid])
+        if inferred == "Other" and zft_path:
+            inferred = infer_category_from_path(zft_path)
         if inferred == "Other" and vid in existing_index:
             inferred = str(existing_index[vid].get("category") or "Other")
         categories[vid] = inferred
@@ -1025,14 +1432,33 @@ def main() -> int:
     matched_hashes: dict[str, dict[str, Any]] = {}
     if args.match_hashes:
         store_dirs: list[Path] = [Path(p).resolve() for p in args.store_dir if Path(p).is_dir()]
-        for pat in ("ttdb_vehicles*.ttpf", "ttdb_loose*", "ttdb_base*"):
-            for p in glob.glob(str(work_dir / "**" / pat), recursive=True):
-                pd = Path(p)
-                if pd.is_dir() and pd not in store_dirs:
-                    store_dirs.append(pd)
-        if store_dirs:
-            matched_hashes = match_vehicle_hashes(out_root, built_ids, store_dirs)
-            print(f"[match] Mapped stock hashes for {len(matched_hashes)}/{len(built_ids)} vehicles.", flush=True)
+        if not store_dirs:
+            for pat in ("ttdb_vehicles*.ttpf", "ttdb_loose*", "ttdb_base*"):
+                for p in glob.glob(str(work_dir / "**" / pat), recursive=True):
+                    pd = Path(p)
+                    if pd.is_dir() and pd not in store_dirs:
+                        store_dirs.append(pd)
+        meta_dir_resolved: Path | None = None
+        if args.meta_dir and Path(args.meta_dir).is_dir():
+            meta_dir_resolved = Path(args.meta_dir).resolve()
+        else:
+            for candidate_meta in (
+                work_dir / "meta" / "packs.rpf" / "packs" / "base" / "data" / "vehicles" / "vehicle_metadata.rpf",
+                work_dir / "meta",
+            ):
+                if (candidate_meta / "sultan" / "vehicleinfostr.zmt.xml").is_file():
+                    meta_dir_resolved = candidate_meta
+                    break
+        labels_tsv_resolved = Path(args.labels_tsv).resolve() if args.labels_tsv and Path(args.labels_tsv).is_file() else None
+        if store_dirs or meta_dir_resolved:
+            matched_hashes = match_vehicle_hashes(
+                out_root,
+                built_ids,
+                store_dirs,
+                meta_dir=meta_dir_resolved,
+                labels_tsv=labels_tsv_resolved,
+            )
+            print(f"[match] Mapped stock hashes for {len(matched_hashes)}/{len(built_ids)} vehicles (meta={'yes' if meta_dir_resolved else 'no'}).", flush=True)
 
     entries: list[dict[str, Any]] = []
     for vid in built_ids:

@@ -6,6 +6,7 @@ export interface ParsedUvZonesResult {
   uvTemplateVersion?: string;
   zones: Record<UvZone, UvZoneRect>;
   loadedZoneCount: number;
+  loadedZoneIds: UvZone[];
 }
 
 interface RawZoneEntry {
@@ -44,6 +45,7 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
 
   const merged: Record<UvZone, UvZoneRect> = { ...REFERENCE_UV_ZONES };
   let loadedZoneCount = 0;
+  const loadedZoneIds: UvZone[] = [];
 
   for (const [key, value] of Object.entries(rawZones as Record<string, unknown>)) {
     if (!SUPPORTED_UV_ZONES.includes(key as UvZone)) {
@@ -91,6 +93,7 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
       ...(entry.flip_y === true ? { flip_y: true } : {}),
     };
     loadedZoneCount++;
+    loadedZoneIds.push(zoneId);
   }
 
   if (loadedZoneCount === 0) {
@@ -103,5 +106,6 @@ export function parseUvZonesConfig(payload: unknown): ParsedUvZonesResult {
       typeof obj.uv_template_version === "string" ? obj.uv_template_version : undefined,
     zones: merged,
     loadedZoneCount,
+    loadedZoneIds,
   };
 }

@@ -5,6 +5,7 @@ import { parseUvZonesConfig } from "../../studio/src/engine/uvTemplateLoader.js"
 
 import {
   REFERENCE_UV_ZONES,
+  fitAllLayersToZones,
   fitTransformInZone,
   moveLayerToZone,
   remapLayerBetweenZones,
@@ -65,6 +66,16 @@ describe("Studio Local UV Template Loader", () => {
     }).zones;
     const remapped = remapLayerBetweenZones(sampleLayer, REFERENCE_UV_ZONES, nextZones);
     expect(remapped.transform.y).toBeGreaterThan(0.7);
+
+    const fitted = fitAllLayersToZones(
+      [movedToHood],
+      nextZones,
+      () => 1.0,
+      ["body_left", "full_uv"]
+    );
+    expect(fitted[0]?.uv_zone).toBe("body_left");
+    expect(fitted[0]?.transform.y).toBeGreaterThan(0.7);
+    expect(fitted[0]?.mirror.target_zone).toBe("body_right");
   });
 
   it("rejects out-of-bounds normalized coordinates and malformed objects", () => {

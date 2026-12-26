@@ -86,6 +86,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [customModName, setCustomModName] = useState("");
   const [installedMods, setInstalledMods] = useState<InstalledVicerpfMod[]>([]);
   const [modConflictCount, setModConflictCount] = useState(0);
+  const [bridgeVicerpfLabel, setBridgeVicerpfLabel] = useState<string>("");
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
 
@@ -131,13 +132,23 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     try {
       const resp = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/health`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = (await resp.json()) as { ok?: boolean; supportedBuild?: string };
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        supportedBuild?: string;
+        vicerpfExe?: string;
+      };
       setConnected(Boolean(data.ok));
+      const vMatch = data.vicerpfExe?.match(/vicerpf-v?([0-9.]+)/i);
+      const vTag = vMatch ? `vicerpf v${vMatch[1]}` : data.vicerpfExe ? "vicerpf ready" : "";
+      setBridgeVicerpfLabel(vTag);
       setStatusOk(true);
-      setStatusText(`Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"})`);
+      setStatusText(
+        `Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"}${vTag ? ` · ${vTag}` : ""})`
+      );
       await refreshInstalledMods();
     } catch {
       setConnected(false);
+      setBridgeVicerpfLabel("");
       setStatusOk(false);
       setStatusText("Bridge offline. Start locally with: npm run bridge");
     } finally {
@@ -364,7 +375,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         <span className={connected ? "badge-safe" : "muted-note"}>
           {connected ? (
             <>
-              <ShieldCheck size={12} /> Connected
+              <ShieldCheck size={12} /> Connected{bridgeVicerpfLabel ? ` · ${bridgeVicerpfLabel}` : ""}
             </>
           ) : (
             "127.0.0.1"

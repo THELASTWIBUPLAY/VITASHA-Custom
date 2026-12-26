@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -11,9 +12,63 @@ import { decodePngToRgba } from "../core/converter/dds.js";
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_VICERPF_EXE =
-  process.env.VICERPF_EXE ??
-  "C:\\Games\\gta6-emu\\vicerpf-v0.13.0-windows-x64\\vicerpf-v0.13.0-windows-x64\\vicerpf.exe";
+function parseSemverTuple(name: string): [number, number, number] {
+  const m = /v?(\d+)\.(\d+)\.(\d+)/i.exec(name);
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const pa = parseSemverTuple(a);
+  const pb = parseSemverTuple(b);
+  for (let i = 0; i < 3; i++) {
+    if (pb[i]! !== pa[i]!) return pb[i]! - pa[i]!;
+  }
+  return b.localeCompare(a);
+}
+
+/**
+ * Resolves the newest available `vicerpf` executable without locking to a single version:
+ *   1. `VICERPF_EXE` environment variable
+ *   2. Newest `C:\Games\gta6-emu\vicerpf-*\**\vicerpf.exe` (by semver descending)
+ *   3. `%LOCALAPPDATA%\ViceHook\vicerpf\vicerpf.exe`
+ *   4. `"vicerpf"` on system `PATH`
+ */
+export function resolveVicerpfExe(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.VICERPF_EXE?.trim();
+  if (explicit) return explicit;
+
+  const emuRoot = "C:\\Games\\gta6-emu";
+  try {
+    if (fsSync.existsSync(emuRoot)) {
+      const dirs = fsSync
+        .readdirSync(emuRoot, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^vicerpf/i.test(d.name))
+        .map((d) => d.name)
+        .sort(compareSemverDesc);
+
+      for (const dirName of dirs) {
+        const direct = path.join(emuRoot, dirName, "vicerpf.exe");
+        if (fsSync.existsSync(direct)) return direct;
+        const nested = path.join(emuRoot, dirName, dirName, "vicerpf.exe");
+        if (fsSync.existsSync(nested)) return nested;
+      }
+    }
+  } catch {
+    // Ignore permission/read errors cleanly
+  }
+
+  const localVh = path.join(
+    env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+    "ViceHook",
+    "vicerpf",
+    "vicerpf.exe"
+  );
+  if (fsSync.existsSync(localVh)) return localVh;
+
+  return "vicerpf";
+}
+
 const DEFAULT_GAME_DIR =
   process.env.GTA6_GAME_DIR ?? "C:\\Games\\GTA6.Xbox.v1.0.2.1-CYBERLEEK";
 
@@ -357,6 +412,7 @@ export function createImporterBridgeServer(): http.Server {
 
     try {
       if (req.method === "GET" && reqUrl.pathname === "/health") {
+        const vicerpfExe = resolveVicerpfExe();
         sendJson(
           res,
           200,
@@ -365,6 +421,7 @@ export function createImporterBridgeServer(): http.Server {
             service: "itasha-importer-bridge",
             supportedBuild: SUPPORTED_GAME_BUILD,
             runners: SUPPORTED_RUNNERS,
+            vicerpfExe,
           },
           allowedOrigin
         );
@@ -461,8 +518,9 @@ export function createImporterBridgeServer(): http.Server {
           return;
         }
         try {
+          const vicerpfExe = resolveVicerpfExe();
           const { stdout } = await execFileAsync(
-            DEFAULT_VICERPF_EXE,
+            vicerpfExe,
             ["mod", "list", "--layer", runnerParam, "--mods", resolvedVicerpfMods, "--json"],
             { timeout: 30_000 }
           );
@@ -497,10 +555,11 @@ export function createImporterBridgeServer(): http.Server {
           return;
         }
         const resolvedVicerpfMods = resolveVicerpfModsRoot(runner, body.modsRoot);
-        const staged = await stageVicerpfModFolder(body, DEFAULT_VICERPF_EXE, DEFAULT_GAME_DIR);
+        const vicerpfExe = resolveVicerpfExe();
+        const staged = await stageVicerpfModFolder(body, vicerpfExe, DEFAULT_GAME_DIR);
         try {
           const { stdout, stderr } = await execFileAsync(
-            DEFAULT_VICERPF_EXE,
+            vicerpfExe,
             [
               "mod",
               "install",
@@ -537,11 +596,12 @@ export function createImporterBridgeServer(): http.Server {
 
       if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-export-zip") {
         const body = await readJsonBody(req);
-        const staged = await stageVicerpfModFolder(body, DEFAULT_VICERPF_EXE, DEFAULT_GAME_DIR);
+        const vicerpfExe = resolveVicerpfExe();
+        const staged = await stageVicerpfModFolder(body, vicerpfExe, DEFAULT_GAME_DIR);
         const outZip = path.join(staged.tmpRoot, `${staged.modName}.zip`);
         try {
           await execFileAsync(
-            DEFAULT_VICERPF_EXE,
+            vicerpfExe,
             ["mod", "zip", staged.modDir, "-o", outZip],
             { timeout: 60_000 }
           );
@@ -580,8 +640,9 @@ export function createImporterBridgeServer(): http.Server {
           return;
         }
         const resolvedVicerpfMods = resolveVicerpfModsRoot(runner, body.modsRoot);
+        const vicerpfExe = resolveVicerpfExe();
         const { stdout, stderr } = await execFileAsync(
-          DEFAULT_VICERPF_EXE,
+          vicerpfExe,
           [
             "mod",
             "uninstall",

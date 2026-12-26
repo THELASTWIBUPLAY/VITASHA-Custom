@@ -65,6 +65,7 @@ import {
   type SavedStudioPreset,
 } from "./engine/presets.js";
 import {
+  fitAllLayersToZones,
   fitTransformInZone,
   getSymmetricPartnerZone,
   moveLayerToZone,
@@ -333,6 +334,7 @@ export const App: React.FC = () => {
 
   // Local bring-your-own UV template & 3D mesh (zero original game assets in repo)
   const [customZones, setCustomZones] = useState<Record<UvZone, UvZoneRect>>(REFERENCE_UV_ZONES);
+  const [availableZoneIds, setAvailableZoneIds] = useState<UvZone[] | undefined>(undefined);
   const [uvWireframeImg, setUvWireframeImg] = useState<CanvasImageSource | null>(null);
   const [uvWireframeOpacity, setUvWireframeOpacity] = useState(0.45);
   const [uvHeatmapImg, setUvHeatmapImg] = useState<CanvasImageSource | null>(null);
@@ -544,6 +546,31 @@ export const App: React.FC = () => {
     };
     setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
     setSelectedLayerId(newId);
+  };
+
+  const handleFitAllLayers = () => {
+    setRecipe((prev) => ({
+      ...prev,
+      layers: fitAllLayersToZones(
+        prev.layers,
+        customZones,
+        (ref) => (ref ? getCanvasImageAspect(imagesByRef.get(ref)) : undefined),
+        availableZoneIds
+      ),
+    }));
+    setExportStatus("Fitted unlocked layers to active vehicle UV panel bounds.");
+  };
+
+  const handleResetStarterLayers = () => {
+    const fitted = fitAllLayersToZones(
+      INITIAL_RECIPE.layers,
+      customZones,
+      (ref) => (ref ? getCanvasImageAspect(imagesByRef.get(ref)) : undefined),
+      availableZoneIds
+    );
+    resetRecipeWithHistory({ ...INITIAL_RECIPE, project_id: projectId, layers: fitted });
+    setSelectedLayerId(fitted[0]?.id ?? null);
+    setExportStatus("Reset canvas layers to fitted starter decals.");
   };
 
   const handleMoveLayerOrder = (id: string, delta: -1 | 1) => {
@@ -922,10 +949,28 @@ export const App: React.FC = () => {
         const zonesRes = await fetch(preset.uv_zones);
         if (!zonesRes.ok) return;
         const parsed = parseUvZonesConfig(await zonesRes.json());
+        const panelIds = parsed.loadedZoneIds.filter((id) => id !== "full_uv");
+        setAvailableZoneIds(parsed.loadedZoneIds);
         setCustomZones((prevZones) => {
           replaceRecipeSilent((prev) => ({
             ...prev,
-            layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, parsed.zones)),
+            layers: prev.layers.map((layer) => {
+              if (
+                panelIds.length > 0 &&
+                layer.uv_zone !== "full_uv" &&
+                !panelIds.includes(layer.uv_zone)
+              ) {
+                return (
+                  fitAllLayersToZones(
+                    [layer],
+                    parsed.zones,
+                    (ref) => (ref ? getCanvasImageAspect(imagesByRef.get(ref)) : undefined),
+                    parsed.loadedZoneIds
+                  )[0] ?? layer
+                );
+              }
+              return remapLayerBetweenZones(layer, prevZones, parsed.zones);
+            }),
           }));
           return parsed.zones;
         });
@@ -1103,6 +1148,7 @@ export const App: React.FC = () => {
   };
 
   const handleResetLocalTemplates = () => {
+    setAvailableZoneIds(undefined);
     setCustomZones(REFERENCE_UV_ZONES);
     setUvWireframeImg(null);
     setUvHeatmapImg(null);
@@ -1687,6 +1733,22 @@ export const App: React.FC = () => {
                 <Layers size={15} /> Layers ({recipe.layers.length})
               </span>
               <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  title="Fit unlocked layers into active UV panel bounds"
+                  onClick={handleFitAllLayers}
+                >
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  title="Reset canvas to fitted starter layers"
+                  onClick={handleResetStarterLayers}
+                >
+                  Starter
+                </button>
                 <label className="btn-secondary small file-btn">
                   <Upload size={13} /> Decal
                   <input

@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.4.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.5.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.4.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.5.0` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,15 +20,16 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.4.0`
-- **Kontrol Kanvas 2D Pro & Preset Cat 3D:** Mendukung **2D Zoom** (`100%–800%`) pakai mouse wheel, **Pan** (`Space+Drag` / tombol tengah mouse), **Resize Handle di keempat sudut + Knob Rotasi** langsung di kanvas (`Shift` untuk kelipatan `15°`), tombol **Aspect Lock** (`Scale X ↔ Scale Y`), tombol **Center** di dalam zone aktif, serta pilihan **3D Finish** (**Glossy**, **Satin**, **Matte**, **Metallic**).
-- **Ekspor Paket Template GFX Berlapis (SVG + Layered ZIP):** Unduh template vektor **`.svg`** berlapis (`layer_01_grid_256px`, `layer_02_panel_zone_tints`, `layer_03_uv_wireframe_seams`, `layer_04_panel_labels_and_arrows`) atau paket **Layered `.zip`** berisi file PNG terpisah per layer, komposit PNG, vektor SVG, dan `README.txt`—termasuk dukungan template **Reference Coupe** saat dibuka secara statis tanpa aset lokal.
-- **Ekspansi Auto-Hash Multi-Res & Pemilih Slot Hash:** `npm run extract-vehicles -- --match-hashes` kini memindai tekstur **`2048×2048` maupun `1024×1024`** di `ttdb_vehicles.ttpf` + `ttdb_vehicles_loose_*.ttpf` (memetakan 30 kendaraan / 50 kandidat slot dari dump lokal), dilengkapi dropdown **Stock Livery Hash Slot** di panel Bridge untuk memilih slot yang ingin ditimpa.
-- **Peningkatan `VITASHA.asi` (C++17 ViceHook):** Urutan menu paket alfabetis, opsi `auto_uninstall_conflicts` di `vitasha_config.json`, deteksi `target_hash` `16-hex` otomatis dari folder `data/`, tombol **Activate Livery (Auto-Switch)** untuk melepas mod `vitasha-*` yang bentrok sebelum `rpfModInstall`, serta aksi **Rescan VITASHA/ & Refresh Mods** dan **Uninstall All Active VITASHA Mods** di ViceMenu (`asi/build/Release/VITASHA.asi`).
+### Pembaruan di `v0.5.0`
+- **Pemetaan Hash Stock `115 / 115` Kendaraan (100%):** `scripts/extract_vehicles.py` kini membaca `vehicle_metadata.rpf` (`<vehicle>/vehicleinfostr.zmt.xml` record `_0xB07176AB` / `_0xD62C0436`), `vicerpf names textures` (`texture-labels.tsv`), serta fallback IoU siluet — memetakan hash difus/mask dan thumbnail preview untuk seluruh `115` kendaraan lokal (termasuk livery parsial seperti `paragon`, `iota`, `zorrusso`, `emperor`, dan `ruiner`).
+- **Native `TEXCOORD_2`, Bound Panel `uv_zones.json` & Perbaikan Cab-Over (`iota`):** `extract_vehicles.py` dan `importer/bridge.ts` otomatis mendeteksi versi `vicerpf.exe` terbaru (`vicerpf 0.15.0`), membaca `TEXCOORD_2` langsung dari `.glb` (`vicerpf 0.10+`, tetap mendukung fallback `.zft`), memperbaiki klasifikasi panel truk/kabin datar seperti `iota`, dan menulis bounding box per-panel (`hood`, `roof`, `trunk`, `body_left`, `body_right`, `front_bumper`, `rear_bumper`, `spoiler`, `full_uv`) ke setiap `uv_zones.json`.
+- **Remapping Studio, Tombol "Fit / Starter" & Status `vicerpf` Bridge:** Perpindahan kendaraan kini memetakan ulang layer dengan rapi dan menambatkan ulang layer yang panelnya tidak tersedia di mobil tujuan, ditambah tombol 1-klik **Fit** & **Starter** di bar **Layers** serta tampilan versi `vicerpf` pada status **Local Importer Bridge**.
+- **Riset Slot Dekal Standalone (`vicerpf 0.15.0` Offline Prototype):** Terverifikasi secara offline lewat `vicerpf mod check` (`0 errors`) bahwa penambahan item `_0xB07176AB` + `_0x0CAEF606` (`0x46268FEE`) ke `sultan/vehicleinfo.zmt.xml` & `vehicleinfostr.zmt.xml` beserta tekstur baru `<hash>.png` di `ttdb_vehicles_loose_0_1.ttpf` lolos validasi schema tanpa menimpa livery bawaan (pengujian langsung di dalam game menjadi langkah riset berikutnya).
+- **Sinkronisasi Toolchain Terbaru:** Divalidasi dengan **`vicerpf 0.15.0`**, **`vicerpf_mods.dll v0.2.7`**, dan **`ViceHook 0.34.0`**, dengan `VITASHA.asi` (`v0.4.0` Auto-Switch / Rescan) sudah dipasang & di-probe di `VODKA`.
 
-### Fitur Utama `v0.3.0`
-- **CLI Ekstraktor Lokal (`npm run extract-vehicles`):** Mengekstrak `*_hi.zft` → `.glb` ber-`UV2`, heatmap/wireframe warna panel 3D (`Hood`, `Roof`, `Left`, `Right`, `Trunk`, `Front`, `Rear`), dan template GFX `2048×2048` / `4096×4096`.
-- **Anti-Fringe Bake & Export Mod `.zip`:** Pengaturan **Mask Cutoff**, **Anti-Fringe RGB Edge Bleed**, **Mask Preview**, **Undo / Redo**, **Saved Presets** (IndexedDB), serta manajemen `vicerpf mod zip` / `list` / `uninstall`.
+### Fitur Utama `v0.4.0` & `v0.3.0`
+- **Kontrol Kanvas 2D Pro & Preset Cat 3D (`v0.4.0`):** **2D Zoom** (`100%–800%`), **Pan** (`Space+Drag`), resize/rotate handle di kanvas, **Aspect Lock**, preset **3D Finish** (**Glossy**, **Satin**, **Matte**, **Metallic**), paket template berlapis `.svg`/`.zip`, serta tombol **Activate Livery (Auto-Switch)** & **Rescan** di `VITASHA.asi`.
+- **CLI Ekstraktor Lokal & Export Mod `.zip` (`v0.3.0`):** Mengekstrak `*_hi.zft` → `.glb` ber-`UV2`, heatmap/wireframe warna panel 3D, template GFX `2048×2048` / `4096×4096`, **Mask Cutoff**, **Anti-Fringe Edge Bleed**, **Undo/Redo**, **Saved Presets**, serta manajemen `vicerpf mod`.
 
 ---
 

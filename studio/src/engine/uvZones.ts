@@ -207,3 +207,40 @@ export function remapLayerBetweenZones(
     },
   };
 }
+
+/**
+ * Fits all unlocked panel layers cleanly inside their active UV zones (or fallback available zone).
+ */
+export function fitAllLayersToZones(
+  layers: RecipeLayer[],
+  zones: Record<UvZone, UvZoneRect>,
+  getAspect?: (assetRef: string | null) => number | undefined,
+  availableZoneIds?: UvZone[]
+): RecipeLayer[] {
+  const fallbackZoneId: UvZone =
+    availableZoneIds?.find((id) => id !== "full_uv") ?? "body_left";
+
+  return layers.map((layer) => {
+    if (layer.locked || layer.uv_zone === "full_uv") {
+      return layer;
+    }
+    const targetZoneId =
+      availableZoneIds && availableZoneIds.length > 0 && !availableZoneIds.includes(layer.uv_zone)
+        ? fallbackZoneId
+        : layer.uv_zone;
+    const dst = zones[targetZoneId] ?? zones.full_uv;
+    const aspect = getAspect ? getAspect(layer.asset_ref) : undefined;
+    const fit = fitTransformInZone(dst, aspect, 0.82);
+    return {
+      ...layer,
+      uv_zone: targetZoneId,
+      transform: {
+        ...layer.transform,
+        ...fit,
+      },
+      mirror: layer.mirror.enabled
+        ? { ...layer.mirror, target_zone: getSymmetricPartnerZone(targetZoneId) }
+        : layer.mirror,
+    };
+  });
+}

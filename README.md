@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.4.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.5.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.4.0` Alpha)**
+> **Status: Active Development (`v0.5.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,15 +20,16 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.4.0`
-- **Pro 2D Canvas Manipulation & 3D Paint Finish Presets:** Scroll-wheel **2D Zoom** (`100%–800%`), **Space+Drag / Middle-Drag Pan**, interactive **On-Canvas Corner Resize Handles** & **Rotation Knob** (`Shift` snaps `15°`), **Aspect Ratio Lock** toggle (`Scale X ↔ Scale Y`), quick **Center in Zone**, and live **3D Finish** presets (**Glossy**, **Satin**, **Matte**, **Metallic**).
-- **Layered SVG & Multi-Layer PNG Template Packs:** Download layered vector **`.svg`** templates (`layer_01_grid_256px`, `layer_02_panel_zone_tints`, `layer_03_uv_wireframe_seams`, `layer_04_panel_labels_and_arrows`) or full **Layered `.zip`** packs (separated grid, zone tint, wireframe seams, callout labels, composite PNG, vector SVG + guide README) directly from the sidebar or **UV Templates Gallery**—including built-in Reference Coupe templates when offline/static.
-- **Expanded Auto-Hash Coverage & Multi-Slot Override:** `npm run extract-vehicles -- --match-hashes` now scans both **`2048×2048` and `1024×1024`** textures across `ttdb_vehicles.ttpf` + `ttdb_vehicles_loose_*.ttpf` (matching 30 vehicles / 50 candidate slots across the local dump) with a **Stock Livery Hash Slot** dropdown in the Bridge panel for 1-click slot selection.
-- **`VITASHA.asi` C++17 ViceHook Upgrades:** Deterministic alphabetical package sorting, `vitasha_config.json` `auto_uninstall_conflicts` preference, automatic `16-hex` hash inference from `data/`, **Activate Livery (Auto-Switch)** to uninstall conflicting `vitasha-*` mods before `rpfModInstall`, plus **Rescan VITASHA/ & Refresh Mods** and **Uninstall All Active VITASHA Mods** actions in ViceMenu (`asi/build/Release/VITASHA.asi`).
+### What's New in `v0.5.0`
+- **Full `115 / 115` Vehicle Stock Hash Mapping:** `scripts/extract_vehicles.py` now parses extracted `vehicle_metadata.rpf` (`<vehicle>/vehicleinfostr.zmt.xml` `_0xB07176AB` / `_0xD62C0436` pairs) alongside `vicerpf names textures` (`texture-labels.tsv`) and silhouette IoU fallback — resolving diffuse/mask slots and stock preview thumbnails for all `115` local vehicles (including partial decals like `paragon`, `iota`, `zorrusso`, `emperor`, and `ruiner`).
+- **Native `TEXCOORD_2`, Per-Panel `uv_zones.json` & Cab-Over Classification Fix:** `extract_vehicles.py` & `importer/bridge.ts` auto-detect the newest `vicerpf.exe` (`vicerpf 0.15.0` tested), read native `TEXCOORD_2` directly from `vicerpf 0.10+` `.glb` exports (with `.zft` fallback), fix cab-over/truck panel normals (`iota`), and write contiguous per-panel bounding boxes (`hood`, `roof`, `trunk`, `body_left`, `body_right`, `front_bumper`, `rear_bumper`, `spoiler`, `full_uv`) into each car's `uv_zones.json`.
+- **Studio Vehicle-Switching Fit, "Starter" Reset & Bridge Health Indicator:** Switching vehicles cleanly remaps matching zones and re-anchors missing zones onto available panels; the Layers bar adds 1-click **Fit** and **Starter** controls, and the Importer Bridge badge shows the detected `vicerpf` version from `/health`.
+- **Standalone Decal Slot Research (`vicerpf 0.15.0` Offline Prototype):** Verified offline via `vicerpf mod check` (`0 errors`) that appending a new `_0xB07176AB` + `_0x0CAEF606` (`0x46268FEE`) record into `sultan/vehicleinfo.zmt.xml` & `sultan/vehicleinfostr.zmt.xml` paired with an added `<hash>.png` in `ttdb_vehicles_loose_0_1.ttpf` validates cleanly without overwriting stock liveries (live in-game verification of added metadata slots remains future work).
+- **Updated Toolchain Sync:** Tested against **`vicerpf 0.15.0`**, **`vicerpf_mods.dll v0.2.7`**, and **`ViceHook 0.34.0`**, with rebuilt `VITASHA.asi` deployed to `VODKA`.
 
-### Highlights from `v0.3.0`
-- **Local Vehicle UV2 Extractor (`npm run extract-vehicles`):** Extracts `*_hi.zft` → UV2-patched `.glb`, color-coded 3D-panel wireframes/heatmaps (`Hood`, `Roof`, `Left`, `Right`, `Trunk`, `Front`, `Rear`), and `2048×2048` / `4096×4096` transparent GFX templates.
-- **Anti-Fringe Bake Polish & Shareable Mod `.zip` Export:** **Mask Cutoff**, **Anti-Fringe RGB Edge Bleed**, live **Mask Preview**, **Undo / Redo**, **Saved Presets** (IndexedDB), and `vicerpf mod zip` / `list` / `uninstall` management.
+### Highlights from `v0.4.0` & `v0.3.0`
+- **Pro 2D Canvas Manipulation & 3D Paint Finish Presets (`v0.4.0`):** Scroll-wheel **2D Zoom** (`100%–800%`), **Space+Drag / Middle-Drag Pan**, on-canvas resize/rotate handles, **Aspect Ratio Lock**, **3D Finish** presets (**Glossy**, **Satin**, **Matte**, **Metallic**), layered `.svg` / `.zip` template packs, and `VITASHA.asi` Auto-Switch / Rescan menu actions.
+- **Local Vehicle UV2 Extractor (`v0.3.0`):** Extracts `*_hi.zft` → UV2-patched `.glb`, color-coded 3D-panel wireframes/heatmaps, and `2048×2048` / `4096×4096` transparent GFX templates with Anti-Fringe Bake & `vicerpf` `.zip` packaging.
 
 ### Prerequisites & Current Limitations (WIP)
 
