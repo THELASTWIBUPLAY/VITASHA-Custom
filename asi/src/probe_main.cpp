@@ -10,12 +10,22 @@ int main(int argc, char** argv) {
   const vitasha::ScanReport report = vitasha::ScanVitashaPackages(root);
   std::cout << "VITASHA root: " << report.vitasha_root.string()
             << " (first_run_created=" << (report.created_on_first_run ? "true" : "false") << ")\n";
+  const vitasha::PadCombo pad = vitasha::ParsePadCombo(report.config.toggle_pad_combo);
   std::cout << "Config: build=" << report.config.expected_game_build
             << " toggle_key=" << report.config.toggle_key
+            << " pad_combo=" << report.config.toggle_pad_combo
+            << " (" << (pad.enabled ? ("Xbox:" + pad.label_xbox + "/PS:" + pad.label_ps) : "disabled") << ")"
             << " register_vicemenu=" << (report.config.register_vicemenu ? "true" : "false")
             << " prefer_dds=" << (report.config.prefer_dds ? "true" : "false") << "\n";
   std::cout << "Sanity Murmur3('banshee')=0x" << std::hex << std::uppercase
             << vitasha::MurmurHash3Low64("banshee") << std::dec << "\n";
+  const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");
+  const vitasha::PadCombo c_rs = vitasha::ParsePadCombo("RB+RS");
+  const vitasha::PadCombo c_off = vitasha::ParsePadCombo("NONE");
+  std::cout << "Sanity PadCombo: L1+Down=(mod=0x" << std::hex << c_ps.modifier_mask
+            << ",trig=0x" << c_ps.trigger_mask << ",ps=" << c_ps.label_ps << ")"
+            << " RB+RS=(mod=0x" << c_rs.modifier_mask << ",trig=0x" << c_rs.trigger_mask << ")"
+            << " NONE=(enabled=" << (c_off.enabled ? "true" : "false") << ")" << std::dec << "\n";
 
   for (const auto& warn : report.warnings) {
     std::cout << "  [WARN] " << warn << "\n";

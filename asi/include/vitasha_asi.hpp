@@ -50,7 +50,38 @@ struct VitashaConfig {
   bool prefer_dds = false;
   bool auto_uninstall_conflicts = true;
   std::string toggle_key = "F6";
+  std::string toggle_pad_combo = "LB+DPAD_DOWN";
   bool register_vicemenu = false;
+};
+
+// Bitmasks matching XINPUT_GAMEPAD_* plus ViceHook VH_PADMASK_* extensions.
+constexpr uint32_t kPadDpadUp = 0x0001u;
+constexpr uint32_t kPadDpadDown = 0x0002u;
+constexpr uint32_t kPadDpadLeft = 0x0004u;
+constexpr uint32_t kPadDpadRight = 0x0008u;
+constexpr uint32_t kPadStart = 0x0010u;
+constexpr uint32_t kPadBack = 0x0020u;
+constexpr uint32_t kPadLeftThumb = 0x0040u;
+constexpr uint32_t kPadRightThumb = 0x0080u;
+constexpr uint32_t kPadLeftShoulder = 0x0100u;
+constexpr uint32_t kPadRightShoulder = 0x0200u;
+constexpr uint32_t kPadA = 0x1000u;
+constexpr uint32_t kPadB = 0x2000u;
+constexpr uint32_t kPadX = 0x4000u;
+constexpr uint32_t kPadY = 0x8000u;
+constexpr uint32_t kPadLeftTrigger = 0x10000u;   // VH_PADMASK_LT
+constexpr uint32_t kPadRightTrigger = 0x20000u;  // VH_PADMASK_RT
+constexpr uint32_t kPadLeftStick = 0x40000u;     // VH_PADMASK_LEFT_STICK
+constexpr uint32_t kPadRightStick = 0x80000u;    // VH_PADMASK_RIGHT_STICK
+
+struct PadCombo {
+  bool enabled = false;
+  uint32_t modifier_mask = 0;
+  uint32_t trigger_mask = 0;
+  int modifier_vk = 0;
+  int trigger_vk = 0;
+  std::string label_xbox;
+  std::string label_ps;
 };
 
 struct ScanReport {
@@ -90,6 +121,12 @@ bool ParseHexUInt64(const std::string& text, uint64_t* out);
  * Maps a configured toggle key name (e.g. "F7", "F6", "F9", "0x76") to a Win32 VK code.
  */
 int ParseToggleKeyVk(const std::string& key_name);
+
+/**
+ * Parses a configured gamepad toggle combo (e.g. "LB+DPAD_DOWN", "LB+RS", "RB+LEFT", "NONE").
+ * Supports Xbox (LB/RB/LT/RT/LS/RS/A/B/X/Y/BACK) and PlayStation (L1/R1/L2/R2/L3/R3/CROSS/CIRCLE/SQUARE/TRIANGLE/SHARE).
+ */
+PadCombo ParsePadCombo(const std::string& combo_spec);
 
 /**
  * Infers relative vehicle store path ("data/ttdb/vehicles/ttdb_vehicles_loose_{0|1}_1.ttpf")

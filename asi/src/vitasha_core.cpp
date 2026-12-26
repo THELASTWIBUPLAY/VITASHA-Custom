@@ -23,6 +23,72 @@ std::string ToUpperAscii(std::string s) {
   return s;
 }
 
+std::string NormalizePadToken(const std::string& raw) {
+  std::string clean;
+  for (char c : raw) {
+    if (std::isspace(static_cast<unsigned char>(c)) || c == '-') {
+      if (!clean.empty() && clean.back() != '_') clean.push_back('_');
+    } else {
+      clean.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+  }
+  while (!clean.empty() && clean.front() == '_') clean.erase(clean.begin());
+  while (!clean.empty() && clean.back() == '_') clean.pop_back();
+  if (clean.rfind("D_PAD_", 0) == 0) {
+    clean = "DPAD_" + clean.substr(6);
+  }
+  return clean;
+}
+
+struct PadTokenDef {
+  const char* token;
+  uint32_t mask;
+  int vk;
+  const char* xbox_label;
+  const char* ps_label;
+};
+
+const PadTokenDef* FindPadToken(const std::string& norm_token) {
+  static constexpr PadTokenDef kPadTokens[] = {
+      {"LB", kPadLeftShoulder, 0xC8, "LB", "L1"},
+      {"L1", kPadLeftShoulder, 0xC8, "LB", "L1"},
+      {"RB", kPadRightShoulder, 0xC7, "RB", "R1"},
+      {"R1", kPadRightShoulder, 0xC7, "RB", "R1"},
+      {"LT", kPadLeftTrigger, 0xC9, "LT", "L2"},
+      {"L2", kPadLeftTrigger, 0xC9, "LT", "L2"},
+      {"RT", kPadRightTrigger, 0xCA, "RT", "R2"},
+      {"R2", kPadRightTrigger, 0xCA, "RT", "R2"},
+      {"LS", kPadLeftThumb, 0xD1, "LS", "L3"},
+      {"L3", kPadLeftThumb, 0xD1, "LS", "L3"},
+      {"RS", kPadRightThumb, 0xD2, "RS", "R3"},
+      {"R3", kPadRightThumb, 0xD2, "RS", "R3"},
+      {"DPAD_UP", kPadDpadUp, 0xCB, "Up", "Up"},
+      {"UP", kPadDpadUp, 0xCB, "Up", "Up"},
+      {"DPAD_DOWN", kPadDpadDown, 0xCC, "Down", "Down"},
+      {"DOWN", kPadDpadDown, 0xCC, "Down", "Down"},
+      {"DPAD_LEFT", kPadDpadLeft, 0xCD, "Left", "Left"},
+      {"LEFT", kPadDpadLeft, 0xCD, "Left", "Left"},
+      {"DPAD_RIGHT", kPadDpadRight, 0xCE, "Right", "Right"},
+      {"RIGHT", kPadDpadRight, 0xCE, "Right", "Right"},
+      {"A", kPadA, 0xC3, "A", "Cross"},
+      {"CROSS", kPadA, 0xC3, "A", "Cross"},
+      {"B", kPadB, 0xC4, "B", "Circle"},
+      {"CIRCLE", kPadB, 0xC4, "B", "Circle"},
+      {"X", kPadX, 0xC5, "X", "Square"},
+      {"SQUARE", kPadX, 0xC5, "X", "Square"},
+      {"Y", kPadY, 0xC6, "Y", "Triangle"},
+      {"TRIANGLE", kPadY, 0xC6, "Y", "Triangle"},
+      {"BACK", kPadBack, 0xD0, "View", "Touchpad"},
+      {"VIEW", kPadBack, 0xD0, "View", "Touchpad"},
+      {"SHARE", kPadBack, 0xD0, "View", "Touchpad"},
+      {"SELECT", kPadBack, 0xD0, "View", "Touchpad"},
+  };
+  for (const auto& def : kPadTokens) {
+    if (norm_token == def.token) return &def;
+  }
+  return nullptr;
+}
+
 std::string InferHexHash16(const std::string& text) {
   std::string lower = ToLowerAscii(text);
   auto is_hex = [](char c) {
@@ -265,6 +331,64 @@ int ParseToggleKeyVk(const std::string& key_name) {
   return 0x75;  // VK_F6 default
 }
 
+PadCombo ParsePadCombo(const std::string& combo_spec) {
+  const std::string norm = NormalizePadToken(combo_spec);
+  if (norm == "NONE" || norm == "OFF" || norm == "FALSE" || norm == "DISABLED") {
+    return PadCombo{};
+  }
+  if (!norm.empty()) {
+    std::vector<const PadTokenDef*> tokens;
+    std::size_t start = 0;
+    while (start <= combo_spec.size()) {
+      const std::size_t plus = combo_spec.find('+', start);
+      const std::string part =
+          plus == std::string::npos ? combo_spec.substr(start) : combo_spec.substr(start, plus - start);
+      const std::string tok_name = NormalizePadToken(part);
+      if (!tok_name.empty()) {
+        const PadTokenDef* def = FindPadToken(tok_name);
+        if (!def) {
+          tokens.clear();
+          break;
+        }
+        tokens.push_back(def);
+      }
+      if (plus == std::string::npos) break;
+      start = plus + 1;
+    }
+
+    if (tokens.size() == 1) {
+      PadCombo c;
+      c.enabled = true;
+      c.trigger_mask = tokens[0]->mask;
+      c.trigger_vk = tokens[0]->vk;
+      c.label_xbox = tokens[0]->xbox_label;
+      c.label_ps = tokens[0]->ps_label;
+      return c;
+    }
+    if (tokens.size() == 2 && tokens[0]->mask != tokens[1]->mask) {
+      PadCombo c;
+      c.enabled = true;
+      c.modifier_mask = tokens[0]->mask;
+      c.trigger_mask = tokens[1]->mask;
+      c.modifier_vk = tokens[0]->vk;
+      c.trigger_vk = tokens[1]->vk;
+      c.label_xbox = std::string(tokens[0]->xbox_label) + "+" + tokens[1]->xbox_label;
+      c.label_ps = std::string(tokens[0]->ps_label) + "+" + tokens[1]->ps_label;
+      return c;
+    }
+  }
+
+  PadCombo def;
+  def.enabled = true;
+  def.modifier_mask = kPadLeftShoulder;
+  def.trigger_mask = kPadDpadDown;
+  def.modifier_vk = 0xC8;
+  def.trigger_vk = 0xCC;
+  def.label_xbox = "LB+Down";
+  def.label_ps = "L1+Down";
+  return def;
+}
+
 std::string InferStorePathFromHash16(const std::string& hex16) {
   const std::string clean = InferHexHash16(hex16);
   if (clean.empty()) {
@@ -378,6 +502,7 @@ bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::st
           << "  \"prefer_dds\": false,\n"
           << "  \"auto_uninstall_conflicts\": true,\n"
           << "  \"toggle_key\": \"F6\",\n"
+          << "  \"toggle_pad_combo\": \"LB+DPAD_DOWN\",\n"
           << "  \"register_vicemenu\": false,\n"
           << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via ITASHA Custom Studio.\"\n"
           << "}\n";
@@ -398,6 +523,8 @@ VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root) {
   cfg.auto_uninstall_conflicts = ExtractJsonBoolField(raw, "auto_uninstall_conflicts", true);
   const std::string key = ExtractJsonStringField(raw, "toggle_key");
   if (!key.empty()) cfg.toggle_key = key;
+  const std::string pad_combo = ExtractJsonStringField(raw, "toggle_pad_combo");
+  if (!pad_combo.empty()) cfg.toggle_pad_combo = pad_combo;
   cfg.register_vicemenu = ExtractJsonBoolField(raw, "register_vicemenu", false);
   return cfg;
 }

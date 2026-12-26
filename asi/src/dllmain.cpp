@@ -45,15 +45,38 @@ struct VhMouse {
   uint32_t buttons = 0;
   int32_t wheel = 0;
 };
+
+struct VhPad {
+  WORD buttons = 0;
+  BYTE leftTrigger = 0;
+  BYTE rightTrigger = 0;
+  SHORT thumbLX = 0;
+  SHORT thumbLY = 0;
+  SHORT thumbRX = 0;
+  SHORT thumbRY = 0;
+};
 #pragma pack(pop)
 
 static_assert(sizeof(VhEntity) == 16, "VhEntity must be 16 bytes");
 static_assert(sizeof(VhVector3) == 16, "VhVector3 must be 16 bytes");
 static_assert(sizeof(VhMouse) == 24, "VhMouse must be 24 bytes");
+static_assert(sizeof(VhPad) == 12, "VhPad must be 12 bytes");
 
 constexpr uint32_t VH_BLOCK_KEYBOARD = 1;
 constexpr uint32_t VH_BLOCK_PAD_NAV = 2;
 constexpr uint32_t VH_BLOCK_MOUSE = 4;
+
+constexpr int VH_PAD_XBOX = 1;
+constexpr int VH_PAD_PLAYSTATION = 2;
+constexpr int VH_PAD_OTHER = 3;
+
+// Hold all drawer action buttons/triggers and left stick while open; leave START & right stick free for camera orbit.
+constexpr uint32_t VH_PAD_DRAWER_HOLD_MASK =
+    vitasha::kPadDpadUp | vitasha::kPadDpadDown | vitasha::kPadDpadLeft | vitasha::kPadDpadRight |
+    vitasha::kPadBack | vitasha::kPadLeftThumb | vitasha::kPadRightThumb |
+    vitasha::kPadLeftShoulder | vitasha::kPadRightShoulder |
+    vitasha::kPadA | vitasha::kPadB | vitasha::kPadX | vitasha::kPadY |
+    vitasha::kPadLeftTrigger | vitasha::kPadRightTrigger | vitasha::kPadLeftStick;
 
 constexpr int VH_ITEM_ACTION = 0;
 constexpr int VH_ITEM_INFO = 5;
@@ -82,6 +105,12 @@ struct ViceHookApi {
   using FnKeyboardHandlerUnregister = void (*)(KeyboardHandler);
   using FnInputOwnerPush = int (*)(HMODULE, const char*, uint32_t);
   using FnInputOwnerPop = BOOL (*)(int);
+  using FnInputOwnerTop = int (*)(char*, int);
+  using FnInputClaim = int (*)(HMODULE, const char*, const int*, int, const char*);
+  using FnInputRelease = void (*)(int);
+  using FnHoldGamePad = BOOL (*)(HMODULE, const char*, uint32_t);
+  using FnGetPadState = BOOL (*)(VhPad*);
+  using FnGetPadKind = int (*)();
   using FnGetMouseState = BOOL (*)(VhMouse*);
   using FnDrawRect = void (*)(float, float, float, float, uint32_t);
   using FnDrawGradient = void (*)(float, float, float, float, uint32_t, uint32_t, int, float, float);
@@ -116,6 +145,12 @@ struct ViceHookApi {
   FnKeyboardHandlerUnregister keyboardHandlerUnregister = nullptr;
   FnInputOwnerPush inputOwnerPush = nullptr;
   FnInputOwnerPop inputOwnerPop = nullptr;
+  FnInputOwnerTop inputOwnerTop = nullptr;
+  FnInputClaim inputClaim = nullptr;
+  FnInputRelease inputRelease = nullptr;
+  FnHoldGamePad holdGamePad = nullptr;
+  FnGetPadState getPadState = nullptr;
+  FnGetPadKind getPadKind = nullptr;
   FnGetMouseState getMouseState = nullptr;
   FnDrawRect drawRect = nullptr;
   FnDrawGradient drawGradient = nullptr;
@@ -153,6 +188,12 @@ struct ViceHookApi {
     keyboardHandlerUnregister = reinterpret_cast<FnKeyboardHandlerUnregister>(gp("keyboardHandlerUnregister"));
     inputOwnerPush = reinterpret_cast<FnInputOwnerPush>(gp("inputOwnerPush"));
     inputOwnerPop = reinterpret_cast<FnInputOwnerPop>(gp("inputOwnerPop"));
+    inputOwnerTop = reinterpret_cast<FnInputOwnerTop>(gp("inputOwnerTop"));
+    inputClaim = reinterpret_cast<FnInputClaim>(gp("inputClaim"));
+    inputRelease = reinterpret_cast<FnInputRelease>(gp("inputRelease"));
+    holdGamePad = reinterpret_cast<FnHoldGamePad>(gp("holdGamePad"));
+    getPadState = reinterpret_cast<FnGetPadState>(gp("getPadState"));
+    getPadKind = reinterpret_cast<FnGetPadKind>(gp("getPadKind"));
     getMouseState = reinterpret_cast<FnGetMouseState>(gp("getMouseState"));
     drawRect = reinterpret_cast<FnDrawRect>(gp("drawRect"));
     drawGradient = reinterpret_cast<FnDrawGradient>(gp("drawGradient"));
@@ -242,6 +283,20 @@ std::thread g_fallback_worker;
 std::filesystem::path g_runner_root;
 vitasha::ScanReport g_report;
 int g_toggle_vk = 0x75;  // VK_F6
+vitasha::PadCombo g_pad_combo;
+int g_key_claim_id = 0;
+int g_pad_claim_id = 0;
+
+struct PadInputState {
+  bool has_pad = false;
+  int pad_kind = 0;
+  uint32_t prev_mask = 0;
+  int prev_nav_dir = 0;
+  ULONGLONG nav_hold_start = 0;
+  ULONGLONG nav_last_step = 0;
+  ULONGLONG last_toggle_ms = 0;
+  bool suppress_until_release = false;
+} g_pad;
 
 // Overlay & selection state (mutated on script thread)
 bool g_drawer_open = false;
@@ -419,6 +474,7 @@ void RescanPackages() {
   ReleaseThumbnails();
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
   g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
+  g_pad_combo = vitasha::ParsePadCombo(g_report.config.toggle_pad_combo);
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
   if (g_report.valid_entries.empty()) {
     g_selected_idx = 0;
@@ -829,11 +885,195 @@ void SetDrawerOpen(bool open) {
       g_vh.inputOwnerPop(g_input_owner_id);
     }
     g_input_owner_id = 0;
+    g_pad.prev_nav_dir = 0;
   }
+}
+
+std::string ActivePadComboLabel() {
+  if (!g_pad_combo.enabled) return "";
+  return (g_pad.pad_kind == VH_PAD_PLAYSTATION) ? g_pad_combo.label_ps : g_pad_combo.label_xbox;
+}
+
+void ReleaseInputClaims() {
+  if (g_vh.inputRelease) {
+    if (g_key_claim_id > 0) g_vh.inputRelease(g_key_claim_id);
+    if (g_pad_claim_id > 0) g_vh.inputRelease(g_pad_claim_id);
+  }
+  g_key_claim_id = 0;
+  g_pad_claim_id = 0;
+}
+
+void RegisterInputClaims() {
+  ReleaseInputClaims();
+  if (!g_vh.inputClaim) return;
+  if (g_toggle_vk > 0) {
+    const int keys[1] = {g_toggle_vk};
+    g_key_claim_id = g_vh.inputClaim(g_module, "VITASHA", keys, 1, "Open / close Livery Studio");
+  }
+  if (g_pad_combo.enabled && g_pad_combo.trigger_vk > 0) {
+    if (g_pad_combo.modifier_vk > 0) {
+      const int pad_keys[2] = {g_pad_combo.modifier_vk, g_pad_combo.trigger_vk};
+      g_pad_claim_id = g_vh.inputClaim(g_module, "VITASHA", pad_keys, 2, "Open / close Livery Studio (Pad)");
+    } else {
+      const int pad_keys[1] = {g_pad_combo.trigger_vk};
+      g_pad_claim_id = g_vh.inputClaim(g_module, "VITASHA", pad_keys, 1, "Open / close Livery Studio (Pad)");
+    }
+  }
+}
+
+uint32_t ExtractPadMask(const VhPad& pad) {
+  uint32_t mask = static_cast<uint32_t>(pad.buttons);
+  if (pad.leftTrigger > 140) mask |= vitasha::kPadLeftTrigger;
+  if (pad.rightTrigger > 140) mask |= vitasha::kPadRightTrigger;
+  return mask;
+}
+
+void PollGamepadInput(bool* out_has_pad) {
+  if (out_has_pad) *out_has_pad = false;
+  if (!g_vh.getPadState) {
+    g_pad.has_pad = false;
+    g_pad.prev_mask = 0;
+    g_pad.prev_nav_dir = 0;
+    g_pad.suppress_until_release = false;
+    return;
+  }
+
+  // Respect another top menu (e.g. ViceMenu / Kerosene) when our drawer is closed.
+  if (!g_drawer_open && g_vh.inputOwnerTop) {
+    char top_name[64] = {};
+    if (g_vh.inputOwnerTop(top_name, sizeof(top_name)) > 0) {
+      g_pad.prev_mask = 0;
+      g_pad.prev_nav_dir = 0;
+      g_pad.suppress_until_release = false;
+      return;
+    }
+  }
+
+  VhPad pad{};
+  const BOOL connected = g_vh.getPadState(&pad);
+  g_pad.has_pad = (connected != FALSE);
+  if (out_has_pad) *out_has_pad = g_pad.has_pad;
+  if (g_vh.getPadKind) {
+    const int k = g_vh.getPadKind();
+    if (k > 0) g_pad.pad_kind = k;
+  }
+
+  if (!g_pad.has_pad) {
+    g_pad.prev_mask = 0;
+    g_pad.prev_nav_dir = 0;
+    g_pad.suppress_until_release = false;
+    return;
+  }
+
+  const uint32_t mask = ExtractPadMask(pad);
+  const uint32_t pressed = mask & ~g_pad.prev_mask;
+
+  const uint32_t combo_bits = g_pad_combo.modifier_mask | g_pad_combo.trigger_mask;
+  const bool combo_now = g_pad_combo.enabled && combo_bits != 0 && ((mask & combo_bits) == combo_bits);
+  const bool combo_prev = g_pad_combo.enabled && combo_bits != 0 && ((g_pad.prev_mask & combo_bits) == combo_bits);
+
+  if (g_vh.holdGamePad) {
+    if (g_drawer_open) {
+      g_vh.holdGamePad(g_module, "VITASHA Livery Studio", VH_PAD_DRAWER_HOLD_MASK);
+    } else if (g_pad_combo.enabled && g_pad_combo.modifier_mask != 0) {
+      uint32_t hold = 0;
+      if ((mask & g_pad_combo.modifier_mask) == g_pad_combo.modifier_mask) hold |= g_pad_combo.trigger_mask;
+      if ((mask & g_pad_combo.trigger_mask) == g_pad_combo.trigger_mask) hold |= g_pad_combo.modifier_mask;
+      hold &= ~vitasha::kPadStart;
+      if (hold != 0) g_vh.holdGamePad(g_module, "VITASHA Livery Studio", hold);
+    }
+  }
+
+  if (combo_now && !combo_prev) {
+    const ULONGLONG now = GetTickCount64();
+    if ((now - g_pad.last_toggle_ms) >= 250) {
+      g_pad.last_toggle_ms = now;
+      SetDrawerOpen(!g_drawer_open);
+      g_pad.suppress_until_release = true;
+      g_pad.prev_mask = mask;
+      g_pad.prev_nav_dir = 0;
+      return;
+    }
+  }
+
+  if (g_pad.suppress_until_release) {
+    if ((mask & combo_bits) == 0) {
+      g_pad.suppress_until_release = false;
+    }
+    g_pad.prev_mask = mask;
+    return;
+  }
+
+  if (!g_drawer_open) {
+    g_pad.prev_mask = mask;
+    g_pad.prev_nav_dir = 0;
+    return;
+  }
+
+  if (pressed & vitasha::kPadB) {
+    SetDrawerOpen(false);
+    g_pad.prev_mask = mask;
+    return;
+  }
+  if (pressed & vitasha::kPadRightShoulder) {
+    RescanPackages();
+    RegisterInputClaims();
+    g_pad.prev_mask = mask;
+    return;
+  }
+  if (pressed & vitasha::kPadY) {
+    TriggerRevertAll();
+    g_pad.prev_mask = mask;
+    return;
+  }
+  if (pressed & vitasha::kPadLeftTrigger) {
+    RemoveWhiteRoofSpoilerFromCar(GetCurrentPlayerVehicle());
+    g_pad.prev_mask = mask;
+    return;
+  }
+
+  const int count = static_cast<int>(g_report.valid_entries.size());
+  if (count > 0) {
+    if (pressed & vitasha::kPadA) {
+      TriggerApplySelected(false);
+    } else if (pressed & vitasha::kPadX) {
+      TriggerApplySelected(true);
+    }
+  }
+
+  int nav_dir = 0;
+  if ((mask & vitasha::kPadDpadUp) || pad.thumbLY > 18000) {
+    nav_dir = -1;
+  } else if ((mask & vitasha::kPadDpadDown) || pad.thumbLY < -18000) {
+    nav_dir = +1;
+  }
+
+  if (nav_dir == 0) {
+    g_pad.prev_nav_dir = 0;
+  } else if (count > 0) {
+    const ULONGLONG now = GetTickCount64();
+    bool step = false;
+    if (nav_dir != g_pad.prev_nav_dir) {
+      step = true;
+      g_pad.nav_hold_start = now;
+      g_pad.nav_last_step = now;
+    } else if ((now - g_pad.nav_hold_start) >= 320 && (now - g_pad.nav_last_step) >= 115) {
+      step = true;
+      g_pad.nav_last_step = now;
+    }
+    g_pad.prev_nav_dir = nav_dir;
+    if (step) {
+      g_selected_idx = (g_selected_idx + nav_dir + count) % count;
+      EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+    }
+  }
+
+  g_pad.prev_mask = mask;
 }
 
 void OnKeyboard(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExtended*/, BOOL /*isWithAlt*/,
                 BOOL wasDownBefore, BOOL isUpNow) {
+  if (key >= 0xC3 && key <= 0xDA) return;  // VK_GAMEPAD_* handled cleanly via PollGamepadInput()
   if (isUpNow) return;
   const bool fresh = !wasDownBefore;
   const bool is_nav = (key == VK_UP || key == VK_DOWN || key == 'W' || key == 'S');
@@ -864,6 +1104,7 @@ void HandleKeyAction(DWORD key) {
   }
   if (key == VK_F5) {
     RescanPackages();
+    RegisterInputClaims();
     return;
   }
   if (key == VK_DELETE || key == 'X') {
@@ -959,9 +1200,11 @@ void RenderF7Drawer() {
 
   // Header
   g_vh.drawRect(px, py, pw, 0.055f, 0x1E293BE8u);
-  std::string title = "VITASHA LIVERY STUDIO  [" + g_report.config.toggle_key + "]";
-  g_vh.drawTextFont(title.c_str(), px + 0.014f, py + 0.014f, 0.021f, 0xF8FAFCFFu, 0, 2);
-  g_vh.drawTextFont("EXTERNAL RAM · 0 GB RPF", px + pw - 0.082f, py + 0.017f, 0.014f, 0xF472B6FFu, 1, 2);
+  const std::string pad_lbl = ActivePadComboLabel();
+  std::string title =
+      "VITASHA STUDIO  [" + g_report.config.toggle_key + (pad_lbl.empty() ? "" : " | " + pad_lbl) + "]";
+  g_vh.drawTextFont(title.c_str(), px + 0.014f, py + 0.015f, 0.019f, 0xF8FAFCFFu, 0, 2);
+  g_vh.drawTextFont("EXTERNAL RAM · 0 GB RPF", px + pw - 0.082f, py + 0.017f, 0.0135f, 0xF472B6FFu, 1, 2);
 
   // Close [X] button top-right
   const float close_x = px + pw - 0.032f;
@@ -1095,16 +1338,25 @@ void RenderF7Drawer() {
   const bool h_revert = has_mouse && PointInRect(mouse.x, mouse.y, rx, by + bh + 0.008f, bw, bh);
   const bool h_rescan = has_mouse && PointInRect(mouse.x, mouse.y, rx + bw + 0.008f, by + bh + 0.008f, bw, bh);
 
-  DrawButton(rx, by, bw, bh, "Apply Live [Enter]", 0xDB2777CCu, 0xF472B6FFu, h_apply);
-  DrawButton(rx + bw + 0.008f, by, bw, bh, "Refresh Car [R]", 0x0284C7CCu, 0x38BDF8FFu, h_respawn);
-  DrawButton(rx, by + bh + 0.008f, bw, bh, "Revert [Del]", 0x334155CCu, 0x94A3B8FFu, h_revert);
-  DrawButton(rx + bw + 0.008f, by + bh + 0.008f, bw, bh, "Rescan [F5]", 0x1E293BCCu, 0x64748BFFu, h_rescan);
+  const bool ps_pad = g_pad.has_pad && g_pad.pad_kind == VH_PAD_PLAYSTATION;
+  const char* lbl_apply = g_pad.has_pad ? (ps_pad ? "Apply [Ent/Cross]" : "Apply [Enter / A]") : "Apply Live [Enter]";
+  const char* lbl_respawn = g_pad.has_pad ? (ps_pad ? "Refresh [R/Sq]" : "Refresh [R / X]") : "Refresh Car [R]";
+  const char* lbl_revert = g_pad.has_pad ? (ps_pad ? "Revert [Del/Tri]" : "Revert [Del / Y]") : "Revert [Del]";
+  const char* lbl_rescan = g_pad.has_pad ? (ps_pad ? "Rescan [F5/R1]" : "Rescan [F5 / RB]") : "Rescan [F5]";
+
+  DrawButton(rx, by, bw, bh, lbl_apply, 0xDB2777CCu, 0xF472B6FFu, h_apply);
+  DrawButton(rx + bw + 0.008f, by, bw, bh, lbl_respawn, 0x0284C7CCu, 0x38BDF8FFu, h_respawn);
+  DrawButton(rx, by + bh + 0.008f, bw, bh, lbl_revert, 0x334155CCu, 0x94A3B8FFu, h_revert);
+  DrawButton(rx + bw + 0.008f, by + bh + 0.008f, bw, bh, lbl_rescan, 0x1E293BCCu, 0x64748BFFu, h_rescan);
 
   if (left_click) {
     if (h_apply) TriggerApplySelected(false);
     else if (h_respawn) TriggerApplySelected(true);
     else if (h_revert) TriggerRevertAll();
-    else if (h_rescan) RescanPackages();
+    else if (h_rescan) {
+      RescanPackages();
+      RegisterInputClaims();
+    }
   }
 
   // Status banner + footer hints
@@ -1114,9 +1366,18 @@ void RenderF7Drawer() {
   g_vh.drawTextFont(msg.c_str(), px + 0.022f, py + ph - 0.064f, 0.014f,
                     g_status_error ? 0xF87171FFu : 0x34D399FFu, 0, 3);
 
-  std::string hints =
-      "Enter: Apply | R: Respawn | Del: Revert | C: No RoofWing | F5: Rescan | " + g_report.config.toggle_key + ": Close";
-  g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.013f, 0x94A3B8FFu, 0, 3);
+  std::string hints;
+  if (g_pad.has_pad) {
+    hints = ps_pad
+                ? ("Cross:Apply | Sq:Respawn | Tri:Revert | L2:NoWing | O/" +
+                   (pad_lbl.empty() ? g_report.config.toggle_key : pad_lbl) + ":Close | R-Stick:Cam")
+                : ("A:Apply | X:Respawn | Y:Revert | LT:NoWing | B/" +
+                   (pad_lbl.empty() ? g_report.config.toggle_key : pad_lbl) + ":Close | R-Stick:Cam");
+  } else {
+    hints = "Enter:Apply | R:Respawn | Del:Revert | C:NoWing | F5:Rescan | " +
+            g_report.config.toggle_key + (pad_lbl.empty() ? "" : "/" + pad_lbl) + ":Close";
+  }
+  g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.0125f, 0x94A3B8FFu, 0, 3);
 }
 
 // Optional minimal ViceMenu shortcut ONLY when user explicitly sets register_vicemenu=true
@@ -1162,9 +1423,11 @@ void ScriptMain() {
   g_runner_root = ResolveRunnerRoot(g_module);
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
   g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
+  g_pad_combo = vitasha::ParsePadCombo(g_report.config.toggle_pad_combo);
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.5.0 External Drawer (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.6.0 External Drawer (key=" + g_report.config.toggle_key +
+          ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
           std::to_string(g_report.valid_entries.size()) + ").");
   for (const auto& warn : g_report.warnings) {
@@ -1175,16 +1438,22 @@ void ScriptMain() {
   if (g_vh.keyboardHandlerRegister) {
     g_vh.keyboardHandlerRegister(OnKeyboard);
   }
+  RegisterInputClaims();
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA ready: press " + g_report.config.toggle_key + " for Livery Studio (" +
-                        std::to_string(g_report.valid_entries.size()) + " packs)";
+    std::string toast = "VITASHA ready: " + g_report.config.toggle_key +
+                        (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
+                        " for Livery Studio (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
   }
 
   while (g_running.load()) {
-    // 1. Drain keyboard presses
+    // 1. Poll gamepad (Xbox / PlayStation via ViceHook getPadState) & apply holdGamePad anti-bleed
+    bool has_pad = false;
+    PollGamepadInput(&has_pad);
+
+    // 2. Drain keyboard presses
     std::deque<DWORD> keys;
     {
       std::lock_guard<std::mutex> lk(g_key_mutex);
@@ -1194,7 +1463,7 @@ void ScriptMain() {
       HandleKeyAction(k);
     }
 
-    // 2. Drain background textureReplace results & apply vehicle parts on script thread
+    // 3. Drain background textureReplace results & apply vehicle parts on script thread
     std::deque<SwapJobResult> done;
     {
       std::lock_guard<std::mutex> lk(g_worker_mutex);
@@ -1204,12 +1473,12 @@ void ScriptMain() {
       ApplyResultOnScriptThread(r);
     }
 
-    // 3. Render dedicated F7 overlay at smooth frame rate when open
+    // 4. Render overlay when open; wait(0) whenever a pad is connected so holdGamePad runs every frame
     if (g_drawer_open) {
       RenderF7Drawer();
       g_vh.scriptWait(0);
     } else {
-      g_vh.scriptWait(80);
+      g_vh.scriptWait(has_pad ? 0 : 50);
     }
   }
 }
@@ -1217,6 +1486,10 @@ void ScriptMain() {
 void OnUnload() {
   g_running.store(false);
   SetDrawerOpen(false);
+  if (g_vh.holdGamePad) {
+    g_vh.holdGamePad(g_module, "VITASHA Livery Studio", 0);
+  }
+  ReleaseInputClaims();
   if (g_vh.keyboardHandlerUnregister) {
     g_vh.keyboardHandlerUnregister(OnKeyboard);
   }
