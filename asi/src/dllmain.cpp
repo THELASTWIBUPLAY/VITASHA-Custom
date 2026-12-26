@@ -241,7 +241,7 @@ std::thread g_fallback_worker;
 
 std::filesystem::path g_runner_root;
 vitasha::ScanReport g_report;
-int g_toggle_vk = 0x76;  // VK_F7
+int g_toggle_vk = 0x75;  // VK_F6
 
 // Overlay & selection state (mutated on script thread)
 bool g_drawer_open = false;

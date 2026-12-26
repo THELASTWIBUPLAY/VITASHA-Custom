@@ -249,8 +249,8 @@ bool ParseHexUInt64(const std::string& text, uint64_t* out) {
 int ParseToggleKeyVk(const std::string& key_name) {
   const std::string upper = ToUpperAscii(key_name);
   if (upper == "F5") return 0x74;
-  if (upper == "F6") return 0x75;
-  if (upper == "F7" || upper.empty()) return 0x76;
+  if (upper == "F6" || upper.empty()) return 0x75;
+  if (upper == "F7") return 0x76;
   if (upper == "F8") return 0x77;
   if (upper == "F9") return 0x78;
   if (upper == "F10") return 0x79;
@@ -262,7 +262,7 @@ int ParseToggleKeyVk(const std::string& key_name) {
   if (ParseHexUInt32(upper, &parsed) && parsed > 0 && parsed < 255) {
     return static_cast<int>(parsed);
   }
-  return 0x76;  // VK_F7 default
+  return 0x75;  // VK_F6 default
 }
 
 std::string InferStorePathFromHash16(const std::string& hex16) {
@@ -377,7 +377,7 @@ bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::st
           << "  \"offline_only\": true,\n"
           << "  \"prefer_dds\": false,\n"
           << "  \"auto_uninstall_conflicts\": true,\n"
-          << "  \"toggle_key\": \"F7\",\n"
+          << "  \"toggle_key\": \"F6\",\n"
           << "  \"register_vicemenu\": false,\n"
           << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via ITASHA Custom Studio.\"\n"
           << "}\n";

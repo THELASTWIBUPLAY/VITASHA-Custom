@@ -49,7 +49,7 @@ struct VitashaConfig {
   bool offline_only = true;
   bool prefer_dds = false;
   bool auto_uninstall_conflicts = true;
-  std::string toggle_key = "F7";
+  std::string toggle_key = "F6";
   bool register_vicemenu = false;
 };
 
