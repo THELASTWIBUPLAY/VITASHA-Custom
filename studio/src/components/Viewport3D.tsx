@@ -5,8 +5,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { REFERENCE_UV_ZONES, type UvZoneRect } from "../engine/uvZones.js";
 import {
   computeCarProjectionBounds,
-  NON_BODY_PART_REGEX,
   processBodyMeshGeometry,
+  selectLiveryBodyCandidates,
   type GlbUvProjectionMode,
   type MeshInspectSummary,
 } from "../engine/meshFilter.js";
@@ -435,8 +435,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 );
               })
             : candidates.filter((c) => !c.hasOwnMap);
-        const maxGeomSpan = bodyPool.reduce((m, c) => Math.max(m, c.span), 0);
-        const maxVerts = bodyPool.reduce((m, c) => Math.max(m, c.vertexCount), 0);
         const activeZones = zones ?? REFERENCE_UV_ZONES;
         const desiredFlipY = flipTextureY ?? !customGlbBytes;
         const appliedTargets = new Set<THREE.Mesh>();
@@ -446,31 +444,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           metalness: 0.25,
         });
 
-        const selectedCandidates: typeof candidates = [];
-        for (const c of bodyPool) {
-          const isSmallPart =
-            bodyPool.length > 1 &&
-            (c.span < maxGeomSpan * 0.45 || (maxVerts >= 2000 && c.vertexCount < 500));
-          const isNamedNonBody = NON_BODY_PART_REGEX.test(c.mesh.name);
-          if (isSmallPart || (bodyPool.length > 1 && isNamedNonBody)) {
-            continue;
-          }
-          selectedCandidates.push(c);
-        }
-
-        // Fallback if heuristic filtered everything out on a generic custom GLB
-        if (selectedCandidates.length === 0 && bodyPool.length > 0) {
-          const biggest = [...bodyPool].sort((a, b) => b.vertexCount - a.vertexCount)[0];
-          if (biggest) {
-            selectedCandidates.push(biggest);
-          }
-        }
+        const selectedCandidates = selectLiveryBodyCandidates(bodyPool, hasLiveryUv2Mat);
+        const excludeChassis = (!hasLiveryUv2Mat || projectionMode !== "raw") && hasBodyshellBone;
 
         const sharedBounds =
           selectedCandidates.length > 1
             ? computeCarProjectionBounds(
                 selectedCandidates.map((c) => c.mesh),
-                hasBodyshellBone
+                excludeChassis
               )
             : undefined;
 
@@ -484,7 +465,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             zones: activeZones,
             projectionMode,
             flipY: desiredFlipY,
-            excludeChassisBone: hasBodyshellBone,
+            excludeChassisBone: excludeChassis,
             sharedBounds,
           });
           totalBodyTris += result.summary.bodyTriangles;

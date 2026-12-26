@@ -100,6 +100,62 @@ function resolveTrianglePrimaryBone(
   return { primaryBone, hasAnyNonBodyBone };
 }
 
+export interface BodyCandidate {
+  mesh: THREE.Mesh;
+  vertexCount: number;
+  span: number;
+}
+
+/**
+ * Selects which candidate body submeshes receive the livery material in the 3D preview.
+ * Pre-tagged `livery_uv2` primitives (such as detached doors whose bounding span is smaller than
+ * the main chassis) are always kept intact instead of being discarded by size heuristics.
+ */
+export function selectLiveryBodyCandidates<T extends BodyCandidate>(
+  bodyPool: T[],
+  hasLiveryUv2Mat: boolean
+): T[] {
+  if (hasLiveryUv2Mat) {
+    return [...bodyPool];
+  }
+  const maxGeomSpan = bodyPool.reduce((m, c) => Math.max(m, c.span), 0);
+  const maxVerts = bodyPool.reduce((m, c) => Math.max(m, c.vertexCount), 0);
+  const selected: T[] = [];
+  for (const c of bodyPool) {
+    const isSmallPart =
+      bodyPool.length > 1 &&
+      (c.span < maxGeomSpan * 0.45 || (maxVerts >= 2000 && c.vertexCount < 500));
+    const isNamedNonBody = bodyPool.length > 1 && NON_BODY_PART_REGEX.test(c.mesh.name);
+    if (isSmallPart || isNamedNonBody) {
+      continue;
+    }
+    selected.push(c);
+  }
+  if (selected.length === 0 && bodyPool.length > 0) {
+    const biggest = [...bodyPool].sort((a, b) => b.vertexCount - a.vertexCount)[0];
+    if (biggest) {
+      selected.push(biggest);
+    }
+  }
+  return selected;
+}
+
+function isTriangleOutOfBoundsUv(
+  uvAttr: THREE.BufferAttribute,
+  a: number,
+  b: number,
+  c: number
+): boolean {
+  for (const vi of [a, b, c]) {
+    const u = uvAttr.getX(vi);
+    const v = uvAttr.getY(vi);
+    if (u < -0.05 || u > 1.05 || v < -0.05 || v > 1.05) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isTriangleCollapsedUv(
   uvAttr: THREE.BufferAttribute,
   a: number,
@@ -475,7 +531,11 @@ function computeGroupBoundsFromTris(
   };
 }
 
-function classifyBodyTriangles(mesh: THREE.Mesh, excludeChassisBone?: boolean) {
+function classifyBodyTriangles(
+  mesh: THREE.Mesh,
+  excludeChassisBone?: boolean,
+  excludeOutOfBoundsUv?: boolean
+) {
   const geometry = mesh.geometry;
   const posAttr = geometry.attributes.position as THREE.BufferAttribute | undefined;
   const uvAttr = geometry.attributes.uv as THREE.BufferAttribute | undefined;
@@ -519,6 +579,7 @@ function classifyBodyTriangles(mesh: THREE.Mesh, excludeChassisBone?: boolean) {
     const { primaryBone, hasAnyNonBodyBone } = resolveTrianglePrimaryBone(mesh, a, b, c);
     const isExcludedChassis = Boolean(excludeChassisBone) && /^chassis$/i.test(primaryBone);
     const isUnderbody = n.y < -0.5 && cy < underbodyMaxY;
+    const isOutOfBounds = Boolean(excludeOutOfBoundsUv) && isTriangleOutOfBoundsUv(uvAttr, a, b, c);
     const tri: TriData = {
       a,
       b,
@@ -532,7 +593,7 @@ function classifyBodyTriangles(mesh: THREE.Mesh, excludeChassisBone?: boolean) {
       primaryBone,
     };
 
-    if (hasAnyNonBodyBone || isExcludedChassis || isUnderbody) {
+    if (hasAnyNonBodyBone || isExcludedChassis || isUnderbody || isOutOfBounds) {
       excludedTris.push(tri);
     } else {
       bodyTris.push(tri);
@@ -577,7 +638,7 @@ export function processBodyMeshGeometry(
 } {
   const geometry = mesh.geometry;
   const { posAttr, uvAttr, bodyTris, excludedTris, collapsedBodyTriangles } =
-    classifyBodyTriangles(mesh, options.excludeChassisBone);
+    classifyBodyTriangles(mesh, options.excludeChassisBone, options.projectionMode === "raw");
   if (!posAttr || !uvAttr) {
     return {
       summary: {

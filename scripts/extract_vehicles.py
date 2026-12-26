@@ -208,7 +208,19 @@ def resolve_vicerpf_exe(cli_arg: str = "") -> str:
 
 
 PAINT_SHADER_RE = re.compile(r"shader([012])(?:_|$)")
-EXCLUDED_JOINT_RE = re.compile(r"^(?:window|windscreen|foglight|headlight|brakelight|indicator|reverselight|taillight)", re.IGNORECASE)
+EXCLUDED_JOINT_RE = re.compile(
+    r"^(?:window|windscreen|foglight|headlight(?!case)|brakelight|indicator|reverselight|taillight|doorlight)",
+    re.IGNORECASE,
+)
+NON_BODY_TRI_JOINT_RE = re.compile(
+    r"(wheel|tire|tyre|archliner|arcliner|brake|caliper|disc|hub|glass|window|windscreen|"
+    r"^(?:foglight|headlight(?!case)|brakelight|indicator|reverselight|taillight|doorlight)|"
+    r"interior|seat|dash|doorcard|doorcad|doorpad|steering|shifter|handbrake|pedal|"
+    r"exhaust_pipe|exhaust_mid|engine|radiator|intercooler|belt|suspension|subframe|"
+    r"drivetrain|driveshaft|slipjoint|axle|anti_roll|shock|bumpstop|"
+    r"deform_skinbone|cmn_suspension|spacer_sus|control_arm)",
+    re.IGNORECASE,
+)
 
 
 def find_uv0_location(zft: bytes, uv0: np.ndarray) -> tuple[str, int] | None:
@@ -259,6 +271,70 @@ def find_uv0_location(zft: bytes, uv0: np.ndarray) -> tuple[str, int] | None:
 def find_uv0_offset(zft: bytes, uv0: np.ndarray) -> int:
     loc = find_uv0_location(zft, uv0)
     return loc[1] if loc else -1
+
+
+def find_uv0_location_fallback(
+    zft: bytes,
+    uv0: np.ndarray,
+    tri_idx: np.ndarray,
+    claimed_ranges: list[tuple[int, int]],
+) -> tuple[str, int] | None:
+    """Fallback locator for collapsed TEXCOORD_0 primitives using SOA boundaries and UV2 geometry."""
+    v = len(uv0)
+    if v < 16 or len(tri_idx) == 0:
+        return None
+    uv_i = np.round(uv0 * 8192.0).astype(np.int64)
+    if not np.all((uv_i >= -32768) & (uv_i <= 32767)):
+        return None
+    pat = uv_i[:16].astype("<i2").tobytes()
+    first4 = pat[:4]
+    in_rng = np.max(np.abs(uv0), axis=1) < 3.9
+    if not np.any(in_rng):
+        return None
+    best: tuple[float, int] | None = None
+    pos = 0
+    while True:
+        h = zft.find(pat, pos)
+        if h == -1 or h + v * 4 > len(zft):
+            break
+        pos = h + 4
+        if h >= 4 and zft[h - 4 : h] == first4:
+            continue
+        if any(lo <= h < hi for lo, hi in claimed_ranges):
+            continue
+        chk = np.frombuffer(zft, dtype="<i2", count=v * 2, offset=h).reshape(v, 2) / 8192.0
+        match_frac = float(np.mean(np.max(np.abs(chk[in_rng] - uv0[in_rng]), axis=1) < 0.003))
+        if match_frac < 0.98:
+            continue
+        off2 = h + v * 8
+        if off2 + v * 4 > len(zft):
+            continue
+        uv2 = np.frombuffer(zft, dtype="<i2", count=v * 2, offset=off2).reshape(v, 2) / 8192.0
+        u0, u1, u2 = uv2[tri_idx[:, 0]], uv2[tri_idx[:, 1]], uv2[tri_idx[:, 2]]
+        e_max = np.maximum(
+            np.linalg.norm(u1 - u0, axis=1),
+            np.maximum(np.linalg.norm(u2 - u1, axis=1), np.linalg.norm(u0 - u2, axis=1)),
+        )
+        ar = (
+            np.abs(
+                (u1[:, 0] - u0[:, 0]) * (u2[:, 1] - u0[:, 1])
+                - (u2[:, 0] - u0[:, 0]) * (u1[:, 1] - u0[:, 1])
+            )
+            * 0.5
+        )
+        in_t = (
+            np.all((u0 >= -0.03) & (u0 <= 1.03), axis=1)
+            & np.all((u1 >= -0.03) & (u1 <= 1.03), axis=1)
+            & np.all((u2 >= -0.03) & (u2 <= 1.03), axis=1)
+        )
+        vm = in_t & (ar > 1e-7) & (e_max < 0.35)
+        nv = int(np.sum(vm))
+        if nv < 30:
+            continue
+        score = match_frac * 1000.0 + float(nv)
+        if best is None or score > best[0]:
+            best = (score, h)
+    return ("int16", best[1]) if best is not None else None
 
 
 def resolve_joint_names(gltf: dict[str, Any], mesh_idx: int) -> list[str]:
@@ -1386,6 +1462,7 @@ def main() -> int:
         )
 
         prim_batches: list[dict[str, Any]] = []
+        claimed_ranges_cache: list[tuple[int, int]] | None = None
         for mi in range(min(2, len(gltf.get("meshes", [])))):
             joint_names = resolve_joint_names(gltf, mi)
             for pr in gltf["meshes"][mi].get("primitives", []):
@@ -1403,11 +1480,27 @@ def main() -> int:
                 if v_cnt < 100:
                     continue
 
+                tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
+                tri_idx = tri_idx.flatten().reshape(-1, 3)
+
                 if "TEXCOORD_2" in attrs:
                     uv2, _ = read_accessor(gltf, bdata, attrs["TEXCOORD_2"])
                     uv2 = uv2.astype(np.float32, copy=False)
                 elif zft is not None:
                     loc = find_uv0_location(zft, uv0)
+                    if loc is None:
+                        if claimed_ranges_cache is None:
+                            claimed_ranges_cache = []
+                            for c_mi in range(min(2, len(gltf.get("meshes", [])))):
+                                for c_pr in gltf["meshes"][c_mi].get("primitives", []):
+                                    c_attrs = c_pr.get("attributes", {})
+                                    if "TEXCOORD_0" not in c_attrs:
+                                        continue
+                                    c_uv0, _ = read_accessor(gltf, bdata, c_attrs["TEXCOORD_0"])
+                                    c_loc = find_uv0_location(zft, c_uv0)
+                                    if c_loc is not None:
+                                        claimed_ranges_cache.append((c_loc[1], c_loc[1] + len(c_uv0) * 32))
+                        loc = find_uv0_location_fallback(zft, uv0, tri_idx, claimed_ranges_cache)
                     if loc is None:
                         continue
                     uv0_kind, base = loc
@@ -1418,8 +1511,6 @@ def main() -> int:
                     uv2 = np.frombuffer(zft, dtype="<i2", count=v_cnt * 2, offset=off2).reshape(v_cnt, 2) / 8192.0
                 else:
                     continue
-                tri_idx, _ = read_accessor(gltf, bdata, pr["indices"])
-                tri_idx = tri_idx.flatten().reshape(-1, 3)
 
                 u0, u1, u2 = uv2[tri_idx[:, 0]], uv2[tri_idx[:, 1]], uv2[tri_idx[:, 2]]
                 in_t = (
@@ -1427,28 +1518,39 @@ def main() -> int:
                     (u1[:, 0] >= -0.03) & (u1[:, 0] <= 1.03) & (u1[:, 1] >= -0.03) & (u1[:, 1] <= 1.03) &
                     (u2[:, 0] >= -0.03) & (u2[:, 0] <= 1.03) & (u2[:, 1] >= -0.03) & (u2[:, 1] <= 1.03)
                 )
+                edge_max = np.maximum(
+                    np.linalg.norm(u1 - u0, axis=1),
+                    np.maximum(np.linalg.norm(u2 - u1, axis=1), np.linalg.norm(u0 - u2, axis=1)),
+                )
                 areas = np.abs((u1[:, 0] - u0[:, 0]) * (u2[:, 1] - u0[:, 1]) - (u2[:, 0] - u0[:, 0]) * (u1[:, 1] - u0[:, 1])) * 0.5
-                valid_tri_mask = in_t & (areas > 1e-7)
-                n_val = int(np.sum(valid_tri_mask))
-                area_sum = float(np.sum(areas[valid_tri_mask]))
-                tri_ratio = n_val / max(1, len(tri_idx))
-                diff = float(np.median(np.abs(uv2 - uv0)))
-                if diff < 0.02 or n_val < 30 or area_sum < 0.015:
-                    continue
+                valid_tri_mask = in_t & (areas > 1e-7) & (edge_max < 0.35)
 
                 bones = None
                 if "JOINTS_0" in attrs:
                     j_arr, _ = read_accessor(gltf, bdata, attrs["JOINTS_0"])
                     bones = j_arr[:, 0]
+                    if joint_names:
+                        bad_j = [idx_j for idx_j, jn in enumerate(joint_names) if NON_BODY_TRI_JOINT_RE.search(jn)]
+                        if bad_j:
+                            is_non_body_tri = (
+                                np.isin(bones[tri_idx[:, 0]], bad_j)
+                                | np.isin(bones[tri_idx[:, 1]], bad_j)
+                                | np.isin(bones[tri_idx[:, 2]], bad_j)
+                            )
+                            valid_tri_mask &= ~is_non_body_tri
 
-                if shader_idx > 0:
-                    is_sultan_doors = vid == "sultan" and mat_name == "drawable0_shader1"
-                    if not is_sultan_doors and (n_val < 120 or area_sum < 0.04 or tri_ratio < 0.25):
+                n_val = int(np.sum(valid_tri_mask))
+                area_sum = float(np.sum(areas[valid_tri_mask]))
+                diff = float(np.median(np.abs(uv2 - uv0)))
+                # Some paint shader0 door shells share UV0 and UV2 coordinates directly; only enforce diff > 0.02 on secondary shaders.
+                if n_val < 30 or area_sum < 0.015:
+                    continue
+                if shader_idx > 0 and (diff < 0.02 or n_val < 120):
+                    continue
+                if bones is not None and joint_names:
+                    used_j = {joint_names[int(ji)] for ji in np.unique(bones[tri_idx[valid_tri_mask, 0]]) if int(ji) < len(joint_names)}
+                    if used_j and all(EXCLUDED_JOINT_RE.match(jn) for jn in used_j):
                         continue
-                    if bones is not None and joint_names:
-                        used_j = {joint_names[int(ji)] for ji in np.unique(bones) if int(ji) < len(joint_names)}
-                        if used_j and all(EXCLUDED_JOINT_RE.match(jn) for jn in used_j):
-                            continue
 
                 uv2_bytes = uv2.astype("<f4").tobytes()
                 bdata[uv0_off : uv0_off + len(uv2_bytes)] = uv2_bytes
@@ -1597,14 +1699,22 @@ def main() -> int:
             entry["defaultTargetStore"] = (
                 m_info.get("diff_store")
                 if m_info.get("diff_hash") == default_diff and m_info.get("diff_store")
-                else store_for_hash(default_diff)
+                else (
+                    prev.get("defaultTargetStore")
+                    if not m_info and prev.get("defaultTargetHash") == default_diff and prev.get("defaultTargetStore")
+                    else store_for_hash(default_diff)
+                )
             )
         if default_mask:
             entry["defaultMaskHash"] = default_mask
             entry["defaultMaskStore"] = (
                 m_info.get("mask_store")
                 if m_info.get("mask_hash") == default_mask and m_info.get("mask_store")
-                else store_for_hash(default_mask)
+                else (
+                    prev.get("defaultMaskStore")
+                    if not m_info and prev.get("defaultMaskHash") == default_mask and prev.get("defaultMaskStore")
+                    else store_for_hash(default_mask)
+                )
             )
 
         candidates_out: list[dict[str, Any]] = []
@@ -1664,8 +1774,20 @@ def main() -> int:
 
         if not m_info and prev.get("hashCandidates"):
             candidates_out = list(prev["hashCandidates"])
-        if not liveries and prev.get("liveries"):
-            liveries = list(prev["liveries"])
+        if not m_info and prev.get("liveries"):
+            seen_liv_keys = {
+                str(l.get("targetHash") or l.get("id") or "")
+                for l in liveries
+            }
+            seen_liv_ids = {str(l.get("id") or "") for l in liveries}
+            for pl in prev["liveries"]:
+                pk = str(pl.get("targetHash") or pl.get("id") or "")
+                pid = str(pl.get("id") or "")
+                if (pid and pid not in seen_liv_ids) and (not pk or pk not in seen_liv_keys or str(pid).startswith("stock_")):
+                    liveries.append(pl)
+                    seen_liv_ids.add(pid)
+                    if pk:
+                        seen_liv_keys.add(pk)
 
         if liveries:
             entry["liveries"] = liveries

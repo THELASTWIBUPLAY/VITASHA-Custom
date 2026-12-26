@@ -4,6 +4,8 @@ studio/dist/
 studio/public/local_vehicles/
 dist_templates/
 asi/build/
+__pycache__/
+*.pyc
 .env
 .env.*
 *.log

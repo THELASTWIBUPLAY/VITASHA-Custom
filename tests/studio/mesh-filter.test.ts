@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { processBodyMeshGeometry } from "../../studio/src/engine/meshFilter.js";
+import { processBodyMeshGeometry, selectLiveryBodyCandidates } from "../../studio/src/engine/meshFilter.js";
 import { REFERENCE_UV_ZONES } from "../../studio/src/engine/uvZones.js";
 
 function buildMergedVehicleSkinnedMesh(collapseDoorUvs: boolean): THREE.SkinnedMesh {
@@ -186,5 +186,58 @@ describe("Studio Skinned Mesh & Collapsed UV Filter", () => {
     expect(duPerMeterZ).toBeCloseTo(dvPerMeterY, 4);
     expect(uvAttr.getX(1)).toBeLessThan(uvAttr.getX(0));
     expect(uvAttr.getY(2)).toBeGreaterThan(uvAttr.getY(0));
+  });
+
+  it("keeps smaller pre-tagged livery_uv2 door submeshes while filtering raw unpatched small parts", () => {
+    const doorMesh = new THREE.Mesh(new THREE.BufferGeometry());
+    doorMesh.name = "door_dside_f";
+    const bodyMesh = new THREE.Mesh(new THREE.BufferGeometry());
+    bodyMesh.name = "chassis_body";
+    const pool = [
+      { mesh: doorMesh, vertexCount: 4044, span: 1.66 },
+      { mesh: bodyMesh, vertexCount: 18618, span: 4.53 },
+    ];
+
+    // Pre-tagged livery_uv2 preserves separate door mesh (1.66 < 4.53 * 0.45)
+    expect(selectLiveryBodyCandidates(pool, true)).toHaveLength(2);
+    // Unpatched raw GLB still filters smaller candidate (<45% span)
+    expect(selectLiveryBodyCandidates(pool, false)).toEqual([pool[1]]);
+  });
+
+  it("excludes out-of-bounds UV triangles in raw mode without discarding in-bounds UVs", () => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(
+        new Float32Array([
+          0, 0, 0, 1, 0, 0, 0, 1, 0,
+          0, 0, 1, 1, 0, 1, 0, 1, 1,
+        ]),
+        3
+      )
+    );
+    geo.setAttribute(
+      "uv",
+      new THREE.BufferAttribute(
+        new Float32Array([
+          0.1, 0.2, 0.4, 0.2, 0.25, 0.5,
+          -0.5, 0.5, 0.2, 0.5, 0.1, 0.8,
+        ]),
+        2
+      )
+    );
+    geo.setIndex([0, 1, 2, 3, 4, 5]);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ name: "livery_uv2" }));
+
+    const result = processBodyMeshGeometry(mesh, {
+      zones: REFERENCE_UV_ZONES,
+      projectionMode: "raw",
+      flipY: false,
+    });
+
+    expect(result.summary.bodyTriangles).toBe(1);
+    expect(result.summary.excludedTriangles).toBe(1);
+    expect(result.usedMultiMaterial).toBe(true);
   });
 });
