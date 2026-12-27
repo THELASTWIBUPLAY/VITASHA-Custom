@@ -235,7 +235,8 @@ struct SwapJobRequest {
   std::size_t pkg_index = 0;
   std::string display_name;
   std::string vehicle_id;
-  std::string donor_label;
+  std::string target_hash_hex;
+  std::string slot_label;
   uint32_t part_id = 0;
   std::string store_path;
   uint64_t diff_key64 = 0;
@@ -584,59 +585,37 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, 
   }
 
   uint32_t part_id = 0;
-  std::string target_hash;
-  std::string target_store;
-  std::string mask_hash;
-  std::string mask_store;
-  std::string donor_label = entry.livery_slot;
-
-  const auto donors = vitasha::GetNonAnimeDonorSlots(eff_vid);
-  const bool has_explicit = !entry.part_id_hex.empty() && vitasha::ParseHexUInt32(entry.part_id_hex, &part_id) &&
-                            part_id != 0 && !entry.target_hash.empty();
-  if (has_explicit) {
-    target_hash = entry.target_hash;
-    target_store = entry.target_store.empty() ? vitasha::InferStorePathFromHash16(target_hash) : entry.target_store;
-    mask_hash = entry.mask_hash;
-    mask_store = entry.mask_store;
-    if (donor_label.empty()) donor_label = entry.part_id_hex;
-  } else if (!donors.empty()) {
-    // Auto-pick unused non-anime donor slot (ping-pong rotation when vehicle has >=2 slots like sultan)
-    std::size_t pick = 0;
-    if (donors.size() > 1 && g_has_active_binding && g_active_binding.part_id == donors[0].part_id) {
-      pick = 1;
-    }
-    const auto& d = donors[pick];
-    part_id = d.part_id;
-    target_hash = d.target_hash;
-    target_store = d.target_store;
-    mask_hash = d.mask_hash;
-    mask_store = d.mask_store;
-    donor_label = d.donor_name;
-  } else {
-    if (err_out) *err_out = "No non-anime donor mapping for vehicle '" + eff_vid + "' (set part_id + target_hash).";
-    return false;
+  if (!entry.part_id_hex.empty()) {
+    vitasha::ParseHexUInt32(entry.part_id_hex, &part_id);
   }
 
+  const std::string target_hash = entry.target_hash;
   uint64_t diff_key64 = 0;
-  if (!vitasha::ParseHexUInt64(target_hash, &diff_key64) || diff_key64 == 0) {
-    if (err_out) *err_out = "Invalid 16-hex target_hash: " + target_hash;
+  if (target_hash.empty() || !vitasha::ParseHexUInt64(target_hash, &diff_key64) || diff_key64 == 0) {
+    if (err_out) *err_out = "Package missing 16-hex target_hash in mod_manifest.json.";
     return false;
   }
+
+  const std::string target_store = vitasha::NormalizeVehicleStorePath(entry.target_store, target_hash);
+  std::string slot_label = entry.livery_slot;
+  if (slot_label.empty()) slot_label = target_hash;
 
   uint64_t mask_key64 = 0;
-  if (!mask_hash.empty() && !entry.mask_png_path.empty()) {
-    vitasha::ParseHexUInt64(mask_hash, &mask_key64);
+  if (!entry.mask_hash.empty() && !entry.mask_png_path.empty()) {
+    vitasha::ParseHexUInt64(entry.mask_hash, &mask_key64);
   }
 
   out->pkg_index = pkg_idx;
   out->display_name = entry.display_name;
   out->vehicle_id = eff_vid;
-  out->donor_label = donor_label;
+  out->target_hash_hex = target_hash;
+  out->slot_label = slot_label;
   out->part_id = part_id;
   out->store_path = target_store;
   out->diff_key64 = diff_key64;
   out->diff_png_utf8 = entry.diffuse_png_path.u8string();
-  out->mask_store_path = mask_store.empty() && !mask_hash.empty() ? vitasha::InferStorePathFromHash16(mask_hash) : mask_store;
+  out->mask_store_path =
+      mask_key64 != 0 ? vitasha::NormalizeVehicleStorePath(entry.mask_store, entry.mask_hash) : std::string();
   out->mask_key64 = mask_key64;
   out->mask_png_utf8 = mask_key64 != 0 ? entry.mask_png_path.u8string() : std::string();
   out->vehicle = car;
@@ -706,7 +685,7 @@ void SwapWorkerLoop() {
           if (res.mask_swap_id > 0) g_swap_by_key[mask_sk] = res.mask_swap_id;
         }
         res.ok = true;
-        res.message = "Loaded in RAM (#" + std::to_string(swap_id) + ") -> " + req.donor_label;
+        res.message = "Loaded in RAM (#" + std::to_string(swap_id) + ") -> " + req.target_hash_hex;
       }
     }
 
@@ -722,7 +701,8 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
   if (res.req.is_revert) {
     const VhEntity car = GetCurrentPlayerVehicle();
     std::string status_msg = res.message;
-    if (car.valid()) {
+    const bool swapped_part = g_has_active_binding && g_active_binding.part_id != 0;
+    if (swapped_part && car.valid()) {
       const uint64_t mk = GetEntityModelKey64(car);
       const std::string detected_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
       const std::string vid = !detected_vid.empty() ? detected_vid : res.req.vehicle_id;
@@ -739,8 +719,10 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
                       g_before_snapshot.livery_parts[0]);
         status_msg = buf;
       } else {
-        status_msg = "Reverted RAM swap and removed custom donor livery.";
+        status_msg = "Reverted RAM swap and restored vehicle slot.";
       }
+    } else if (!swapped_part) {
+      status_msg = "Reverted active RAM texture swaps (vehicle parts untouched).";
     }
     g_has_active_binding = false;
     g_last_applied_part = 0;
@@ -757,15 +739,54 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
   g_active_binding = ActivePackageBinding{
       res.req.pkg_index, res.req.part_id, res.diff_swap_id, res.mask_swap_id,
-      res.req.store_path, res.req.diff_key64, res.req.donor_label,
+      res.req.store_path, res.req.diff_key64, res.req.slot_label,
   };
   g_has_active_binding = true;
 
   VhEntity car = GetCurrentPlayerVehicle();
   if (!car.valid()) car = res.req.vehicle;
+
+  // Pure RAM textureReplace mode (no part_id override): safe for any of the 115 vehicles & savedata!
+  if (res.req.part_id == 0) {
+    if (res.req.respawn_refresh && car.valid() && g_vh.spawnVehicle && g_vh.getVehicleParts && g_vh.addVehiclePart) {
+      const uint64_t model_key = GetEntityModelKey64(car);
+      const VhVector3 cur_pos = GetEntityCoords(car);
+      const float heading = GetEntityHeading(car);
+      uint32_t saved_parts[128] = {};
+      int saved_count = g_vh.getVehicleParts(car, saved_parts, 128);
+      if (saved_count > 128) saved_count = 128;
+
+      const float rad = heading * (3.14159265f / 180.0f);
+      VhVector3 spawn_pos = cur_pos;
+      spawn_pos.x += std::cos(rad) * 3.8f;
+      spawn_pos.y += std::sin(rad) * 3.8f;
+
+      VhEntity new_car{};
+      if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
+        // Keep exact equipped vehicle parts so savedata / custom slots remain untouched.
+        for (int i = 0; i < saved_count; i++) {
+          if (saved_parts[i] != 0) {
+            g_vh.addVehiclePart(new_car, saved_parts[i]);
+          }
+        }
+        const VhEntity me = GetPlayerPed();
+        if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
+        SetVehicleAsNoLongerNeeded(car);
+        SetVehicleAsNoLongerNeeded(new_car);
+        SetDrawerStatus("Refreshed car with RAM swap: " + res.req.display_name, false);
+        NotifyAndLog("RAM swap + refreshed car: " + res.req.display_name);
+        return;
+      }
+    }
+    SetDrawerStatus("RAM swap active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")", false);
+    NotifyAndLog("RAM swap active: " + res.req.display_name);
+    return;
+  }
+
+  // Optional explicit part_id switch mode (only when manifest explicitly defines part_id)
   if (!car.valid()) {
-    SetDrawerStatus("Texture loaded in RAM; enter " + res.req.vehicle_id + " and press Apply!", false);
-    NotifyAndLog(res.req.display_name + ": ready in RAM (get in car & press Enter)");
+    SetDrawerStatus("RAM swap loaded; sit inside " + res.req.vehicle_id + " or wear matching slot.", false);
+    NotifyAndLog(res.req.display_name + ": ready in RAM");
     return;
   }
 
@@ -786,7 +807,6 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
     VhEntity new_car{};
     if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
-      // Strip any random RNG layout liveries and optional roof spoiler before cloning parts
       StripExistingLiveryParts(new_car, res.req.vehicle_id);
       const uint32_t roof_spoiler_hash = vitasha::Joaat32("elegy_roof_spoiler_histr_01");
       bool old_had_roof_spoiler = false;
@@ -811,7 +831,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
       SetVehicleAsNoLongerNeeded(car);
       SetVehicleAsNoLongerNeeded(new_car);
-      SetDrawerStatus("Respawned copy with " + res.req.display_name + " (" + res.req.donor_label + ")", false);
+      SetDrawerStatus("Respawned copy with " + res.req.display_name + " (" + res.req.slot_label + ")", false);
       NotifyAndLog("Applied + respawned: " + res.req.display_name);
       return;
     }
@@ -821,13 +841,13 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
   const BOOL added = g_vh.addVehiclePart ? g_vh.addVehiclePart(car, res.req.part_id) : FALSE;
   if (added) {
     g_last_applied_part = res.req.part_id;
-    SetDrawerStatus("Applied " + res.req.display_name + " via " + res.req.donor_label, false);
+    SetDrawerStatus("Applied " + res.req.display_name + " -> " + res.req.slot_label, false);
     NotifyAndLog("Applied: " + res.req.display_name);
   } else {
-    SetDrawerStatus("Part 0x" + std::to_string(res.req.part_id) + " refused by current vehicle (sit in " +
-                        res.req.vehicle_id + ")",
-                    true);
-    NotifyAndLog("addVehiclePart failed — check you are sitting in " + res.req.vehicle_id);
+    SetDrawerStatus("RAM swap active (" + res.req.target_hash_hex + "); part switch refused outside " +
+                        res.req.vehicle_id,
+                    false);
+    NotifyAndLog("RAM swap active; part switch skipped for " + res.req.vehicle_id);
   }
 }
 
@@ -851,10 +871,10 @@ void TriggerApplySelected(bool respawn_refresh) {
     NotifyAndLog(err);
     return;
   }
-  if (car.valid()) {
+  if (car.valid() && req.part_id != 0) {
     CaptureBeforeSnapshotIfNeeded(car, req.vehicle_id);
   }
-  SetDrawerStatus("Encoding PNG -> RAM swap (" + req.donor_label + ")...", false);
+  SetDrawerStatus("Loading PNG -> RAM swap (" + req.target_hash_hex + ")...", false);
   EnqueueSwapJob(std::move(req));
 }
 
@@ -1218,19 +1238,20 @@ void RenderF7Drawer() {
 
   // Current vehicle bar
   const VhEntity car = GetCurrentPlayerVehicle();
-  std::string veh_line = "Status: On Foot (enter Elegy or Sultan to apply)";
-  uint32_t veh_color = 0xFBBF24FFu;
+  std::string veh_line = "Status: On Foot (RAM Swap Ready · Save-Safe)";
+  uint32_t veh_color = 0x38BDF8FFu;
   if (car.valid()) {
     const uint64_t mk = GetEntityModelKey64(car);
     const std::string vid = vitasha::IdentifyVehicleIdByModelKey(mk);
     if (!vid.empty()) {
-      veh_line = "Current Vehicle: " + vid + " (Ready for Non-Anime External Swap)";
+      veh_line = "Vehicle: " + vid + " (0 GB RAM Swap Ready · Save-Safe)";
       veh_color = 0x34D399FFu;
     } else {
       char buf[64];
-      std::snprintf(buf, sizeof(buf), "Current Vehicle: 0x%016llX", static_cast<unsigned long long>(mk));
+      std::snprintf(buf, sizeof(buf), "Vehicle: 0x%016llX (RAM Swap Ready · Save-Safe)",
+                    static_cast<unsigned long long>(mk));
       veh_line = buf;
-      veh_color = 0x38BDF8FFu;
+      veh_color = 0x34D399FFu;
     }
   }
   g_vh.drawTextFont(veh_line.c_str(), px + 0.014f, py + 0.064f, 0.0155f, veh_color, 0, 3);
@@ -1296,7 +1317,7 @@ void RenderF7Drawer() {
     }
   }
 
-  // Right Column: Live PNG Preview + Donor Details + Action Buttons
+  // Right Column: Live PNG Preview + Target Slot Details + Action Buttons
   constexpr float rx = lx + lw + 0.014f;
   constexpr float rw = px + pw - rx - 0.014f;
   g_vh.drawRect(rx, ly, rw, 0.275f, 0x090D18BBu);
@@ -1312,17 +1333,17 @@ void RenderF7Drawer() {
     }
 
     const auto& sel_entry = g_report.valid_entries[sel];
-    const auto donors = vitasha::GetNonAnimeDonorSlots(sel_entry.vehicle_id);
-    std::string donor_txt = "Donor: ";
-    if (!sel_entry.part_id_hex.empty()) {
-      donor_txt += sel_entry.part_id_hex + " (" + sel_entry.target_hash + ")";
-    } else if (!donors.empty()) {
-      donor_txt += donors[0].donor_name;
+    std::string target_txt = "Target: ";
+    if (!sel_entry.target_hash.empty()) {
+      target_txt += sel_entry.target_hash;
+      if (!sel_entry.part_id_hex.empty()) {
+        target_txt += " (" + sel_entry.part_id_hex + ")";
+      }
     } else {
-      donor_txt += "Unmapped vehicle";
+      target_txt += "Missing 16-hex target_hash";
     }
-    if (donor_txt.size() > 38) donor_txt = donor_txt.substr(0, 35) + "...";
-    g_vh.drawTextFont(donor_txt.c_str(), rx + 0.004f, ly + 0.285f, 0.0135f, 0x94A3B8FFu, 0, 3);
+    if (target_txt.size() > 38) target_txt = target_txt.substr(0, 35) + "...";
+    g_vh.drawTextFont(target_txt.c_str(), rx + 0.004f, ly + 0.285f, 0.0135f, 0x94A3B8FFu, 0, 3);
 
     const std::string fname = "File: " + sel_entry.diffuse_png_path.filename().string();
     g_vh.drawTextFont(fname.c_str(), rx + 0.004f, ly + 0.307f, 0.0135f, 0x64748BFFu, 0, 3);

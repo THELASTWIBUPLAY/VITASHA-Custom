@@ -399,47 +399,16 @@ std::string InferStorePathFromHash16(const std::string& hex16) {
                     : "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf";
 }
 
-std::vector<NonAnimeDonorSlot> GetNonAnimeDonorSlots(const std::string& vehicle_id) {
-  const std::string vid = ToLowerAscii(vehicle_id);
-  if (vid == "elegy") {
-    return {
-        {
-            "elegy",
-            0x379DB02Eu,
-            "0x379DB02E",
-            "b9f8a5b64d66f739",
-            "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf",
-            "",
-            "",
-            "Elegy Willie Bespoke (Non-Anime, Maskless)",
-        },
-    };
+std::string NormalizeVehicleStorePath(const std::string& store, const std::string& hash16) {
+  if (store.empty()) {
+    return InferStorePathFromHash16(hash16);
   }
-  if (vid == "sultan") {
-    return {
-        {
-            "sultan",
-            0x3854D4F0u,
-            "0x3854D4F0",
-            "666ebf72da910eb6",
-            "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf",
-            "",
-            "",
-            "Sultan Grease Nation Rally Racer (Non-Anime, Maskless)",
-        },
-        {
-            "sultan",
-            0x5FC83147u,
-            "0x5FC83147",
-            "45eea8864df5c2f1",
-            "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf",
-            "",
-            "",
-            "Sultan Willie Bespoke (Non-Anime, Maskless)",
-        },
-    };
+  std::string normalized = store;
+  std::replace(normalized.begin(), normalized.end(), '\\', '/');
+  if (normalized.find('/') != std::string::npos) {
+    return normalized;
   }
-  return {};
+  return "data/ttdb/vehicles/" + normalized;
 }
 
 std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id) {
@@ -468,8 +437,10 @@ std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id
 
 std::string IdentifyVehicleIdByModelKey(uint64_t model_key) {
   static const char* const kKnownVehicles[] = {
-      "elegy",   "sultan",  "akane",   "banshee", "jester",  "feroci",
-      "comet",   "infernus2", "ruiner", "coquette", "sabre", "futo",
+      "elegy",     "sultan",    "akane",     "banshee",  "jester",   "feroci",
+      "comet",     "infernus2", "ruiner",    "coquette", "sabre",    "futo",
+      "paragon",   "zorrusso",  "penumbra",  "schafters","tampa",    "dominator",
+      "buffalo",   "kuruma",    "growler",   "zentorno",
   };
   for (const char* name : kKnownVehicles) {
     if (MurmurHash3Low64(name) == model_key) {
@@ -644,11 +615,11 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
         }
       }
     }
-    if (item.target_store.empty() && !item.target_hash.empty()) {
-      item.target_store = InferStorePathFromHash16(item.target_hash);
+    if (!item.target_hash.empty()) {
+      item.target_store = NormalizeVehicleStorePath(item.target_store, item.target_hash);
     }
-    if (item.mask_store.empty() && !item.mask_hash.empty()) {
-      item.mask_store = InferStorePathFromHash16(item.mask_hash);
+    if (!item.mask_hash.empty()) {
+      item.mask_store = NormalizeVehicleStorePath(item.mask_store, item.mask_hash);
     }
 
     if (!item.offline_only) {

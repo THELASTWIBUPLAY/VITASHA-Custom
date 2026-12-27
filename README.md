@@ -21,13 +21,11 @@
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
 ### What's New in `v0.6.0`
-- **External In-Game Livery Drawer via `VITASHA.asi` (`0 GB` RPF Rebuild) + Controller Support:**
-  - Full ViceHook C++17 plugin ([asi/](asi/README.md)) adding a floating Direct2D overlay toggled via **`F6`** (keyboard) or **`LB + D-Pad Down`** / **`L1 + Down`** (Xbox & PlayStation controllers) — keeping **`F4`** (ViceMenu), **`F7`** (First Person), and **`F8`** (VODKA FPS) completely clean.
-  - Drop exported `<DecalName>/` folders (`mod_manifest.json` + `2048×2048` `.png`) into `<VODKA|larp>/VITASHA/` and apply live into RAM using `textureReplace` + `addVehiclePart` on verified **non-anime maskless donor slots** (`elegy` `0x379DB02E`, `sultan` `0x3854D4F0` ↔ `0x5FC83147` ping-pong rotation) without rebuilding 25+ GB `.rpf` archives.
-  - Includes live PNG preview, **Before/After snapshot** for 1-click **Revert** to original/stock liveries, **Refresh Car** clean copy respawn, **No RoofWing** removal (`elegy_roof_spoiler_histr_01`), anti-bleed `holdGamePad` (leaving **Right Stick** free to orbit the camera), adaptive Xbox/PlayStation button prompts (`getPadKind`), and configurable `toggle_key` / `toggle_pad_combo` in `VITASHA/vitasha_config.json`.
-- **Full Door Mesh & Experimental Standalone RPF Mode (`packs.rpf` + `global.json`):**
-  - Updated `extract_vehicles.py`, `meshFilter.ts`, and `Viewport3D.tsx` to render vehicle **door UV2 islands** in 2D templates and 3D previews.
-  - Expanded [standaloneSlot.ts](importer/standaloneSlot.ts) + Bridge `/api/vicerpf-standalone-check` (`Deploy Mode`: *Replace Stock Livery* vs *Standalone Slot*, patching `lights_and_vehicleinfo`, `story000` catalog, unlocks, and `idb_vehiclemod`, verified offline via `vicerpf 0.15.0 mod check` -> `0 errors`).
+- **Save-Safe 1-Click External RAM Swap (`VITASHA.asi` + Studio `Import ke VITASHA` · `0 GB` RPF):**
+  - Web Studio Bridge ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) writes exported PNG + `mod_manifest.json` directly into `<VODKA|larp>/VITASHA/<DecalName>/` for whichever stock livery hash you pick (`115/115` vehicles) — **without editing `.rpf` files or injecting custom RPF `part_id`s into savedata**.
+  - ViceHook C++17 plugin ([asi/](asi/README.md)) opens a floating Direct2D overlay via **`F6`** (keyboard) or **`LB + D-Pad Down`** / **`L1 + Down`** (Xbox & PlayStation controllers) — keeping **`F4`** (ViceMenu), **`F7`** (First Person), and **`F8`** (VODKA FPS) clean.
+  - Applies RAM texture replacement (`textureReplace`) across all vehicles without forced donor restrictions, with live PNG preview, **Refresh Car** clean copy respawn, **No RoofWing** removal (`elegy_roof_spoiler_histr_01`), anti-bleed `holdGamePad` (leaving **Right Stick** free to orbit the camera), adaptive Xbox/PlayStation prompts (`getPadKind`), and configurable `toggle_key` / `toggle_pad_combo` in `VITASHA/vitasha_config.json`.
+- **Full Door Mesh UV2 Coverage:** Updated `extract_vehicles.py`, `meshFilter.ts`, and `Viewport3D.tsx` to render vehicle **door UV2 islands** in 2D templates and 3D previews.
 - **`vicerpf mod live` Watcher + Vite Dev Proxy & Chrome PNA:** Local Importer Bridge includes `Access-Control-Allow-Private-Network: true`, `/bridge-proxy` dev routing in `vite.config.ts`, and **Start Live / Push Live / Stop Live** endpoints to hot-write PNG revisions while testing.
 - **Studio Forza-Grade Tools (Clip-to-Panel, 3D Click/Cameras, Text & Stripes, UV2 Badges):**
   - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Clips rendered pixels cleanly inside the active panel mask derived from `heatmap.png` both during preview and final bake.
@@ -47,7 +45,7 @@ Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA V
 - **Requires [`vicerpf`](https://github.com/0x000NULL/vicerpf) and [`ViceHook`](https://github.com/0x000NULL/vicehook):**
   - **`vicerpf` (`0.15.0+`)** extracts `.zft` → `.glb` + `UV2` templates (`npm run extract-vehicles`), encodes external `.ttpf` RAM textures in-game, and packs optional `.rpf`/`.zip` mods for `VODKA` / `larp`.
   - **`ViceHook` (`0.25.0+`, tested `0.34.0`)** runs [VITASHA.asi](asi/README.md) in-game for 0 GB External RAM livery swaps (`F6` or Xbox `LB+Down` / PS `L1+Down`).
-- **Loose & External RAM Replacement:** Non-anime `2048×2048` donor slots are pre-mapped for instant external swaps on `elegy` and `sultan`, while custom 16-hex diffuse/mask hashes work across mapped vehicles; `.rpf` standalone slot injection remains heavy (`25+ GB` rebuild) compared to the `0 GB` `VITASHA.asi` RAM workflow.
+- **External RAM Replace (`0 GB`, Savedata-Safe):** Replace stock livery slots directly in RAM (`VITASHA.asi`) without modifying `.rpf` archives or writing custom part IDs to your savedata — removing the mod leaves your savegame intact on vanilla stock liveries. *(Experimental RPF standalone slot injection is disabled in the UI/Bridge to protect savedata.)*
 
 ---
 

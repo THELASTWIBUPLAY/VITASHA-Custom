@@ -33,13 +33,12 @@ int main(int argc, char** argv) {
 
   std::cout << "Discovered valid decals: " << report.valid_entries.size() << "\n";
   for (const auto& entry : report.valid_entries) {
-    const auto donors = vitasha::GetNonAnimeDonorSlots(entry.vehicle_id);
     std::cout << "  - " << entry.folder_name
               << " | name=" << entry.display_name
               << " | vehicle=" << entry.vehicle_id
-              << " | part=" << (entry.part_id_hex.empty() ? (donors.empty() ? "-" : donors[0].part_hex) : entry.part_id_hex)
-              << " | hash=" << (entry.target_hash.empty() ? (donors.empty() ? "-" : donors[0].target_hash) : entry.target_hash)
-              << " | store=" << (entry.target_store.empty() ? (donors.empty() ? "-" : donors[0].target_store) : entry.target_store)
+              << " | part=" << (entry.part_id_hex.empty() ? "-" : entry.part_id_hex)
+              << " | hash=" << (entry.target_hash.empty() ? "-" : entry.target_hash)
+              << " | store=" << (entry.target_store.empty() ? "-" : entry.target_store)
               << " | png=" << entry.diffuse_png_path.string() << "\n";
   }
   return 0;

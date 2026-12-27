@@ -441,4 +441,136 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
     expect(catPatched.catalogUnlocksSpXml).toContain('<_0xD7010B19 n="2">');
     expect(catPatched.catalogUnlocksSpXml).toContain(`<Item new="1">0x8C000001</Item>`);
   });
+
+  it("supports 1-click 0 GB VITASHA/ RAM install, package listing, safe removal, and disables RPF standalone endpoint", async () => {
+    const vitashaRoot = path.join(tmpRoot, "vodka-vitasha");
+
+    const depResp = await fetch(`${baseUrl}/api/vicerpf-standalone-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(depResp.status).toBe(410);
+
+    const badFolderResp = await fetch(`${baseUrl}/api/vitasha-install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runner: "vodka",
+        vitashaRoot,
+        folderName: "../escape",
+        targetHash: "9020be3013f8e83b",
+        exportZipBase64: "AAAA",
+      }),
+    });
+    expect(badFolderResp.status).toBe(400);
+
+    const assetPng = encodeRgbaPng(64, 64, new Uint8Array(64 * 64 * 4).fill(210));
+    const previewPng = encodeRgbaPng(64, 64, new Uint8Array(64 * 64 * 4).fill(180));
+    const bakedDiff = encodeRgbaPng(512, 512, new Uint8Array(512 * 512 * 4).fill(230));
+    const bakedMask = encodeRgbaPng(512, 512, new Uint8Array(512 * 512 * 4).fill(255));
+    const assetSha = await sha256Bytes(assetPng);
+    const built = await buildPresetAndExportPackages({
+      projectId: "vitasha_import_test",
+      name: "Ibuki Slot Test",
+      author: "QA",
+      target: {
+        game_build: "1.0.2.1",
+        vehicle_id: "elegy",
+        livery_slot: "9020be3013f8e83b",
+        uv_template_version: "1.0.0",
+        texture_resolution: { width: 512, height: 512 },
+        color_space: "sRGB",
+      },
+      runnerCompatibility: ["vodka"],
+      recipe: {
+        schema_version: "1.0.0",
+        project_id: "vitasha_import_test",
+        canvas: { aspect_ratio: 1.0, bleed_margin: 0.015, background_color: "#00000000" },
+        layers: [
+          {
+            id: "layer_1",
+            type: "image",
+            name: "Decal",
+            asset_ref: "assets/decal.png",
+            uv_zone: "body_left",
+            transform: { x: 0.5, y: 0.5, scale_x: 0.3, scale_y: 0.3, rotation_deg: 0 },
+            blend: { mode: "normal", opacity: 1 },
+            mirror: { enabled: false, axis: "horizontal" },
+            locked: false,
+            visible: true,
+            asset_sha256: assetSha,
+          },
+        ],
+      },
+      assets: new Map([["assets/decal.png", assetPng]]),
+      previewPng,
+      bakedDiffusePng: bakedDiff,
+      bakedMaskPng: bakedMask,
+    });
+
+    const installResp = await fetch(`${baseUrl}/api/vitasha-install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runner: "vodka",
+        vitashaRoot,
+        folderName: "Ibuki Elegy Test",
+        targetHash: "9020be3013f8e83b",
+        maskHash: "b96522aa8a780e8f",
+        exportZipBase64: Buffer.from(built.exportPackageZip).toString("base64"),
+      }),
+    });
+    expect(installResp.status).toBe(200);
+    const installJson = (await installResp.json()) as {
+      ok: boolean;
+      folderName: string;
+      targetHash: string;
+      targetStore: string;
+      maskHash: string | null;
+      maskStore: string | null;
+    };
+    expect(installJson.ok).toBe(true);
+    expect(installJson.folderName).toBe("Ibuki_Elegy_Test");
+    expect(installJson.targetHash).toBe("9020be3013f8e83b");
+    expect(installJson.targetStore).toBe("data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf");
+    expect(installJson.maskHash).toBe("b96522aa8a780e8f");
+    expect(installJson.maskStore).toBe("data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf");
+
+    const writtenManifest = JSON.parse(
+      await fs.readFile(path.join(vitashaRoot, "Ibuki_Elegy_Test", "mod_manifest.json"), "utf8")
+    ) as { part_id?: string; offline_only: boolean; target_hash: string; target_store: string };
+    expect(writtenManifest.part_id).toBeUndefined();
+    expect(writtenManifest.offline_only).toBe(true);
+    expect(writtenManifest.target_store).toBe("data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf");
+
+    // Simulate a PowerShell-created UTF-8 BOM manifest and ensure /api/vitasha-packages still parses it
+    const mPath = path.join(vitashaRoot, "Ibuki_Elegy_Test", "mod_manifest.json");
+    const mRaw = await fs.readFile(mPath, "utf8");
+    await fs.writeFile(mPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(mRaw, "utf8")]));
+
+    const listResp = await fetch(
+      `${baseUrl}/api/vitasha-packages?runner=vodka&vitashaRoot=${encodeURIComponent(vitashaRoot)}`
+    );
+    expect(listResp.status).toBe(200);
+    const listJson = (await listResp.json()) as {
+      ok: boolean;
+      packages: Array<{ folderName: string; targetHash: string }>;
+    };
+    expect(listJson.packages).toHaveLength(1);
+    expect(listJson.packages[0]?.folderName).toBe("Ibuki_Elegy_Test");
+
+    const rmResp = await fetch(`${baseUrl}/api/vitasha-remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runner: "vodka", vitashaRoot, folderName: "Ibuki_Elegy_Test" }),
+    });
+    expect(rmResp.status).toBe(200);
+
+    const afterList = await fetch(
+      `${baseUrl}/api/vitasha-packages?runner=vodka&vitashaRoot=${encodeURIComponent(vitashaRoot)}`
+    );
+    const afterJson = (await afterList.json()) as { packages: unknown[] };
+    expect(afterJson.packages).toEqual([]);
+  });
 });

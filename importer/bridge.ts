@@ -9,7 +9,6 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { unzipSync } from "fflate";
 import { decodePngToRgba } from "../core/converter/dds.js";
-import { stageStandaloneSlotModFolder } from "./standaloneSlot.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -96,6 +95,32 @@ function resolveVicerpfModsRoot(runner: RunnerKind, rawModsRoot: unknown): strin
   return runner === "vodka"
     ? path.join(os.homedir(), "AppData", "Local", "VODKA", "mods")
     : path.join(os.homedir(), "AppData", "Local", "larp", "mods");
+}
+
+/** Resolves `<runner_root>/VITASHA` for 0 GB External RAM packages (or custom override for tests). */
+export function resolveVitashaRoot(runner: RunnerKind, rawVitashaRoot?: unknown): string {
+  const trimmed = typeof rawVitashaRoot === "string" ? rawVitashaRoot.trim() : "";
+  if (trimmed) return path.resolve(trimmed);
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  return path.join(localAppData, runner === "vodka" ? "VODKA" : "larp", "VITASHA");
+}
+
+function normalizeVitashaStorePath(rawStore: unknown, texHash: string): string {
+  const trimmed = typeof rawStore === "string" ? rawStore.trim().replace(/\\/g, "/") : "";
+  if (!trimmed) return `data/ttdb/vehicles/${storeForHash(texHash)}`;
+  if (trimmed.includes("/")) return trimmed;
+  return `data/ttdb/vehicles/${trimmed}`;
+}
+
+function sanitizeSafeFolderName(rawName: string, fallback: string): string {
+  const cleaned = (rawName || fallback)
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    throw new Error("Invalid package folder name.");
+  }
+  return cleaned.slice(0, 64);
 }
 
 async function pathExistsDir(dirPath: string): Promise<boolean> {
@@ -279,35 +304,31 @@ function resolveSafeZipEntry(rootDir: string, entryPath: string): string {
  * Creates a localhost-only (127.0.0.1) HTTP bridge allowing Studio UI to invoke
  * dry-run, --apply, backup listing, and 1-click revert without ever handling BYOK API keys.
  */
-interface PreparedVicerpfMod {
+interface ExtractedExportTextures {
   modName: string;
+  displayName: string;
   vehicleId: string;
-  deployMode: "replace" | "standalone";
   targetHash: string;
-  targetStore: string;
+  targetStoreShort: string;
+  targetStoreFull: string;
   maskHash: string | null;
-  maskStore: string | null;
-  labelHash32?: string;
-  checkOutput?: string;
-  tmpRoot: string;
-  modDir: string;
+  maskStoreShort: string | null;
+  maskStoreFull: string | null;
+  diffuseBytes: Buffer;
+  maskBytes?: Buffer;
 }
 
-async function stageVicerpfModFolder(
-  body: Record<string, unknown>,
-  vicerpfExe: string,
-  gameDir: string
-): Promise<PreparedVicerpfMod> {
+function extractExportTextures(body: Record<string, unknown>): ExtractedExportTextures {
   const exportZipBase64 =
     typeof body.exportZipBase64 === "string" ? body.exportZipBase64 : "";
   const rawHash = typeof body.targetHash === "string" ? body.targetHash.trim().toLowerCase() : "";
   const rawMaskHash = typeof body.maskHash === "string" ? body.maskHash.trim().toLowerCase() : "";
-  const rawModName = typeof body.modName === "string" ? body.modName.trim() : "";
-  const deployMode = body.deployMode === "standalone" ? "standalone" : "replace";
-  const displayName =
-    typeof body.displayName === "string" && body.displayName.trim()
-      ? body.displayName.trim().slice(0, 64)
-      : rawModName || "VITASHA Custom Livery";
+  const rawModName =
+    typeof body.folderName === "string" && body.folderName.trim()
+      ? body.folderName.trim()
+      : typeof body.modName === "string"
+        ? body.modName.trim()
+        : "";
 
   if (!exportZipBase64) {
     throw new Error("Missing 'exportZipBase64' payload.");
@@ -331,87 +352,104 @@ async function stageVicerpfModFolder(
     target?: { vehicle_id?: string; livery_slot?: string };
     files?: { diffuse?: string; mask?: string };
   };
-  const vehicleId = (manifest.target?.vehicle_id ?? "unknown").toLowerCase();
+  const vehicleId = (manifest.target?.vehicle_id ?? "custom").toLowerCase();
   const liverySlot = (manifest.target?.livery_slot ?? "").toLowerCase();
 
   const diffusePath = manifest.files?.diffuse ?? "textures/diffuse.png";
-  const diffuseBytes = entries[diffusePath];
-  if (!diffuseBytes) {
+  const diffuseRaw = entries[diffusePath];
+  if (!diffuseRaw) {
     throw new Error(`Missing diffuse PNG '${diffusePath}' in export ZIP.`);
   }
   const maskRel = manifest.files?.mask ?? manifest.files?.diffuse?.replace(/_diff\.png$/, "_mask.png") ?? "";
-  const maskBytes =
+  const maskRaw =
     (maskRel ? entries[maskRel] : undefined) ??
     Object.entries(entries).find(([k]) => k.endsWith("_mask.png"))?.[1];
-
-  const modName = (rawModName || `vitasha-${deployMode === "standalone" ? "slot-" : ""}${vehicleId}`).replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_"
-  );
-
-  if (deployMode === "standalone") {
-    const resolvedGameDir =
-      typeof body.gameDir === "string" && body.gameDir.trim() ? body.gameDir.trim() : gameDir;
-    const standalone = await stageStandaloneSlotModFolder({
-      gameDir: resolvedGameDir,
-      vicerpfExe,
-      vehicleId,
-      modName,
-      displayName: displayName || manifest.name || modName,
-      diffusePngBytes: diffuseBytes,
-      maskPngBytes: maskBytes ? buildGtaLiveryMaskPng(maskBytes) : undefined,
-      targetHash: rawHash || undefined,
-      maskHash: rawMaskHash || undefined,
-    });
-    return {
-      modName: standalone.modName,
-      vehicleId: standalone.vehicleId,
-      deployMode: "standalone",
-      targetHash: standalone.targetHash,
-      targetStore: standalone.targetStore,
-      maskHash: standalone.maskHash,
-      maskStore: standalone.maskStore,
-      labelHash32: standalone.labelHash32,
-      checkOutput: standalone.checkOutput,
-      tmpRoot: standalone.tmpRoot,
-      modDir: standalone.modDir,
-    };
-  }
 
   const targetHash =
     rawHash ||
     (/^[0-9a-f]{16}$/.test(liverySlot) ? liverySlot : DEFAULT_STOCK_LIVERY_HASH[vehicleId] ?? "");
   if (!targetHash) {
     throw new Error(
-      `No default stock livery hash mapped for '${vehicleId}'. Enter a 16-hex Target Hash or run npm run extract-vehicles -- --match-hashes.`
+      `No default stock livery hash mapped for '${vehicleId}'. Select a Stock Livery Hash Slot or enter a 16-hex Target Hash.`
     );
   }
-  const targetStore =
+  const targetStoreShort =
     typeof body.targetStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.targetStore.trim())
       ? body.targetStore.trim()
       : storeForHash(targetHash);
+  const targetStoreFull = normalizeVitashaStorePath(body.targetStore, targetHash);
 
   const compMask = COMPANION_MASK_TARGET[targetHash];
   const maskHash = rawMaskHash || compMask?.hash || null;
-  const maskStore = maskHash
+  const maskStoreShort = maskHash
     ? typeof body.maskStore === "string" && /^ttdb_[a-z0-9_]+\.ttpf$/i.test(body.maskStore.trim())
       ? body.maskStore.trim()
       : compMask?.hash === maskHash
         ? compMask.store
         : storeForHash(maskHash)
     : null;
+  const maskStoreFull = maskHash ? normalizeVitashaStorePath(body.maskStore ?? maskStoreShort, maskHash) : null;
+
+  const fallbackModName = `vitasha_${vehicleId}_${targetHash.slice(0, 6)}`;
+  const modName = sanitizeSafeFolderName(rawModName, fallbackModName);
+  const displayName =
+    typeof body.displayName === "string" && body.displayName.trim()
+      ? body.displayName.trim().slice(0, 64)
+      : manifest.name || modName;
+
+  return {
+    modName,
+    displayName,
+    vehicleId,
+    targetHash,
+    targetStoreShort,
+    targetStoreFull,
+    maskHash,
+    maskStoreShort,
+    maskStoreFull,
+    diffuseBytes: Buffer.from(diffuseRaw),
+    maskBytes: maskRaw ? Buffer.from(maskRaw) : undefined,
+  };
+}
+
+interface PreparedVicerpfMod {
+  modName: string;
+  vehicleId: string;
+  deployMode: "replace";
+  targetHash: string;
+  targetStore: string;
+  maskHash: string | null;
+  maskStore: string | null;
+  tmpRoot: string;
+  modDir: string;
+}
+
+async function stageVicerpfModFolder(
+  body: Record<string, unknown>,
+  vicerpfExe: string,
+  gameDir: string
+): Promise<PreparedVicerpfMod> {
+  if (body.deployMode === "standalone") {
+    throw new Error("Standalone RPF slot mode is disabled to protect savedata; use 0 GB VITASHA RAM import instead.");
+  }
+
+  const ext = extractExportTextures(body);
+  const modName = (typeof body.modName === "string" && body.modName.trim()
+    ? body.modName.trim()
+    : `vitasha-${ext.vehicleId}`
+  ).replace(/[^a-zA-Z0-9_-]/g, "_");
 
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "itasha-vicerpf-"));
   try {
     const modDir = path.join(tmpRoot, modName);
-    const texDst = path.join(modDir, "data", "ttdb", "vehicles", targetStore, `${targetHash}.png`);
+    const texDst = path.join(modDir, "data", "ttdb", "vehicles", ext.targetStoreShort, `${ext.targetHash}.png`);
     await fs.mkdir(path.dirname(texDst), { recursive: true });
-    await fs.writeFile(texDst, diffuseBytes);
+    await fs.writeFile(texDst, ext.diffuseBytes);
 
-    if (maskHash && maskStore) {
-      const maskDst = path.join(modDir, "data", "ttdb", "vehicles", maskStore, `${maskHash}.png`);
+    if (ext.maskHash && ext.maskStoreShort) {
+      const maskDst = path.join(modDir, "data", "ttdb", "vehicles", ext.maskStoreShort, `${ext.maskHash}.png`);
       await fs.mkdir(path.dirname(maskDst), { recursive: true });
-      const gtaMaskPng = buildGtaLiveryMaskPng(maskBytes);
+      const gtaMaskPng = buildGtaLiveryMaskPng(ext.maskBytes);
       await fs.writeFile(maskDst, gtaMaskPng);
     }
 
@@ -423,12 +461,12 @@ async function stageVicerpfModFolder(
 
     return {
       modName,
-      vehicleId,
+      vehicleId: ext.vehicleId,
       deployMode: "replace",
-      targetHash,
-      targetStore,
-      maskHash,
-      maskStore,
+      targetHash: ext.targetHash,
+      targetStore: ext.targetStoreShort,
+      maskHash: ext.maskHash,
+      maskStore: ext.maskStoreShort,
       tmpRoot,
       modDir,
     };
@@ -658,8 +696,6 @@ export function createImporterBridgeServer(): http.Server {
               targetStore: staged.targetStore,
               maskHash: staged.maskHash,
               maskStore: staged.maskStore,
-              ...(staged.labelHash32 ? { labelHash32: staged.labelHash32 } : {}),
-              ...(staged.checkOutput ? { checkOutput: staged.checkOutput } : {}),
               layer: runner,
               output: (stdout || stderr || "Installed").trim(),
             },
@@ -671,34 +707,147 @@ export function createImporterBridgeServer(): http.Server {
         return;
       }
 
-      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-standalone-check") {
-        const body = await readJsonBody(req);
-        const vicerpfExe = resolveVicerpfExe();
-        const staged = await stageVicerpfModFolder(
-          { ...body, deployMode: "standalone" },
-          vicerpfExe,
-          DEFAULT_GAME_DIR
-        );
-        try {
-          sendJson(
-            res,
-            200,
-            {
-              ok: true,
-              modName: staged.modName,
-              vehicleId: staged.vehicleId,
-              targetHash: staged.targetHash,
-              targetStore: staged.targetStore,
-              maskHash: staged.maskHash,
-              maskStore: staged.maskStore,
-              labelHash32: staged.labelHash32,
-              checkOutput: staged.checkOutput,
-            },
-            allowedOrigin
-          );
-        } finally {
-          await fs.rm(staged.tmpRoot, { recursive: true, force: true });
+      if (req.method === "GET" && reqUrl.pathname === "/api/vitasha-packages") {
+        const runnerParam = (reqUrl.searchParams.get("runner") ?? "vodka") as RunnerKind;
+        if (!SUPPORTED_RUNNERS.includes(runnerParam)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runnerParam)}'.` }, allowedOrigin);
+          return;
         }
+        const vitashaRoot = resolveVitashaRoot(runnerParam, reqUrl.searchParams.get("vitashaRoot"));
+        if (!(await pathExistsDir(vitashaRoot))) {
+          sendJson(res, 200, { ok: true, vitashaRoot, packages: [] }, allowedOrigin);
+          return;
+        }
+        const entries = await fs.readdir(vitashaRoot, { withFileTypes: true });
+        const packages: Array<Record<string, unknown>> = [];
+        for (const ent of entries) {
+          if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
+          const mPath = path.join(vitashaRoot, ent.name, "mod_manifest.json");
+          try {
+            const rawText = (await fs.readFile(mPath, "utf8")).replace(/^\uFEFF/, "");
+            const raw = JSON.parse(rawText) as {
+              display_name?: string;
+              name?: string;
+              vehicle_id?: string;
+              target_hash?: string;
+              target_store?: string;
+              mask_hash?: string;
+            };
+            packages.push({
+              folderName: ent.name,
+              displayName: raw.display_name || raw.name || ent.name,
+              vehicleId: raw.vehicle_id || "custom",
+              targetHash: raw.target_hash || "",
+              targetStore: raw.target_store || "",
+              maskHash: raw.mask_hash || null,
+            });
+          } catch {
+            // ignore folders without valid mod_manifest.json
+          }
+        }
+        packages.sort((a, b) => String(a.folderName).localeCompare(String(b.folderName)));
+        sendJson(res, 200, { ok: true, vitashaRoot, packages }, allowedOrigin);
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vitasha-install") {
+        const body = await readJsonBody(req);
+        const runner = (body.runner ?? "vodka") as RunnerKind;
+        if (!SUPPORTED_RUNNERS.includes(runner)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
+          return;
+        }
+        if (typeof body.folderName === "string" && (/[\\/]/.test(body.folderName) || body.folderName.includes(".."))) {
+          sendJson(res, 400, { error: "Unsafe package folderName rejected." }, allowedOrigin);
+          return;
+        }
+        const vitashaRoot = resolveVitashaRoot(runner, body.vitashaRoot);
+        const ext = extractExportTextures(body);
+        const pkgDir = path.join(vitashaRoot, ext.modName);
+        const diffDst = path.join(pkgDir, "textures", "livery_01_diff.png");
+        await fs.mkdir(path.dirname(diffDst), { recursive: true });
+        await fs.writeFile(diffDst, ext.diffuseBytes);
+
+        const filesObj: Record<string, string> = { diffuse: "textures/livery_01_diff.png" };
+        if (ext.maskHash && ext.maskStoreFull) {
+          const maskDst = path.join(pkgDir, "textures", "livery_01_mask.png");
+          await fs.writeFile(maskDst, buildGtaLiveryMaskPng(ext.maskBytes));
+          filesObj.mask = "textures/livery_01_mask.png";
+        }
+
+        const manifestOut = {
+          schema_version: "1.0.0",
+          mod_id: `vitasha-${ext.modName.toLowerCase()}`,
+          display_name: ext.displayName,
+          game_build: SUPPORTED_GAME_BUILD,
+          vehicle_id: ext.vehicleId,
+          livery_slot: ext.targetHash,
+          target_hash: ext.targetHash,
+          target_store: ext.targetStoreFull,
+          ...(ext.maskHash && ext.maskStoreFull
+            ? { mask_hash: ext.maskHash, mask_store: ext.maskStoreFull }
+            : {}),
+          offline_only: true,
+          files: filesObj,
+        };
+        await fs.writeFile(
+          path.join(pkgDir, "mod_manifest.json"),
+          JSON.stringify(manifestOut, null, 2) + "\n",
+          "utf8"
+        );
+
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            runner,
+            vitashaRoot,
+            folderName: ext.modName,
+            displayName: ext.displayName,
+            vehicleId: ext.vehicleId,
+            targetHash: ext.targetHash,
+            targetStore: ext.targetStoreFull,
+            maskHash: ext.maskHash,
+            maskStore: ext.maskStoreFull,
+            packageDir: pkgDir,
+          },
+          allowedOrigin
+        );
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vitasha-remove") {
+        const body = await readJsonBody(req);
+        const runner = (body.runner ?? "vodka") as RunnerKind;
+        const folderName = typeof body.folderName === "string" ? body.folderName.trim() : "";
+        if (!SUPPORTED_RUNNERS.includes(runner)) {
+          sendJson(res, 400, { error: `Invalid runner '${String(runner)}'.` }, allowedOrigin);
+          return;
+        }
+        if (!folderName || !/^[a-zA-Z0-9_-]+$/.test(folderName)) {
+          sendJson(res, 400, { error: "Invalid 'folderName'." }, allowedOrigin);
+          return;
+        }
+        const vitashaRoot = resolveVitashaRoot(runner, body.vitashaRoot);
+        const targetDir = path.resolve(vitashaRoot, folderName);
+        const resolvedRoot = path.resolve(vitashaRoot);
+        if (!targetDir.startsWith(resolvedRoot + path.sep)) {
+          sendJson(res, 400, { error: "Unsafe folder path rejected." }, allowedOrigin);
+          return;
+        }
+        await fs.rm(targetDir, { recursive: true, force: true });
+        sendJson(res, 200, { ok: true, runner, folderName }, allowedOrigin);
+        return;
+      }
+
+      if (req.method === "POST" && reqUrl.pathname === "/api/vicerpf-standalone-check") {
+        sendJson(
+          res,
+          410,
+          { error: "Standalone RPF slot mode disabled to protect savedata; use /api/vitasha-install instead." },
+          allowedOrigin
+        );
         return;
       }
 

@@ -10,17 +10,6 @@ namespace vitasha {
 constexpr const char* kSupportedGameBuild = "1.0.2.1";
 constexpr const char* kVitashaFolderName = "VITASHA";
 
-struct NonAnimeDonorSlot {
-  std::string vehicle_id;
-  uint32_t part_id = 0;
-  std::string part_hex;
-  std::string target_hash;
-  std::string target_store;
-  std::string mask_hash;
-  std::string mask_store;
-  std::string donor_name;
-};
-
 struct DecalPackageEntry {
   std::string folder_name;
   std::string display_name;
@@ -135,12 +124,12 @@ PadCombo ParsePadCombo(const std::string& combo_spec);
 std::string InferStorePathFromHash16(const std::string& hex16);
 
 /**
- * Returns verified non-anime 2048x2048 donor livery slots for supported vehicles (e.g. elegy, sultan).
+ * Normalizes a store filename or relative path into "data/ttdb/vehicles/<store>.ttpf".
  */
-std::vector<NonAnimeDonorSlot> GetNonAnimeDonorSlots(const std::string& vehicle_id);
+std::string NormalizeVehicleStorePath(const std::string& store, const std::string& hash16);
 
 /**
- * Returns known stock livery part IDs (customizable + bespoke slots) for clean removal before applying.
+ * Returns known stock livery part IDs (customizable + bespoke slots) for optional clean part switching.
  */
 std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id);
 

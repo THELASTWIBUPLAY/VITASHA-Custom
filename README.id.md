@@ -21,13 +21,11 @@
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
 ### Pembaruan di `v0.6.0`
-- **Menu Drawer In-Game `VITASHA.asi` (External RAM Swap `0 GB` RPF) + Support Controller:**
+- **External RAM Replace 1-Klik via `VITASHA.asi` (`0 GB` RPF, Aman Savedata) + Support Controller:**
+  - Studio Bridge UI ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) langsung mengekspor PNG + `mod_manifest.json` ke `<VODKA|larp>/VITASHA/<Nama>/` memakai hash slot bawaan mana pun (`115/115` kendaraan) — **tanpa mengubah file `.rpf` atau menyuntik `part_id` asing ke savedata**.
   - Plugin ViceHook C++17 ([asi/](asi/README.md)) dengan panel Direct2D khusus yang dibuka lewat **`F6`** (keyboard) atau **`LB + D-Pad Down`** / **`L1 + Down`** (controller **Xbox** & **PlayStation**) — menjaga **`F4`** (ViceMenu), **`F7`** (First Person), dan **`F8`** (FPS VODKA) tetap bersih.
-  - Cukup taruh folder stiker `<DecalName>/` (`mod_manifest.json` + `.png` `2048×2048`) di `<VODKA|larp>/VITASHA/` lalu apply langsung ke RAM via `textureReplace` + `addVehiclePart` memakai **donor slot non-anime maskless** (`elegy` `0x379DB02E`, `sultan` `0x3854D4F0` ↔ rotasi ping-pong `0x5FC83147`) tanpa rebuild RPF `25+ GB`.
-  - Dilengkapi preview PNG real-time, snapshot **Before/After** untuk **Revert** 1-klik ke livery original/bawaan, **Refresh Car** (respawn salinan mobil bebas cache tekstur), **No RoofWing** (hapus spoiler atap putih `elegy_roof_spoiler_histr_01`), proteksi `holdGamePad` anti-bentrok (dengan **Right Stick** tetap bebas untuk memutar kamera mobil), hint tombol otomatis Xbox/PS (`getPadKind`), serta kustomisasi `toggle_key` & `toggle_pad_combo` di `VITASHA/vitasha_config.json`.
-- **Perbaikan UV Pintu & Mode Experimental Standalone RPF (`packs.rpf` + `global.json`):**
-  - Pembaruan `extract_vehicles.py`, `meshFilter.ts`, dan `Viewport3D.tsx` agar mesh **pintu kendaraan** ikut ter-render pada template 2D `UV2` maupun preview 3D.
-  - Pengembangan [standaloneSlot.ts](importer/standaloneSlot.ts) + endpoint `/api/vicerpf-standalone-check` (**Deploy Mode** *Replace Stock Livery* vs *Standalone Slot*, patch `lights_and_vehicleinfo`, katalog item `story000`, unlocks, dan `idb_vehiclemod`, terverifikasi offline via `vicerpf 0.15.0 mod check` -> `0 errors`).
+  - Mendukung swap RAM (`textureReplace`) secara seragam tanpa pembatasan donor slot tertentu, preview PNG real-time, **Refresh Car** (respawn salinan mobil bersih bebas cache tekstur), **No RoofWing** (`elegy_roof_spoiler_histr_01`), proteksi `holdGamePad` anti-bentrok (dengan **Right Stick** tetap bebas memutar kamera), hint tombol otomatis Xbox/PS (`getPadKind`), serta kustomisasi `toggle_key` & `toggle_pad_combo` di `VITASHA/vitasha_config.json`.
+- **Perbaikan UV2 Pintu Kendaraan:** Pembaruan `extract_vehicles.py`, `meshFilter.ts`, dan `Viewport3D.tsx` agar mesh **pintu kendaraan** ikut ter-render pada template 2D `UV2` maupun preview 3D.
 - **`vicerpf mod live` Watcher + Proxy Dev Vite & PNA Chromium:** Local Importer Bridge menambahkan `Access-Control-Allow-Private-Network: true`, routing `/bridge-proxy` di `vite.config.ts`, serta tombol **Start Live / Push Live / Stop Live** untuk dorong update PNG secara langsung.
 - **Fitur Studio Baru (Clip-to-Panel, Klik Panel 3D & Kamera, Text Tool, Badge UV2):**
   - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Memotong stiker agar rapi mengikuti bentuk siluet panel dari `heatmap.png` di kanvas maupun saat bake akhir.
@@ -49,7 +47,7 @@ Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA V
 - **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf) dan [`ViceHook`](https://github.com/0x000NULL/vicehook):**
   - **`vicerpf` (`0.15.0+`)** dipakai untuk mengekstrak `.zft` → `.glb` + template `UV2` (`npm run extract-vehicles`), encode `.ttpf` RAM swap di dalam game, serta mengemas mod `.rpf`/`.zip` opsional untuk `VODKA` / `larp`.
   - **`ViceHook` (`0.25.0+`, teruji `0.34.0`)** menjalankan plugin in-game [VITASHA.asi](asi/README.md) untuk pemasangan livery 0 GB via RAM (`F6` atau controller `LB+Down` / `L1+Down`).
-- **Replace Eksternal vs RPF Standalone:** Slot donor **non-anime** `2048×2048` sudah dipetakan untuk pasang instan di RAM pada `elegy` dan `sultan` (serta hash 16-hex kustom untuk mobil lain); injeksi slot RPF standalone membutuhkan rebuild virtual mod yang lebih berat (`25+ GB`) dibanding alur External RAM `VITASHA.asi` (`0 GB`).
+- **External RAM Replace (`0 GB`, Aman untuk Savedata):** Mengganti tekstur slot livery bawaan langsung di RAM via `VITASHA.asi` tanpa menyentuh file `.rpf` maupun menulis ID part asing ke savedata — ketika mod dilepas, save game tetap utuh dengan livery standar. *(Mode injeksi RPF standalone dinonaktifkan di UI/Bridge demi keamanan savedata.)*
 
 ---
 

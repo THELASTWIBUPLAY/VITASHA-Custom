@@ -11,6 +11,15 @@ interface InstalledVicerpfMod {
   build?: string;
 }
 
+interface InstalledVitashaPackage {
+  folderName: string;
+  displayName: string;
+  vehicleId: string;
+  targetHash: string;
+  targetStore?: string;
+  maskHash?: string | null;
+}
+
 export interface StockHashCandidate {
   id: string;
   label: string;
@@ -85,10 +94,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [maskStore, setMaskStore] = useState("");
   const [customModName, setCustomModName] = useState("");
   const [installedMods, setInstalledMods] = useState<InstalledVicerpfMod[]>([]);
+  const [vitashaPackages, setVitashaPackages] = useState<InstalledVitashaPackage[]>([]);
   const [modConflictCount, setModConflictCount] = useState(0);
   const [bridgeVicerpfLabel, setBridgeVicerpfLabel] = useState<string>("");
-  const [deployMode, setDeployMode] = useState<"replace" | "standalone">("replace");
-  const [standaloneLabel, setStandaloneLabel] = useState("");
   const [liveActive, setLiveActive] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
@@ -143,6 +151,28 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     [bridgeUrl, runner, fetchBridgeJson]
   );
 
+  const refreshVitashaPackages = useCallback(
+    async (baseUrl = bridgeUrl, targetRunner = runner) => {
+      try {
+        const res = await fetchBridgeJson(
+          `/api/vitasha-packages?runner=${encodeURIComponent(targetRunner)}`,
+          undefined,
+          baseUrl
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { packages?: InstalledVitashaPackage[] };
+        if (Array.isArray(data.packages)) {
+          setVitashaPackages(
+            data.packages.filter((p) => typeof p?.folderName === "string" && p.folderName.length > 0)
+          );
+        }
+      } catch {
+        // Ignore if offline
+      }
+    },
+    [bridgeUrl, runner, fetchBridgeJson]
+  );
+
   useEffect(() => {
     setSelectedCandidateId("");
     setTargetHash("");
@@ -178,7 +208,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       } catch {
         // ignore live status check failure
       }
-      await refreshInstalledMods();
+      await Promise.all([refreshInstalledMods(), refreshVitashaPackages()]);
     } catch {
       setConnected(false);
       setBridgeVicerpfLabel("");
@@ -278,13 +308,86 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     }
   };
 
+  const runVitashaImport = async () => {
+    setBusy(true);
+    setStatusText(`Importing into ${runner.toUpperCase()}/VITASHA/ (0 GB · Save-Safe)...`);
+    try {
+      const zipBytes = await onBuildExportZip();
+      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const resp = await fetchBridgeJson("/api/vitasha-install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          runner,
+          targetHash: effectiveTargetHash,
+          targetStore: effectiveTargetStore || undefined,
+          maskHash: effectiveMaskHash || undefined,
+          maskStore: effectiveMaskStore || undefined,
+          folderName: customModName.trim() || undefined,
+          displayName: customModName.trim() || undefined,
+          exportZipBase64,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        folderName?: string;
+        targetHash?: string;
+        maskHash?: string | null;
+        error?: string;
+      };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setStatusOk(true);
+      setStatusText(
+        `Imported '${result.folderName}' -> VITASHA/ (${result.targetHash}${
+          result.maskHash ? ` + mask ${result.maskHash}` : ""
+        }). Press F6 / LB+Down (F5 to Rescan) in-game!`
+      );
+      await refreshVitashaPackages();
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? `${err.message} (run: npm run bridge)` : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runVitashaRemove = async (folderName: string) => {
+    setBusy(true);
+    setStatusText(`Removing '${folderName}' from ${runner.toUpperCase()}/VITASHA/...`);
+    try {
+      const resp = await fetchBridgeJson("/api/vitasha-remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runner, folderName }),
+      });
+      const result = (await resp.json()) as { ok?: boolean; error?: string };
+      setConnected(true);
+      if (!resp.ok || result.error) {
+        setStatusOk(false);
+        setStatusText(result.error ?? `HTTP ${resp.status}`);
+        return;
+      }
+      setStatusOk(true);
+      setStatusText(`Removed '${folderName}' from VITASHA/.`);
+      await refreshVitashaPackages();
+    } catch (err) {
+      setConnected(false);
+      setStatusOk(false);
+      setStatusText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runVicerpfInstall = async () => {
     setBusy(true);
-    setStatusText(
-      deployMode === "standalone"
-        ? `Packing standalone slot & XML patch via vicerpf (--layer ${runner})...`
-        : `Packing & installing via vicerpf (--layer ${runner})...`
-    );
+    setStatusText(`Packing & installing .ttpf via vicerpf (--layer ${runner})...`);
     try {
       const zipBytes = await onBuildExportZip();
       const exportZipBase64 = uint8ToBase64(zipBytes);
@@ -293,11 +396,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           runner,
-          deployMode,
-          displayName: standaloneLabel.trim() || undefined,
-          targetHash: deployMode === "standalone" ? targetHash.trim().toLowerCase() || undefined : effectiveTargetHash,
+          targetHash: effectiveTargetHash,
           targetStore: effectiveTargetStore || undefined,
-          maskHash: deployMode === "standalone" ? maskHash.trim().toLowerCase() || undefined : effectiveMaskHash,
+          maskHash: effectiveMaskHash || undefined,
           maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
@@ -306,11 +407,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       const result = (await resp.json()) as {
         ok?: boolean;
         modName?: string;
-        deployMode?: string;
         targetHash?: string;
         targetStore?: string;
         maskHash?: string;
-        labelHash32?: string;
         layer?: string;
         error?: string;
       };
@@ -322,7 +421,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       }
       setStatusOk(true);
       setStatusText(
-        `${result.deployMode === "standalone" ? "Standalone Slot Installed" : "Installed"} '${result.modName}' (${result.targetHash} -> ${result.targetStore}${
+        `Installed '${result.modName}' (${result.targetHash} -> ${result.targetStore}${
           result.maskHash ? ` + mask ${result.maskHash}` : ""
         }) to ${result.layer} mods!`
       );
@@ -331,49 +430,6 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       setConnected(false);
       setStatusOk(false);
       setStatusText(err instanceof Error ? `${err.message} (run: npm run bridge)` : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const runVicerpfStandaloneCheck = async () => {
-    setBusy(true);
-    setStatusText("Checking standalone slot XML + loose .ttpf with vicerpf mod check...");
-    try {
-      const zipBytes = await onBuildExportZip();
-      const exportZipBase64 = uint8ToBase64(zipBytes);
-      const resp = await fetchBridgeJson("/api/vicerpf-standalone-check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          displayName: standaloneLabel.trim() || undefined,
-          targetHash: targetHash.trim().toLowerCase() || undefined,
-          maskHash: maskHash.trim().toLowerCase() || undefined,
-          modName: customModName.trim() || undefined,
-          exportZipBase64,
-        }),
-      });
-      const result = (await resp.json()) as {
-        ok?: boolean;
-        targetHash?: string;
-        labelHash32?: string;
-        checkOutput?: string;
-        error?: string;
-      };
-      setConnected(true);
-      if (!resp.ok || result.error) {
-        setStatusOk(false);
-        setStatusText(result.error ?? `HTTP ${resp.status}`);
-        return;
-      }
-      setStatusOk(true);
-      setStatusText(
-        `Standalone mod check OK (${result.targetHash}, label ${result.labelHash32}): ${result.checkOutput ?? "0 errors"}`
-      );
-    } catch (err) {
-      setConnected(false);
-      setStatusOk(false);
-      setStatusText(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -480,11 +536,9 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          deployMode,
-          displayName: standaloneLabel.trim() || undefined,
-          targetHash: deployMode === "standalone" ? targetHash.trim().toLowerCase() || undefined : effectiveTargetHash,
+          targetHash: effectiveTargetHash,
           targetStore: effectiveTargetStore || undefined,
-          maskHash: deployMode === "standalone" ? maskHash.trim().toLowerCase() || undefined : effectiveMaskHash,
+          maskHash: effectiveMaskHash || undefined,
           maskStore: effectiveMaskStore || undefined,
           modName: customModName.trim() || undefined,
           exportZipBase64,
@@ -572,6 +626,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
                 setModsRoot(`./mock_mods/${r}`);
               }
               void refreshInstalledMods(bridgeUrl, r);
+              void refreshVitashaPackages(bridgeUrl, r);
             }}
           >
             <option value="vodka">VODKA</option>
@@ -648,30 +703,13 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
 
       <hr className="divider" />
 
-      <label className="field-label">
-        Deploy Mode
-        <select
-          value={deployMode}
-          onChange={(e) => setDeployMode(e.target.value as "replace" | "standalone")}
-        >
-          <option value="replace">Replace Stock Livery (Fast .ttpf)</option>
-          <option value="standalone">Standalone Slot (Experimental · packs.rpf)</option>
-        </select>
-      </label>
+      <div className="panel-title-row">
+        <span className="panel-title" style={{ fontSize: "12px" }}>
+          <ShieldCheck size={13} /> Replace Stock Livery (0 GB · Save-Safe)
+        </span>
+      </div>
 
-      {deployMode === "standalone" && (
-        <label className="field-label">
-          In-Game Livery Display Name (global.json)
-          <input
-            type="text"
-            placeholder="e.g. Ibuki Itasha"
-            value={standaloneLabel}
-            onChange={(e) => setStandaloneLabel(e.target.value)}
-          />
-        </label>
-      )}
-
-      {deployMode === "replace" && hashCandidates.length > 0 && (
+      {hashCandidates.length > 0 && (
         <label className="field-label">
           Stock Livery Hash Slot ({hashCandidates.length} matched)
           <select
@@ -729,10 +767,10 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       </div>
 
       <label className="field-label">
-        vicerpf Mod Package Name (optional)
+        Livery Package Name (optional)
         <input
           type="text"
-          placeholder={`vitasha-${(activeVehicleId || "custom").toLowerCase()}`}
+          placeholder={`vitasha_${(activeVehicleId || "custom").toLowerCase()}`}
           value={customModName}
           onChange={(e) => setCustomModName(e.target.value)}
         />
@@ -743,12 +781,10 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           type="button"
           className="btn-primary small"
           disabled={busy}
-          onClick={runVicerpfInstall}
+          onClick={runVitashaImport}
+          title="Stage directly to VODKA/VITASHA/ for 0 GB in-game RAM swap (zero RPF edits, safe for savedata)"
         >
-          <HardDriveDownload size={12} />{" "}
-          {deployMode === "standalone"
-            ? `Install Slot to ${runner.toUpperCase()}`
-            : `Install to ${runner.toUpperCase()}`}
+          <ShieldCheck size={12} /> Import ke VITASHA (0 GB)
         </button>
         <button
           type="button"
@@ -756,18 +792,17 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           disabled={busy}
           onClick={runVicerpfExportZip}
         >
-          <Download size={12} /> Export Mod .zip
+          <Download size={12} /> Export .zip
         </button>
-        {deployMode === "standalone" && (
-          <button
-            type="button"
-            className="btn-secondary small"
-            disabled={busy}
-            onClick={runVicerpfStandaloneCheck}
-          >
-            <ShieldCheck size={12} /> Check XML Slot
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn-secondary small"
+          disabled={busy}
+          onClick={runVicerpfInstall}
+          title="Optional: pack and install via vicerpf (.ttpf mod)"
+        >
+          <HardDriveDownload size={12} /> Install via vicerpf
+        </button>
         <button
           type="button"
           className={liveActive ? "btn-danger-ghost small" : "btn-secondary small"}
@@ -789,6 +824,51 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           </button>
         )}
       </div>
+
+      {vitashaPackages.length > 0 && (
+        <div className="mask-box" style={{ marginTop: "6px" }}>
+          <div className="panel-title-row">
+            <span className="muted-note">
+              VITASHA RAM Packages ({vitashaPackages.length}) · Safe for Savedata
+            </span>
+            <button
+              type="button"
+              className="btn-secondary small"
+              disabled={busy}
+              onClick={() => void refreshVitashaPackages()}
+            >
+              <RefreshCw size={11} />
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {vitashaPackages.map((p) => (
+              <div
+                key={p.folderName}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "6px",
+                  fontSize: "11px",
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <code>{p.folderName}</code> ({p.vehicleId} · {p.targetHash.slice(0, 8)})
+                </span>
+                <button
+                  type="button"
+                  className="btn-danger-ghost small"
+                  disabled={busy}
+                  title={`Remove ${p.folderName}`}
+                  onClick={() => void runVitashaRemove(p.folderName)}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {installedMods.length > 0 && (
         <div className="mask-box" style={{ marginTop: "6px" }}>
