@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.6.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.6.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.7.0` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,18 +20,20 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.6.0`
+### Pembaruan di `v0.7.0`
+- **Transparansi Alpha Otomatis untuk Slot Maskless (`baker.ts` + `App.tsx` + `bridge.ts`):** Saat mengimpor stiker ke slot **Maskless RGBA** (`Companion Mask Hash` kosong), Studio kini otomatis mengekspor alpha transparan asli (`alpha = 0` di luar stiker) alih-alih mengisi background cat gelap solid, sehingga cat asli mobil di game tetap utuh.
+- **Nama Livery Asli Bengkel & Pengecekan Resolusi (`extract_vehicles.py --enrich-labels` + Studio UI):** Menghubungkan rantai `vehicleinfo` → `catalog_sp` (`_0x00000106`) → tabel bahasa `american_final.rpf` sehingga dropdown menampilkan nama Vice Auto Customs (*CSI Anime Special Edition*, *Spymaid X Edition*, *Twin Stripe*, *Grease Nation Racer*, dll.), tipe slot `[Masked]` vs `[RGBA Maskless]`, serta dimensi `2048×2048` + peringatan/validasi otomatis jika ukuran Bake Studio berbeda dari ukuran slot target.
+- **Auto-Connect Bridge saat Studio Dibuka:** `ImporterBridgePanel` otomatis mengecek koneksi `127.0.0.1:47832` & memuat daftar `VITASHA RAM Packages` saat halaman dibuka tanpa perlu klik `Ping` manual.
+- **Peningkatan `VITASHA.asi v0.7.0` (Filter Mobil, Pin Startup, Auto-Sync):**
+  - **Filter Mobil Aktif (`Left/Right`, `Tab`, `D-Pad Left/Right`, atau klik `[Filter]`):** Mengurutkan livery yang cocok dengan mobil yang sedang dinaiki ke paling atas, plus mode *Current Car Only* vs *All Cars*.
+  - **Pin Auto-Load saat Start Game (`P` atau `RT / R2`):** Menyimpan stiker favorit ke `VITASHA/vitasha_config.json` (`pinned_package`) supaya langsung aktif otomatis saat game dibuka.
+  - **Auto-Detect Folder Studio:** Memantau perubahan timestamp `VITASHA/` setiap ~1,5 detik agar paket baru/update dari Web Studio otomatis masuk ke drawer dan langsung disinkronkan ulang ke slot RAM yang sedang aktif.
+
+### Fitur Utama `v0.6.0`
 - **External RAM Replace 1-Klik via `VITASHA.asi` (`0 GB` RPF, Aman Savedata) + Support Controller:**
   - Studio Bridge UI ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) langsung mengekspor PNG + `mod_manifest.json` ke `<VODKA|larp>/VITASHA/<Nama>/` memakai hash slot bawaan mana pun (`115/115` kendaraan) — **tanpa mengubah file `.rpf` atau menyuntik `part_id` asing ke savedata**.
-  - Plugin ViceHook C++17 ([asi/](asi/README.md)) dengan panel Direct2D khusus yang dibuka lewat **`F6`** (keyboard) atau **`LB + D-Pad Down`** / **`L1 + Down`** (controller **Xbox** & **PlayStation**) — menjaga **`F4`** (ViceMenu), **`F7`** (First Person), dan **`F8`** (FPS VODKA) tetap bersih.
-  - Mendukung swap RAM (`textureReplace`) secara seragam tanpa pembatasan donor slot tertentu, preview PNG real-time, **Refresh Car** (respawn salinan mobil bersih bebas cache tekstur), **No RoofWing** (`elegy_roof_spoiler_histr_01`), proteksi `holdGamePad` anti-bentrok (dengan **Right Stick** tetap bebas memutar kamera), hint tombol otomatis Xbox/PS (`getPadKind`), serta kustomisasi `toggle_key` & `toggle_pad_combo` di `VITASHA/vitasha_config.json`.
-- **Perbaikan UV2 Pintu Kendaraan:** Pembaruan `extract_vehicles.py`, `meshFilter.ts`, dan `Viewport3D.tsx` agar mesh **pintu kendaraan** ikut ter-render pada template 2D `UV2` maupun preview 3D.
-- **`vicerpf mod live` Watcher + Proxy Dev Vite & PNA Chromium:** Local Importer Bridge menambahkan `Access-Control-Allow-Private-Network: true`, routing `/bridge-proxy` di `vite.config.ts`, serta tombol **Start Live / Push Live / Stop Live** untuk dorong update PNG secara langsung.
-- **Fitur Studio Baru (Clip-to-Panel, Klik Panel 3D & Kamera, Text Tool, Badge UV2):**
-  - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Memotong stiker agar rapi mengikuti bentuk siluet panel dari `heatmap.png` di kanvas maupun saat bake akhir.
-  - **Klik Panel di Viewport 3D & Quick Camera:** Klik langsung bagian bodi mobil 3D + tombol **Iso / Top / Left / Right / Front / Rear**.
-  - **Text Decal & Dual Racing Stripes Bawaan:** Membuat stiker teks ber-outline dan strip balap langsung di Studio tanpa app eksternal.
-  - **Badge `Mapped UV2 Panels` & Info Slot Diperkaya:** Menampilkan panel UV2 apa saja yang aktif per kendaraan (`115/115`) beserta metadata urutan `Slot #` / jenis shader.
+  - Plugin ViceHook C++17 ([asi/](asi/README.md)) dibuka lewat **`F6`** (keyboard) atau **`LB + D-Pad Down`** / **`L1 + Down`** (controller **Xbox** & **PlayStation**) — menjaga **`F4`**, **`F7`**, dan **`F8`** tetap bersih.
+  - Perbaikan UV2 pintu kendaraan (`extract_vehicles.py`, `meshFilter.ts`, `Viewport3D.tsx`), `vicerpf mod live`, `clip_to_zone`, klik panel 3D, serta text & racing stripes bawaan.
 
 ### Fitur Utama `v0.5.0`
 - **Pemetaan Hash `115 / 115` Kendaraan (100%):** `extract_vehicles.py` membaca `vehicle_metadata.rpf`, `texture-labels.tsv`, serta siluet IoU dengan `TEXCOORD_2` asli, perbaikan `iota`, bounding `uv_zones.json` per-panel, serta dukungan **`vicerpf 0.15.0`** & **`ViceHook 0.34.0`**.

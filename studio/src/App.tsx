@@ -938,7 +938,9 @@ export const App: React.FC = () => {
     }
   };
 
-  const buildPackagesFromCurrentState = async () => {
+  const buildPackagesFromCurrentState = async (
+    options: { forceTransparentAlpha?: boolean } = {}
+  ) => {
     if (runners.length === 0) {
       throw new Error("Select at least one runner (VODKA or larp) before exporting.");
     }
@@ -962,26 +964,28 @@ export const App: React.FC = () => {
     let bakedDiffusePng: Uint8Array;
     let bakedMaskPng: Uint8Array | undefined;
 
-    if (includeMaskExport) {
-      const overlayCanvas = document.createElement("canvas");
-      renderRecipeTo2dCanvas(
-        overlayCanvas,
-        { ...recipe, project_id: projectId },
-        imagesByRef,
-        { width: resolutionSize, height: resolutionSize },
-        {
-          zones: customZones,
-          panelClipMasks,
-          showUvOverlay: false,
-          showBleedMargin: false,
-          showUvHeatmap: false,
-          selectedLayerId: null,
-          skipBackground: true,
-        }
-      );
-      const octx = overlayCanvas.getContext("2d");
-      if (!octx) throw new Error("2D bake canvas unavailable");
-      const imgData = octx.getImageData(0, 0, resolutionSize, resolutionSize);
+    const useCompanionMask = includeMaskExport && !options.forceTransparentAlpha;
+    const overlayCanvas = document.createElement("canvas");
+    renderRecipeTo2dCanvas(
+      overlayCanvas,
+      { ...recipe, project_id: projectId },
+      imagesByRef,
+      { width: resolutionSize, height: resolutionSize },
+      {
+        zones: customZones,
+        panelClipMasks,
+        showUvOverlay: false,
+        showBleedMargin: false,
+        showUvHeatmap: false,
+        selectedLayerId: null,
+        skipBackground: true,
+      }
+    );
+    const octx = overlayCanvas.getContext("2d");
+    if (!octx) throw new Error("2D bake canvas unavailable");
+    const imgData = octx.getImageData(0, 0, resolutionSize, resolutionSize);
+
+    if (useCompanionMask) {
       const { diffuseRgba, maskRgba } = finalizeCutoutMaskAndDiffuse(
         imgData.data,
         resolutionSize,
@@ -991,6 +995,7 @@ export const App: React.FC = () => {
           edgeBleedPx,
           paintBgHex: recipe.canvas.background_color,
           fillTransparentPaint: true,
+          preserveAlpha: false,
         }
       );
       imgData.data.set(diffuseRgba);
@@ -1001,21 +1006,21 @@ export const App: React.FC = () => {
       octx.putImageData(imgData, 0, 0);
       bakedMaskPng = await canvasToPngBytes(overlayCanvas);
     } else {
-      const bakeCanvas = document.createElement("canvas");
-      renderRecipeTo2dCanvas(
-        bakeCanvas,
-        { ...recipe, project_id: projectId },
-        imagesByRef,
-        { width: resolutionSize, height: resolutionSize },
+      // Maskless RGBA target slot: preserve real transparent alpha outside decal pixels so vehicle paint stays visible
+      const { diffuseRgba } = finalizeCutoutMaskAndDiffuse(
+        imgData.data,
+        resolutionSize,
+        resolutionSize,
         {
-          showUvOverlay: false,
-          showBleedMargin: false,
-          selectedLayerId: null,
-          zones: customZones,
-          panelClipMasks,
+          maskCutoff,
+          edgeBleedPx,
+          fillTransparentPaint: false,
+          preserveAlpha: true,
         }
       );
-      bakedDiffusePng = await canvasToPngBytes(bakeCanvas);
+      imgData.data.set(diffuseRgba);
+      octx.putImageData(imgData, 0, 0);
+      bakedDiffusePng = await canvasToPngBytes(overlayCanvas);
     }
 
     const usedAssets = new Map<string, Uint8Array>();
@@ -1293,9 +1298,21 @@ export const App: React.FC = () => {
       setSelectedLayerId(layerId);
       const activePreset = localVehicles.find((v) => v.id === activeLocalVehicleId);
       setActiveTargetHash(livery.targetHash ?? activePreset?.defaultTargetHash ?? "");
-      setActiveTargetStore(livery.targetStore ?? activePreset?.defaultTargetStore ?? "");
-      setActiveMaskHash(livery.maskHash ?? activePreset?.defaultMaskHash ?? "");
-      setActiveMaskStore(livery.maskStore ?? activePreset?.defaultMaskStore ?? "");
+      setActiveTargetStore(
+        livery.targetHash
+          ? (livery.targetStore ?? "")
+          : (activePreset?.defaultTargetStore ?? "")
+      );
+      setActiveMaskHash(
+        livery.targetHash
+          ? (livery.maskHash ?? "")
+          : (activePreset?.defaultMaskHash ?? "")
+      );
+      setActiveMaskStore(
+        livery.targetHash
+          ? (livery.maskStore ?? "")
+          : (activePreset?.defaultMaskStore ?? "")
+      );
       setExportStatus(`Loaded livery: ${livery.label}`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
@@ -2805,7 +2822,8 @@ export const App: React.FC = () => {
 
           <ImporterBridgePanel
             supportedRunners={runners}
-            onBuildExportZip={async () => (await buildPackagesFromCurrentState()).exportPackageZip}
+            onBuildExportZip={async (opts) => (await buildPackagesFromCurrentState(opts)).exportPackageZip}
+            bakeResolutionSize={resolutionSize}
             activeVehicleId={vehicleId}
             defaultTargetHash={activeTargetHash || undefined}
             defaultTargetStore={activeTargetStore || undefined}

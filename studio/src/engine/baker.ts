@@ -262,6 +262,7 @@ export function finalizeCutoutMaskAndDiffuse(
     edgeBleedPx?: number;
     paintBgHex?: string;
     fillTransparentPaint?: boolean;
+    preserveAlpha?: boolean;
   } = {}
 ): {
   diffuseRgba: Uint8ClampedArray;
@@ -271,7 +272,8 @@ export function finalizeCutoutMaskAndDiffuse(
 } {
   const cutoff = Math.min(254, Math.max(0, Math.round(options.maskCutoff ?? 12)));
   const edgeBleedPx = options.edgeBleedPx ?? 3;
-  const fillTransparentPaint = options.fillTransparentPaint ?? true;
+  const preserveAlpha = options.preserveAlpha ?? false;
+  const fillTransparentPaint = preserveAlpha ? false : (options.fillTransparentPaint ?? true);
   const [bgR, bgG, bgB] = parseHexColorRgba(options.paintBgHex ?? "#161925ff");
 
   const totalPixels = width * height;
@@ -311,9 +313,15 @@ export function finalizeCutoutMaskAndDiffuse(
         diffuseRgba[off] = bgR;
         diffuseRgba[off + 1] = bgG;
         diffuseRgba[off + 2] = bgB;
+      } else if (!dilatedAlready && preserveAlpha) {
+        diffuseRgba[off] = 0;
+        diffuseRgba[off + 1] = 0;
+        diffuseRgba[off + 2] = 0;
       }
     }
-    diffuseRgba[off + 3] = 255;
+    if (!preserveAlpha) {
+      diffuseRgba[off + 3] = 255;
+    }
   }
 
   return { diffuseRgba, maskRgba, decalPixelCount, totalPixels };

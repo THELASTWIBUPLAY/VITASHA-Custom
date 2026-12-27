@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { unzipSync } from "fflate";
 import { decodePngToRgba } from "../core/converter/dds.js";
+import { parsePngHeader } from "../core/schema/png.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -763,6 +764,20 @@ export function createImporterBridgeServer(): http.Server {
         }
         const vitashaRoot = resolveVitashaRoot(runner, body.vitashaRoot);
         const ext = extractExportTextures(body);
+        const pngHdr = parsePngHeader(ext.diffuseBytes);
+        const expW = typeof body.expectedWidth === "number" ? body.expectedWidth : 0;
+        const expH = typeof body.expectedHeight === "number" ? body.expectedHeight : 0;
+        if (expW > 0 && expH > 0 && (pngHdr.width !== expW || pngHdr.height !== expH)) {
+          sendJson(
+            res,
+            400,
+            {
+              error: `Baked PNG (${pngHdr.width}x${pngHdr.height}) does not match target slot (${expW}x${expH}).`,
+            },
+            allowedOrigin
+          );
+          return;
+        }
         const pkgDir = path.join(vitashaRoot, ext.modName);
         const diffDst = path.join(pkgDir, "textures", "livery_01_diff.png");
         await fs.mkdir(path.dirname(diffDst), { recursive: true });

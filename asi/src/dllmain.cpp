@@ -304,6 +304,9 @@ bool g_drawer_open = false;
 int g_input_owner_id = 0;
 int g_selected_idx = 0;
 int g_scroll_offset = 0;
+bool g_filter_current_car = false;
+uint64_t g_last_dir_sig = 0;
+ULONGLONG g_last_dir_check_ms = 0;
 std::vector<int> g_thumb_textures;
 std::string g_status_banner = "Select a livery and press Enter (Apply Live) or R (Respawn Copy).";
 bool g_status_error = false;
@@ -484,8 +487,84 @@ void RescanPackages() {
     g_selected_idx = std::clamp(g_selected_idx, 0, static_cast<int>(g_report.valid_entries.size()) - 1);
     EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
   }
+  g_last_dir_sig = vitasha::ComputeVitashaDirectorySignature(g_report.vitasha_root);
   SetDrawerStatus("Scanned " + std::to_string(g_report.valid_entries.size()) + " external packages in VITASHA/", false);
   LogLine("Rescanned VITASHA/: " + std::to_string(g_report.valid_entries.size()) + " packages.");
+}
+
+std::string GetCurrentVehicleId() {
+  const VhEntity car = GetCurrentPlayerVehicle();
+  if (!car.valid()) return {};
+  return vitasha::IdentifyVehicleIdByModelKey(GetEntityModelKey64(car));
+}
+
+std::vector<int> GetVisiblePackageIndices(const std::string& cur_vid) {
+  std::vector<int> matched;
+  std::vector<int> others;
+  const int n = static_cast<int>(g_report.valid_entries.size());
+  for (int i = 0; i < n; i++) {
+    const auto& ev = g_report.valid_entries[static_cast<std::size_t>(i)].vehicle_id;
+    const bool is_match = !cur_vid.empty() && (ev == cur_vid || ev.empty() || ev == "custom");
+    if (is_match) matched.push_back(i);
+    else others.push_back(i);
+  }
+  if (g_filter_current_car && !cur_vid.empty()) {
+    return matched;
+  }
+  if (!cur_vid.empty()) {
+    matched.insert(matched.end(), others.begin(), others.end());
+    return matched;
+  }
+  return others;
+}
+
+void StepVisibleSelection(int delta) {
+  const std::vector<int> vis = GetVisiblePackageIndices(GetCurrentVehicleId());
+  if (vis.empty()) return;
+  auto it = std::find(vis.begin(), vis.end(), g_selected_idx);
+  const int vn = static_cast<int>(vis.size());
+  int pos = (it == vis.end()) ? 0 : static_cast<int>(std::distance(vis.begin(), it));
+  pos = ((pos + delta) % vn + vn) % vn;
+  g_selected_idx = vis[static_cast<std::size_t>(pos)];
+  EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+}
+
+void ToggleFilterCurrentCar() {
+  const std::string cur_vid = GetCurrentVehicleId();
+  if (cur_vid.empty()) {
+    g_filter_current_car = false;
+    SetDrawerStatus("Sit in a recognized vehicle first to filter by car.", false);
+    return;
+  }
+  g_filter_current_car = !g_filter_current_car;
+  const std::vector<int> vis = GetVisiblePackageIndices(cur_vid);
+  if (!vis.empty() && std::find(vis.begin(), vis.end(), g_selected_idx) == vis.end()) {
+    g_selected_idx = vis[0];
+    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+  }
+  SetDrawerStatus(
+      g_filter_current_car ? ("Filter: " + cur_vid + " only (" + std::to_string(vis.size()) + ")")
+                           : ("Filter: All cars (" + std::to_string(g_report.valid_entries.size()) + ")"),
+      false);
+}
+
+void TogglePinSelected() {
+  if (g_report.valid_entries.empty()) return;
+  const std::size_t idx =
+      static_cast<std::size_t>(std::clamp(g_selected_idx, 0, static_cast<int>(g_report.valid_entries.size()) - 1));
+  const auto& sel = g_report.valid_entries[idx];
+  if (g_report.config.pinned_package == sel.folder_name) {
+    g_report.config.pinned_package.clear();
+    vitasha::SaveVitashaConfig(g_report.vitasha_root, g_report.config);
+    SetDrawerStatus("Unpinned auto-load startup livery.", false);
+    NotifyAndLog("Unpinned auto-load livery");
+  } else {
+    g_report.config.pinned_package = sel.folder_name;
+    g_report.config.auto_apply_pinned = true;
+    vitasha::SaveVitashaConfig(g_report.vitasha_root, g_report.config);
+    SetDrawerStatus("Pinned Auto-Load on start: " + sel.display_name, false);
+    NotifyAndLog("Pinned startup livery: " + sel.display_name);
+  }
 }
 
 // ---- Vehicle part helpers ----
@@ -1051,6 +1130,16 @@ void PollGamepadInput(bool* out_has_pad) {
     g_pad.prev_mask = mask;
     return;
   }
+  if (pressed & vitasha::kPadRightTrigger) {
+    TogglePinSelected();
+    g_pad.prev_mask = mask;
+    return;
+  }
+  if (pressed & (vitasha::kPadDpadLeft | vitasha::kPadDpadRight)) {
+    ToggleFilterCurrentCar();
+    g_pad.prev_mask = mask;
+    return;
+  }
 
   const int count = static_cast<int>(g_report.valid_entries.size());
   if (count > 0) {
@@ -1083,8 +1172,7 @@ void PollGamepadInput(bool* out_has_pad) {
     }
     g_pad.prev_nav_dir = nav_dir;
     if (step) {
-      g_selected_idx = (g_selected_idx + nav_dir + count) % count;
-      EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+      StepVisibleSelection(nav_dir);
     }
   }
 
@@ -1135,15 +1223,21 @@ void HandleKeyAction(DWORD key) {
     RemoveWhiteRoofSpoilerFromCar(GetCurrentPlayerVehicle());
     return;
   }
+  if (key == VK_LEFT || key == VK_RIGHT || key == VK_TAB) {
+    ToggleFilterCurrentCar();
+    return;
+  }
+  if (key == 'P') {
+    TogglePinSelected();
+    return;
+  }
   const int count = static_cast<int>(g_report.valid_entries.size());
   if (count <= 0) return;
 
   if (key == VK_UP || key == 'W') {
-    g_selected_idx = (g_selected_idx - 1 + count) % count;
-    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+    StepVisibleSelection(-1);
   } else if (key == VK_DOWN || key == 'S') {
-    g_selected_idx = (g_selected_idx + 1) % count;
-    EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+    StepVisibleSelection(+1);
   } else if (key == VK_RETURN || key == VK_SPACE) {
     TriggerApplySelected(false);
   } else if (key == 'R') {
@@ -1196,10 +1290,8 @@ void RenderF7Drawer() {
       } else if (mouse.wheel != g_last_mouse_wheel) {
         const int delta = (g_last_mouse_wheel - mouse.wheel) / 120;
         g_last_mouse_wheel = mouse.wheel;
-        const int n = static_cast<int>(g_report.valid_entries.size());
-        if (n > 0 && delta != 0) {
-          g_selected_idx = std::clamp(g_selected_idx + delta, 0, n - 1);
-          EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+        if (delta != 0) {
+          StepVisibleSelection(delta);
         }
       }
     }
@@ -1236,15 +1328,16 @@ void RenderF7Drawer() {
     return;
   }
 
-  // Current vehicle bar
+  // Current vehicle bar + interactive car filter pill
   const VhEntity car = GetCurrentPlayerVehicle();
+  std::string cur_vid;
   std::string veh_line = "Status: On Foot (RAM Swap Ready · Save-Safe)";
   uint32_t veh_color = 0x38BDF8FFu;
   if (car.valid()) {
     const uint64_t mk = GetEntityModelKey64(car);
-    const std::string vid = vitasha::IdentifyVehicleIdByModelKey(mk);
-    if (!vid.empty()) {
-      veh_line = "Vehicle: " + vid + " (0 GB RAM Swap Ready · Save-Safe)";
+    cur_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
+    if (!cur_vid.empty()) {
+      veh_line = "Vehicle: " + cur_vid + " (0 GB RAM Swap Ready · Save-Safe)";
       veh_color = 0x34D399FFu;
     } else {
       char buf[64];
@@ -1256,12 +1349,38 @@ void RenderF7Drawer() {
   }
   g_vh.drawTextFont(veh_line.c_str(), px + 0.014f, py + 0.064f, 0.0155f, veh_color, 0, 3);
 
-  // Scroll adjustment
+  const float flt_w = 0.118f;
+  const float flt_x = px + pw - flt_w - 0.014f;
+  const float flt_y = py + 0.060f;
+  const bool hover_flt = has_mouse && PointInRect(mouse.x, mouse.y, flt_x, flt_y, flt_w, 0.028f);
+  const std::string flt_lbl =
+      (g_filter_current_car && !cur_vid.empty()) ? ("Filter: " + cur_vid) : "Filter: All Cars";
+  DrawButton(flt_x, flt_y, flt_w, 0.028f, flt_lbl.c_str(),
+             g_filter_current_car ? 0x0284C7CCu : 0x1E293BCCu,
+             g_filter_current_car ? 0x38BDF8FFu : 0x475569FFu, hover_flt);
+  if (left_click && hover_flt) {
+    ToggleFilterCurrentCar();
+  }
+
+  // Visible sorted/filtered package indices
+  const std::vector<int> vis = GetVisiblePackageIndices(cur_vid);
+  const int vis_total = static_cast<int>(vis.size());
   const int total = static_cast<int>(g_report.valid_entries.size());
-  if (total > 0) {
-    if (g_selected_idx < g_scroll_offset) g_scroll_offset = g_selected_idx;
-    if (g_selected_idx >= g_scroll_offset + kVisibleRows) g_scroll_offset = g_selected_idx - kVisibleRows + 1;
-    g_scroll_offset = std::clamp(g_scroll_offset, 0, std::max(0, total - kVisibleRows));
+  int vis_sel_pos = 0;
+  if (vis_total > 0) {
+    auto it = std::find(vis.begin(), vis.end(), g_selected_idx);
+    if (it == vis.end()) {
+      g_selected_idx = vis[0];
+      vis_sel_pos = 0;
+      EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
+    } else {
+      vis_sel_pos = static_cast<int>(std::distance(vis.begin(), it));
+    }
+    if (vis_sel_pos < g_scroll_offset) g_scroll_offset = vis_sel_pos;
+    if (vis_sel_pos >= g_scroll_offset + kVisibleRows) g_scroll_offset = vis_sel_pos - kVisibleRows + 1;
+    g_scroll_offset = std::clamp(g_scroll_offset, 0, std::max(0, vis_total - kVisibleRows));
+  } else {
+    g_scroll_offset = 0;
   }
 
   // Left Column: Scrollable Package List
@@ -1271,19 +1390,25 @@ void RenderF7Drawer() {
   constexpr float row_h = 0.056f;
   g_vh.drawRect(lx, ly, lw, kVisibleRows * row_h, 0x090D18AAu);
 
-  if (total == 0) {
-    g_vh.drawTextFont("No PNG liveries found.", lx + 0.012f, ly + 0.025f, 0.016f, 0x94A3B8FFu, 0, 3);
-    g_vh.drawTextFont("Add folders in VODKA/VITASHA/", lx + 0.012f, ly + 0.055f, 0.0145f, 0x64748BFFu, 0, 3);
+  if (vis_total == 0) {
+    const std::string empty_msg =
+        (total > 0 && g_filter_current_car) ? ("No packs matching '" + cur_vid + "'.") : "No PNG liveries found.";
+    const std::string empty_sub =
+        (total > 0 && g_filter_current_car) ? "Press Left/Right for All Cars" : "Use Studio Import or VODKA/VITASHA/";
+    g_vh.drawTextFont(empty_msg.c_str(), lx + 0.012f, ly + 0.025f, 0.0155f, 0x94A3B8FFu, 0, 3);
+    g_vh.drawTextFont(empty_sub.c_str(), lx + 0.012f, ly + 0.055f, 0.014f, 0x64748BFFu, 0, 3);
   } else {
-    const int end_idx = std::min(total, g_scroll_offset + kVisibleRows);
-    for (int i = g_scroll_offset; i < end_idx; i++) {
-      const auto& e = g_report.valid_entries[static_cast<std::size_t>(i)];
-      const int vis = i - g_scroll_offset;
-      const float ry = ly + vis * row_h + 0.002f;
+    const int end_vis = std::min(vis_total, g_scroll_offset + kVisibleRows);
+    for (int vi = g_scroll_offset; vi < end_vis; vi++) {
+      const int idx = vis[static_cast<std::size_t>(vi)];
+      const auto& e = g_report.valid_entries[static_cast<std::size_t>(idx)];
+      const int row = vi - g_scroll_offset;
+      const float ry = ly + row * row_h + 0.002f;
       const float rh = row_h - 0.004f;
-      const bool selected = (i == g_selected_idx);
+      const bool selected = (idx == g_selected_idx);
       const bool hovered = has_mouse && PointInRect(mouse.x, mouse.y, lx + 0.003f, ry, lw - 0.006f, rh);
-      const bool active_here = g_has_active_binding && g_active_binding.pkg_index == static_cast<std::size_t>(i);
+      const bool active_here = g_has_active_binding && g_active_binding.pkg_index == static_cast<std::size_t>(idx);
+      const bool is_pinned = !g_report.config.pinned_package.empty() && e.folder_name == g_report.config.pinned_package;
 
       uint32_t row_bg = selected ? 0xEC489944u : (hovered ? 0x1E293BCCu : 0x11182799u);
       g_vh.drawRect(lx + 0.003f, ry, lw - 0.006f, rh, row_bg);
@@ -1291,17 +1416,17 @@ void RenderF7Drawer() {
         g_vh.drawLine(lx + 0.003f, ry, lx + 0.003f, ry + rh, 0.0025f, 0xEC4899FFu);
       }
 
-      std::string title_lbl = e.display_name;
+      std::string title_lbl = (is_pinned ? "[PIN] " : "") + e.display_name;
       if (title_lbl.size() > 26) title_lbl = title_lbl.substr(0, 23) + "...";
       g_vh.drawTextFont(title_lbl.c_str(), lx + 0.012f, ry + 0.006f, 0.016f,
-                        selected ? 0xFFFFFFFFu : 0xE2E8F0FFu, 0, 2);
+                        selected ? 0xFFFFFFFFu : (is_pinned ? 0xFBBF24FFu : 0xE2E8F0FFu), 0, 2);
 
       std::string sub_lbl = (e.vehicle_id.empty() ? "car" : e.vehicle_id);
       if (active_here && g_vh.textureSwapReads) {
         const int reads = g_vh.textureSwapReads(g_active_binding.diff_swap_id);
         sub_lbl += "  |  ACTIVE (reads: " + std::to_string(reads) + ")";
       } else {
-        sub_lbl += "  |  External PNG";
+        sub_lbl += "  |  " + (e.target_hash.empty() ? "PNG" : e.target_hash.substr(0, 8));
       }
       g_vh.drawTextFont(sub_lbl.c_str(), lx + 0.012f, ry + 0.028f, 0.013f,
                         active_here ? 0x34D399FFu : 0x94A3B8FFu, 0, 3);
@@ -1310,8 +1435,8 @@ void RenderF7Drawer() {
         if (selected) {
           TriggerApplySelected(false);
         } else {
-          g_selected_idx = i;
-          EnsureThumbnailLoaded(static_cast<std::size_t>(i));
+          g_selected_idx = idx;
+          EnsureThumbnailLoaded(static_cast<std::size_t>(idx));
         }
       }
     }
@@ -1350,8 +1475,8 @@ void RenderF7Drawer() {
   }
 
   // Action Buttons on Right Column
-  const float by = ly + 0.340f;
-  const float bh = 0.042f;
+  const float by = ly + 0.332f;
+  const float bh = 0.040f;
   const float bw = (rw - 0.008f) * 0.5f;
 
   const bool h_apply = has_mouse && PointInRect(mouse.x, mouse.y, rx, by, bw, bh);
@@ -1370,6 +1495,21 @@ void RenderF7Drawer() {
   DrawButton(rx, by + bh + 0.008f, bw, bh, lbl_revert, 0x334155CCu, 0x94A3B8FFu, h_revert);
   DrawButton(rx + bw + 0.008f, by + bh + 0.008f, bw, bh, lbl_rescan, 0x1E293BCCu, 0x64748BFFu, h_rescan);
 
+  const float pin_y = by + bh * 2.0f + 0.016f;
+  const float pin_h = 0.036f;
+  const bool sel_pinned =
+      total > 0 && !g_report.config.pinned_package.empty() &&
+      g_report.valid_entries[static_cast<std::size_t>(std::clamp(g_selected_idx, 0, total - 1))].folder_name ==
+          g_report.config.pinned_package;
+  const bool h_pin = has_mouse && PointInRect(mouse.x, mouse.y, rx, pin_y, rw, pin_h);
+  const char* lbl_pin = g_pad.has_pad
+                            ? (sel_pinned ? (ps_pad ? "Pinned Auto-Load [P/R2]" : "Pinned Auto-Load [P/RT]")
+                                          : (ps_pad ? "Pin Auto-Load [P/R2]" : "Pin Auto-Load [P/RT]"))
+                            : (sel_pinned ? "Pinned Auto-Load on Start [P]" : "Pin Auto-Load on Start [P]");
+  DrawButton(rx, pin_y, rw, pin_h, lbl_pin,
+             sel_pinned ? 0xB45309CCu : 0x1E293BCCu,
+             sel_pinned ? 0xFBBF24FFu : 0x475569FFu, h_pin);
+
   if (left_click) {
     if (h_apply) TriggerApplySelected(false);
     else if (h_respawn) TriggerApplySelected(true);
@@ -1377,6 +1517,8 @@ void RenderF7Drawer() {
     else if (h_rescan) {
       RescanPackages();
       RegisterInputClaims();
+    } else if (h_pin) {
+      TogglePinSelected();
     }
   }
 
@@ -1390,15 +1532,13 @@ void RenderF7Drawer() {
   std::string hints;
   if (g_pad.has_pad) {
     hints = ps_pad
-                ? ("Cross:Apply | Sq:Respawn | Tri:Revert | L2:NoWing | O/" +
-                   (pad_lbl.empty() ? g_report.config.toggle_key : pad_lbl) + ":Close | R-Stick:Cam")
-                : ("A:Apply | X:Respawn | Y:Revert | LT:NoWing | B/" +
-                   (pad_lbl.empty() ? g_report.config.toggle_key : pad_lbl) + ":Close | R-Stick:Cam");
+                ? ("Cross:Apply | Sq:Refresh | Tri:Revert | R2:Pin | L2:NoWing | L/R:Filter | O:Close")
+                : ("A:Apply | X:Refresh | Y:Revert | RT:Pin | LT:NoWing | L/R:Filter | B:Close");
   } else {
-    hints = "Enter:Apply | R:Respawn | Del:Revert | C:NoWing | F5:Rescan | " +
+    hints = "Enter:Apply | R:Refresh | Del:Revert | P:Pin | L/R:Filter | C:NoWing | " +
             g_report.config.toggle_key + (pad_lbl.empty() ? "" : "/" + pad_lbl) + ":Close";
   }
-  g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.0125f, 0x94A3B8FFu, 0, 3);
+  g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.012f, 0x94A3B8FFu, 0, 3);
 }
 
 // Optional minimal ViceMenu shortcut ONLY when user explicitly sets register_vicemenu=true
@@ -1440,15 +1580,68 @@ void StopSwapWorker() {
   }
 }
 
+void TriggerAutoApplyPinned() {
+  if (g_report.config.pinned_package.empty() || !g_report.config.auto_apply_pinned) return;
+  for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
+    if (g_report.valid_entries[i].folder_name == g_report.config.pinned_package) {
+      g_selected_idx = static_cast<int>(i);
+      SwapJobRequest req;
+      std::string err;
+      if (BuildApplyRequest(i, VhEntity{}, false, &req, &err)) {
+        EnqueueSwapJob(std::move(req));
+        LogLine("Auto-applying pinned startup livery: " + g_report.valid_entries[i].display_name);
+      }
+      return;
+    }
+  }
+}
+
+void PollAutoRescan() {
+  const ULONGLONG now = GetTickCount64();
+  if ((now - g_last_dir_check_ms) < 1500) return;
+  g_last_dir_check_ms = now;
+
+  const uint64_t sig = vitasha::ComputeVitashaDirectorySignature(g_report.vitasha_root);
+  if (sig == g_last_dir_sig) return;
+
+  std::string active_folder;
+  if (g_has_active_binding && g_active_binding.pkg_index < g_report.valid_entries.size()) {
+    active_folder = g_report.valid_entries[g_active_binding.pkg_index].folder_name;
+  }
+
+  RescanPackages();
+  RegisterInputClaims();
+
+  if (!active_folder.empty()) {
+    for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
+      if (g_report.valid_entries[i].folder_name == active_folder) {
+        g_selected_idx = static_cast<int>(i);
+        SwapJobRequest req;
+        std::string err;
+        if (BuildApplyRequest(i, VhEntity{}, false, &req, &err)) {
+          EnqueueSwapJob(std::move(req));
+          SetDrawerStatus("Auto-synced update: " + req.display_name, false);
+          NotifyAndLog("Auto-synced VITASHA update: " + req.display_name);
+          return;
+        }
+      }
+    }
+  }
+  SetDrawerStatus("Auto-synced VITASHA/ (" + std::to_string(g_report.valid_entries.size()) + " packs)", false);
+}
+
 void ScriptMain() {
   g_runner_root = ResolveRunnerRoot(g_module);
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
   g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
   g_pad_combo = vitasha::ParsePadCombo(g_report.config.toggle_pad_combo);
+  g_last_dir_sig = vitasha::ComputeVitashaDirectorySignature(g_report.vitasha_root);
+  g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.6.0 External Drawer (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.7.0 External Drawer (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
+          ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
           std::to_string(g_report.valid_entries.size()) + ").");
   for (const auto& warn : g_report.warnings) {
@@ -1456,6 +1649,7 @@ void ScriptMain() {
   }
 
   g_swap_worker = std::thread(SwapWorkerLoop);
+  TriggerAutoApplyPinned();
   if (g_vh.keyboardHandlerRegister) {
     g_vh.keyboardHandlerRegister(OnKeyboard);
   }
@@ -1463,13 +1657,16 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA ready: " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.7: " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
-                        " for Livery Studio (" + std::to_string(g_report.valid_entries.size()) + " packs)";
+                        " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
   }
 
   while (g_running.load()) {
+    // 0. Detect Studio updates written to VITASHA/ automatically every ~1.5s
+    PollAutoRescan();
+
     // 1. Poll gamepad (Xbox / PlayStation via ViceHook getPadState) & apply holdGamePad anti-bleed
     bool has_pad = false;
     PollGamepadInput(&has_pad);

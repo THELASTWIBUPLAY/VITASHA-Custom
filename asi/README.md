@@ -2,17 +2,19 @@
 
 Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline story only), terintegrasi dengan **ViceHook (`ViceHook.dll` >= `0.25.0`, teruji dengan `0.34.0`)**.
 
-## Fitur Utama (`v0.6.0` — External RAM Swap, Save-Safe 0 GB + Controller Xbox/PS)
+## Fitur Utama (`v0.7.0` — External RAM Swap, Save-Safe 0 GB + Controller + Auto-Sync)
 1. **Menu Drawer Khusus (`F6` atau Controller `LB+Down` / `L1+Down`, bebas bentrok `F4` ViceMenu, `F7` First Person, & `F8` VODKA FPS):**
-   - Panel floating Direct2D khusus (`drawGradient`, `drawRect`, `drawTextFont`, `drawImage` thumbnail PNG real-time) dengan navigasi **Keyboard** (`Up`/`Down`/`Enter`/`R`/`Del`/`C`/`F5`/`F6`), **Mouse** (`click`/`scroll`), dan **Controller Xbox & PlayStation** (`getPadState` + `getPadKind` + `holdGamePad`).
-   - Kontrol Controller saat drawer terbuka: `D-Pad` / `Left Stick` navigasi list, `A/Cross` Apply Live, `X/Square` Respawn Clean Car, `Y/Triangle` Revert Original, `LT/L2` No RoofWing, `RB/R1` Rescan, `B/Circle` Tutup, serta **Right Stick** tetap bebas untuk memutar kamera mobil.
+   - Panel floating Direct2D khusus (`drawGradient`, `drawRect`, `drawTextFont`, `drawImage` thumbnail PNG real-time) dengan navigasi **Keyboard** (`Up`/`Down`/`Left`/`Right`/`Enter`/`R`/`Del`/`P`/`C`/`F5`/`F6`), **Mouse** (`click`/`scroll`), dan **Controller Xbox & PlayStation** (`getPadState` + `getPadKind` + `holdGamePad`).
+   - Kontrol Controller saat drawer terbuka: `D-Pad Up/Down` / `Left Stick` navigasi list, `D-Pad Left/Right` filter mobil aktif vs semua, `A/Cross` Apply Live, `X/Square` Respawn Clean Car, `Y/Triangle` Revert Original, `RT/R2` Pin Auto-Load saat start game, `LT/L2` No RoofWing, `RB/R1` Rescan, `B/Circle` Tutup, serta **Right Stick** tetap bebas untuk memutar kamera mobil.
    - Memblokir input game sementara menu terbuka (`inputOwnerPush` + `holdGamePad` anti-bleed) agar tombol aksi tidak memicu keluar mobil / rem / HUD game.
-2. **External RAM Replace (`textureReplace`, `0 GB` RPF, Aman Savedata):**
+2. **External RAM Replace (`textureReplace`, `0 GB` RPF, Aman Savedata) & Auto-Sync:**
    - Tinggal import dari **Studio Web UI (`Import ke VITASHA`)** atau taruh folder paket `<DecalName>/` (`mod_manifest.json` + `.png`) di `VODKA/VITASHA/` — tanpa menyuntik part baru ke RPF dan tanpa rebuild `packs.rpf` / `story000.rpf`.
+   - **Auto-Detect Studio Update:** Memantau timestamp folder `VITASHA/` setiap 1,5 detik; paket baru/revisi dari Studio otomatis muncul dan slot yang sedang aktif langsung disinkronkan ulang di RAM.
+   - **Pin Auto-Load on Start (`[P]` / `[RT/R2]`):** Menyimpan paket favorit di `vitasha_config.json` (`pinned_package`) agar otomatis aktif setiap kali game dibuka.
    - Mendukung **semua 115 kendaraan** secara seragam cukup lewat `target_hash` (+ `target_store` otomatis) dari slot livery bawaan mana saja yang dipilih user di Studio, tanpa pembatasan donor slot tertentu.
    - Mendukung **`Refresh Car`** (`spawnVehicle` salinan mobil dengan part bawaan utuh) untuk memecah cache tekstur ~60 detik bila mengganti PNG di slot yang sedang terpasang.
 3. **Bootstrap & Config (`VITASHA/vitasha_config.json`):**
-   - Mengatur `expected_game_build`, `offline_only`, `prefer_dds`, `toggle_key` (default `"F6"`), `toggle_pad_combo` (default `"LB+DPAD_DOWN"` / `"L1+DOWN"`, bisa diisi combo custom atau `"NONE"`), dan `register_vicemenu` (default `false` agar `F4` tetap bersih).
+   - Mengatur `expected_game_build`, `offline_only`, `prefer_dds`, `toggle_key` (default `"F6"`), `toggle_pad_combo` (default `"LB+DPAD_DOWN"` / `"L1+DOWN"`), `pinned_package`, `auto_apply_pinned`, dan `register_vicemenu` (default `false` agar `F4` tetap bersih).
 
 ## Cara Build dengan CMake (Visual Studio / MSVC)
 

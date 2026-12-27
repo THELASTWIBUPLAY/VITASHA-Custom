@@ -16,7 +16,11 @@ int main(int argc, char** argv) {
             << " pad_combo=" << report.config.toggle_pad_combo
             << " (" << (pad.enabled ? ("Xbox:" + pad.label_xbox + "/PS:" + pad.label_ps) : "disabled") << ")"
             << " register_vicemenu=" << (report.config.register_vicemenu ? "true" : "false")
-            << " prefer_dds=" << (report.config.prefer_dds ? "true" : "false") << "\n";
+            << " prefer_dds=" << (report.config.prefer_dds ? "true" : "false")
+            << " pinned=" << (report.config.pinned_package.empty() ? "-" : report.config.pinned_package)
+            << " auto_apply=" << (report.config.auto_apply_pinned ? "true" : "false") << "\n";
+  std::cout << "Directory signature=0x" << std::hex << std::uppercase
+            << vitasha::ComputeVitashaDirectorySignature(report.vitasha_root) << std::dec << "\n";
   std::cout << "Sanity Murmur3('banshee')=0x" << std::hex << std::uppercase
             << vitasha::MurmurHash3Low64("banshee") << std::dec << "\n";
   const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");

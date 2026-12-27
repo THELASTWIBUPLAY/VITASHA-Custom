@@ -41,6 +41,8 @@ struct VitashaConfig {
   std::string toggle_key = "F6";
   std::string toggle_pad_combo = "LB+DPAD_DOWN";
   bool register_vicemenu = false;
+  std::string pinned_package;
+  bool auto_apply_pinned = true;
 };
 
 // Bitmasks matching XINPUT_GAMEPAD_* plus ViceHook VH_PADMASK_* extensions.
@@ -148,6 +150,17 @@ bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::st
  * Loads settings from <vitasha_root>/vitasha_config.json (falls back to defaults if absent).
  */
 VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root);
+
+/**
+ * Persists VitashaConfig settings (e.g. pinned_package) cleanly to <vitasha_root>/vitasha_config.json.
+ */
+bool SaveVitashaConfig(const std::filesystem::path& vitasha_root, const VitashaConfig& cfg);
+
+/**
+ * Computes a lightweight 64-bit signature of package manifests and PNG timestamps/sizes
+ * for automatic Studio update detection.
+ */
+uint64_t ComputeVitashaDirectorySignature(const std::filesystem::path& vitasha_root);
 
 /**
  * Scans <runner_root>/VITASHA/<DecalFolder>/ for mod_manifest.json packages,

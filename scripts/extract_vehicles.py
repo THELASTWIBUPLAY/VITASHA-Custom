@@ -814,8 +814,8 @@ def load_texture_labels(labels_tsv: Path | None) -> dict[str, list[tuple[str, st
     return out
 
 
-def load_lang_strings(lang_dir: Path | None) -> dict[str, str]:
-    """Loads lowercase 0x-prefixed hex keys -> localized strings from extracted *.json text tables."""
+def load_lang_strings(lang_dir: Path | None, catalog_sp_path: Path | None = None) -> dict[str, str]:
+    """Loads 0x-prefixed text keys from extracted *.json tables and chains catalog_sp _0x00000106 -> Mod Shop names."""
     out: dict[str, str] = {}
     if not lang_dir or not lang_dir.is_dir():
         return out
@@ -829,7 +829,63 @@ def load_lang_strings(lang_dir: Path | None) -> dict[str, str]:
         for k, v in data.items():
             if isinstance(k, str) and isinstance(v, str) and k.startswith("0x") and v.strip():
                 out[k.lower()] = v.strip()
+
+    if catalog_sp_path and catalog_sp_path.is_file():
+        try:
+            c_root = ET.parse(catalog_sp_path).getroot()
+            type_priority = {"0x00dca6e6": 0, "0x73186832": 1, "0x1e32a1bb": 2}
+            part_to_catalog: dict[str, str] = {}
+            for item in c_root.findall('.//Item[@type="_0x00000101"]'):
+                cat_key = (item.findtext("_0x6098A50E") or "").strip().lower()
+                part_id = (item.findtext("_0x063FA3F2/_0x6C42F444") or "").strip().lower()
+                if cat_key and part_id and part_id != "0x00000000":
+                    part_to_catalog[part_id] = cat_key
+
+            cat_labels: dict[str, str] = {}
+            for item in c_root.findall('.//Item[@type="_0x00000106"]'):
+                cat_key = (item.findtext("_0x6098A50E") or "").strip().lower()
+                if not cat_key:
+                    continue
+                best_rank = 99
+                best_txt = ""
+                for row in item.findall("./_0x063FA3F2/_0xC9B8217D/Item"):
+                    t_hash = (row.findtext("type") or "").strip().lower()
+                    rank = type_priority.get(t_hash, 99)
+                    if rank >= best_rank:
+                        continue
+                    str_hash = (row.findtext("_0x33429E55/Item") or "").strip().lower()
+                    resolved = out.get(str_hash, "").strip()
+                    if resolved and resolved != "Mystery Paint Job":
+                        best_rank = rank
+                        best_txt = resolved
+                if best_txt:
+                    cat_labels[cat_key] = best_txt
+                    out.setdefault(cat_key, best_txt)
+
+            for part_id, cat_key in part_to_catalog.items():
+                if cat_key in cat_labels:
+                    out.setdefault(part_id, cat_labels[cat_key])
+        except Exception:
+            pass
+
     return out
+
+
+def resolve_vehicle_hash_labels(
+    meta_dir: Path | None,
+    vid: str,
+    lang_strings: dict[str, str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (infostr_id -> label, diff_hash16 -> label) for a vehicle from vehicleinfo + vehicleinfostr."""
+    slot_meta = load_vehicleinfo_slot_meta(meta_dir, vid, lang_strings)
+    hash_to_label: dict[str, str] = {}
+    for diff_h, mask_h, inf_name in load_vehicleinfostr_pairs(meta_dir, vid):
+        lbl = slot_meta.get(inf_name, "")
+        if lbl and diff_h:
+            hash_to_label[diff_h] = lbl
+        if lbl and mask_h:
+            hash_to_label.setdefault(mask_h, lbl)
+    return slot_meta, hash_to_label
 
 
 def load_vehicleinfo_slot_meta(
@@ -883,8 +939,10 @@ def load_vehicleinfo_slot_meta(
         idx = kit_order.get(pname)
         idx_prefix = f"Slot #{idx}" if idx else "Livery"
         resolved_txt = lang_strings.get(lbl_h.lower(), "") if lbl_h else ""
+        if not resolved_txt:
+            resolved_txt = lang_strings.get(pname.lower(), "")
         if resolved_txt:
-            out[inf_id] = f"{idx_prefix} · {resolved_txt[:28]}"
+            out[inf_id] = f"{idx_prefix} · {resolved_txt[:34]}"
         elif lbl_h and lbl_h != "0x00000000":
             out[inf_id] = f"{idx_prefix} ({lbl_h})"
         else:
@@ -926,6 +984,7 @@ def match_vehicle_hashes(
     meta_dir: Path | None = None,
     labels_tsv: Path | None = None,
     lang_dir: Path | None = None,
+    catalog_sp_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     veh_ids: list[str] = []
     veh_masks: list[np.ndarray] = []
@@ -971,7 +1030,7 @@ def match_vehicle_hashes(
                 continue
 
     labels_by_model = load_texture_labels(labels_tsv)
-    lang_strings = load_lang_strings(lang_dir)
+    lang_strings = load_lang_strings(lang_dir, catalog_sp_path=catalog_sp_path)
     if lang_strings:
         print(f"[match] Loaded {len(lang_strings)} language strings from {lang_dir}", flush=True)
 
@@ -1217,12 +1276,12 @@ def match_vehicle_hashes(
             seen_c.add(dh)
             fallback_mask = mh or (seen_masks[0][0] if seen_masks else None)
             fallback_mstore = mstore or (seen_masks[0][1] if seen_masks else None)
-            kind_lbl = "Decal+Mask" if fallback_mask else "Decal"
-            prefix = f"{slot_tag} · {kind_lbl}" if slot_tag else f"Stock {kind_lbl}"
+            kind_lbl = f"Masked {dw}x{dh_dim}" if fallback_mask else f"RGBA Maskless {dw}x{dh_dim}"
+            prefix = f"{slot_tag} [{kind_lbl}]" if slot_tag else f"Stock [{kind_lbl}]"
             cands_out.append(
                 {
                     "id": f"meta_{dh[:8]}",
-                    "label": f"{prefix} {dh[:8]} ({dw}x{dh_dim} · {dstore.replace('.ttpf', '')})",
+                    "label": f"{prefix} · {dh[:8]} ({dstore.replace('.ttpf', '')})",
                     "slotLabel": slot_tag or None,
                     "targetHash": dh,
                     "targetStore": dstore,
@@ -1334,6 +1393,7 @@ def main() -> int:
     parser.add_argument("--zft-dir", default="", help="Optional pre-extracted directory containing *_hi.zft files")
     parser.add_argument("--meta-dir", default="", help="Optional extracted vehicle_metadata.rpf directory containing <vehicle>/vehicleinfostr.zmt.xml")
     parser.add_argument("--lang-dir", default="", help="Optional extracted language *.json directory (american_final.rpf)")
+    parser.add_argument("--catalog-sp", default="", help="Optional extracted catalog_sp.zmt.xml path for modshop livery display names")
     parser.add_argument(
         "--labels-tsv",
         default=str(Path(os.environ.get("LOCALAPPDATA", "")) / "vicerpf" / "texture-labels.tsv") if os.environ.get("LOCALAPPDATA") else "",
@@ -1342,6 +1402,7 @@ def main() -> int:
     parser.add_argument("--store-dir", action="append", default=[], help="Extra store PNG directories to include during --match-hashes")
     parser.add_argument("--skip-convert", action="store_true", help="Reuse already extracted files inside --work without running vicerpf")
     parser.add_argument("--match-only", action="store_true", help="Reuse existing --out vehicle directories and only re-run hash matching")
+    parser.add_argument("--enrich-labels", action="store_true", help="Enrich existing index.json hashCandidates/liveries with in-game modshop names and mask tags")
     parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles*.ttpf + metadata to auto-map diffuse & mask hashes")
     parser.add_argument("--templates", action="store_true", help="Generate 2048x2048 3D-labeled transparent GFX template PNG per vehicle")
     parser.add_argument("--templates-zip", default="", help="Optional output ZIP path packing all generated 2048x2048 templates by category (for GitHub Releases)")
@@ -1352,6 +1413,69 @@ def main() -> int:
     out_root.mkdir(parents=True, exist_ok=True)
     work_dir = Path(args.work).resolve() if args.work else (out_root.parent / ".extract_work")
     work_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.enrich_labels:
+        idx_file = out_root / "index.json"
+        if not idx_file.is_file():
+            print(f"Error: {idx_file} not found.", file=sys.stderr)
+            return 2
+        meta_dir = Path(args.meta_dir).resolve() if args.meta_dir and Path(args.meta_dir).is_dir() else None
+        lang_dir = Path(args.lang_dir).resolve() if args.lang_dir and Path(args.lang_dir).is_dir() else None
+        catalog_sp = Path(args.catalog_sp).resolve() if args.catalog_sp and Path(args.catalog_sp).is_file() else None
+        lang_strings = load_lang_strings(lang_dir, catalog_sp_path=catalog_sp)
+        labels_tsv = Path(args.labels_tsv).resolve() if args.labels_tsv and Path(args.labels_tsv).is_file() else None
+        labels_by_model = load_texture_labels(labels_tsv)
+
+        entries_data = json.loads(idx_file.read_text(encoding="utf-8"))
+        updated_cands = 0
+        updated_cars = 0
+        for entry in entries_data:
+            vid = str(entry.get("id") or "")
+            if not vid:
+                continue
+            _, hash_lbl_map = resolve_vehicle_hash_labels(meta_dir, vid, lang_strings)
+            tsv_lbl_map = {h: lbl for h, lbl in labels_by_model.get(vid, [])}
+            car_changed = False
+            for cand in entry.get("hashCandidates") or []:
+                ch = str(cand.get("targetHash") or "").lower()
+                if not ch:
+                    continue
+                cw = int(cand.get("width") or 2048)
+                ch_dim = int(cand.get("height") or 2048)
+                has_mask = bool(cand.get("maskHash"))
+                mode_tag = f"Masked {cw}x{ch_dim}" if has_mask else f"RGBA Maskless {cw}x{ch_dim}"
+                slot_lbl = hash_lbl_map.get(ch) or tsv_lbl_map.get(ch)
+                if cand.get("kind") == "preset":
+                    base_lbl = str(cand.get("label") or "").split(" [")[0]
+                    new_lbl = f"{base_lbl} [{mode_tag}]"
+                elif cand.get("kind") == "mask":
+                    new_lbl = f"{slot_lbl} · Mask [{cw}x{ch_dim}] · {ch[:8]}" if slot_lbl else f"Mask Only [{cw}x{ch_dim}] · {ch[:8]}"
+                elif slot_lbl:
+                    new_lbl = f"{slot_lbl} [{mode_tag}] · {ch[:8]}"
+                else:
+                    store_short = str(cand.get("targetStore") or store_for_hash(ch)).replace(".ttpf", "")
+                    new_lbl = f"Stock [{mode_tag}] · {ch[:8]} ({store_short})"
+                if cand.get("label") != new_lbl:
+                    cand["label"] = new_lbl
+                    updated_cands += 1
+                    car_changed = True
+                if not cand.get("width"):
+                    cand["width"] = cw
+                    cand["height"] = ch_dim
+                    car_changed = True
+            for liv in entry.get("liveries") or []:
+                lh = str(liv.get("targetHash") or "").lower()
+                slot_lbl = hash_lbl_map.get(lh)
+                if slot_lbl and str(liv.get("id") or "").startswith("stock_"):
+                    new_l = f"{slot_lbl} ({lh[:8]})"
+                    if liv.get("label") != new_l:
+                        liv["label"] = new_l
+                        car_changed = True
+            if car_changed:
+                updated_cars += 1
+        idx_file.write_text(json.dumps(entries_data, indent=2) + "\n", encoding="utf-8")
+        print(f"[enrich] Updated {updated_cands} slot labels across {updated_cars}/{len(entries_data)} vehicles (lang_keys={len(lang_strings)}).", flush=True)
+        return 0
 
     if not args.skip_convert and not args.match_only:
         if not args.game:
@@ -1650,6 +1774,7 @@ def main() -> int:
             lang_dir_resolved = Path(args.lang_dir).resolve()
         elif (work_dir / "lang").is_dir():
             lang_dir_resolved = (work_dir / "lang").resolve()
+        catalog_sp_resolved = Path(args.catalog_sp).resolve() if args.catalog_sp and Path(args.catalog_sp).is_file() else None
         if store_dirs or meta_dir_resolved:
             matched_hashes = match_vehicle_hashes(
                 out_root,
@@ -1658,6 +1783,7 @@ def main() -> int:
                 meta_dir=meta_dir_resolved,
                 labels_tsv=labels_tsv_resolved,
                 lang_dir=lang_dir_resolved,
+                catalog_sp_path=catalog_sp_resolved,
             )
             print(f"[match] Mapped stock hashes for {len(matched_hashes)}/{len(built_ids)} vehicles (meta={'yes' if meta_dir_resolved else 'no'}).", flush=True)
 

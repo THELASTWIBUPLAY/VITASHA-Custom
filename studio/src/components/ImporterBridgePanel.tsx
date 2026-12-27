@@ -35,7 +35,8 @@ export interface StockHashCandidate {
 
 interface ImporterBridgePanelProps {
   supportedRunners: RunnerKind[];
-  onBuildExportZip: () => Promise<Uint8Array>;
+  onBuildExportZip: (options?: { forceTransparentAlpha?: boolean }) => Promise<Uint8Array>;
+  bakeResolutionSize?: number;
   activeVehicleId?: string;
   defaultTargetHash?: string;
   defaultTargetStore?: string;
@@ -72,6 +73,7 @@ function downloadBase64Zip(base64: string, fileName: string) {
 export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   supportedRunners,
   onBuildExportZip,
+  bakeResolutionSize,
   activeVehicleId,
   defaultTargetHash,
   defaultTargetStore,
@@ -101,10 +103,31 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<boolean>(true);
 
+  const hasExplicitTarget = Boolean(selectedCandidateId) || Boolean(targetHash.trim());
   const effectiveTargetHash = targetHash.trim().toLowerCase() || defaultTargetHash || "";
-  const effectiveTargetStore = targetStore.trim() || defaultTargetStore || "";
-  const effectiveMaskHash = maskHash.trim().toLowerCase() || defaultMaskHash || "";
-  const effectiveMaskStore = maskStore.trim() || defaultMaskStore || "";
+  const effectiveTargetStore = hasExplicitTarget
+    ? targetStore.trim()
+    : (targetStore.trim() || defaultTargetStore || "");
+  const effectiveMaskHash = hasExplicitTarget
+    ? maskHash.trim().toLowerCase()
+    : (maskHash.trim().toLowerCase() || defaultMaskHash || "");
+  const effectiveMaskStore = hasExplicitTarget
+    ? maskStore.trim()
+    : (maskStore.trim() || defaultMaskStore || "");
+
+  const activeCandidate =
+    hashCandidates.find((c) => c.id === selectedCandidateId) ??
+    hashCandidates.find((c) => c.targetHash.toLowerCase() === effectiveTargetHash);
+  const expectedWidth = activeCandidate?.width;
+  const expectedHeight = activeCandidate?.height;
+  const hasResolutionMismatch =
+    Boolean(bakeResolutionSize && expectedWidth && expectedHeight) &&
+    (bakeResolutionSize !== expectedWidth || bakeResolutionSize !== expectedHeight);
+
+  const buildBridgeExportZipBase64 = useCallback(async () => {
+    const zipBytes = await onBuildExportZip({ forceTransparentAlpha: !effectiveMaskHash });
+    return uint8ToBase64(zipBytes);
+  }, [onBuildExportZip, effectiveMaskHash]);
 
   const fetchBridgeJson = useCallback(
     async (reqPath: string, init?: RequestInit, baseOverride?: string) => {
@@ -181,43 +204,54 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setMaskStore("");
   }, [activeVehicleId, defaultTargetHash, defaultTargetStore, defaultMaskHash, defaultMaskStore]);
 
-  const checkBridge = async () => {
-    setBusy(true);
-    try {
-      const resp = await fetchBridgeJson("/health");
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        supportedBuild?: string;
-        vicerpfExe?: string;
-      };
-      setConnected(Boolean(data.ok));
-      const vMatch = data.vicerpfExe?.match(/vicerpf-v?([0-9.]+)/i);
-      const vTag = vMatch ? `vicerpf v${vMatch[1]}` : data.vicerpfExe ? "vicerpf ready" : "";
-      setBridgeVicerpfLabel(vTag);
-      setStatusOk(true);
-      setStatusText(
-        `Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"}${vTag ? ` · ${vTag}` : ""})`
-      );
+  const checkBridge = useCallback(
+    async (silentIfOffline = false) => {
+      setBusy(true);
       try {
-        const liveRes = await fetchBridgeJson("/api/vicerpf-live-status");
-        if (liveRes.ok) {
-          const liveData = (await liveRes.json()) as { active?: boolean };
-          setLiveActive(Boolean(liveData.active));
+        const resp = await fetchBridgeJson("/health");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          supportedBuild?: string;
+          vicerpfExe?: string;
+        };
+        setConnected(Boolean(data.ok));
+        const vMatch = data.vicerpfExe?.match(/vicerpf-v?([0-9.]+)/i);
+        const vTag = vMatch ? `vicerpf v${vMatch[1]}` : data.vicerpfExe ? "vicerpf ready" : "";
+        setBridgeVicerpfLabel(vTag);
+        setStatusOk(true);
+        setStatusText(
+          `Bridge ready (build ${data.supportedBuild ?? "1.0.2.1"}${vTag ? ` · ${vTag}` : ""})`
+        );
+        try {
+          const liveRes = await fetchBridgeJson("/api/vicerpf-live-status");
+          if (liveRes.ok) {
+            const liveData = (await liveRes.json()) as { active?: boolean };
+            setLiveActive(Boolean(liveData.active));
+          }
+        } catch {
+          // ignore live status check failure
         }
+        await Promise.all([refreshInstalledMods(), refreshVitashaPackages()]);
       } catch {
-        // ignore live status check failure
+        setConnected(false);
+        setBridgeVicerpfLabel("");
+        if (!silentIfOffline) {
+          setStatusOk(false);
+          setStatusText("Bridge offline. Start locally with: npm run bridge");
+        }
+      } finally {
+        setBusy(false);
       }
-      await Promise.all([refreshInstalledMods(), refreshVitashaPackages()]);
-    } catch {
-      setConnected(false);
-      setBridgeVicerpfLabel("");
-      setStatusOk(false);
-      setStatusText("Bridge offline. Start locally with: npm run bridge");
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [fetchBridgeJson, refreshInstalledMods, refreshVitashaPackages]
+  );
+
+  useEffect(() => {
+    void checkBridge(true);
+    // Auto-check local bridge once on Studio mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const runBridgeImport = async (dryRun: boolean) => {
     setBusy(true);
@@ -309,11 +343,17 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
   };
 
   const runVitashaImport = async () => {
+    if (hasResolutionMismatch && expectedWidth && expectedHeight) {
+      setStatusOk(false);
+      setStatusText(
+        `Resolusi Bake (${bakeResolutionSize}×${bakeResolutionSize}) tidak cocok dengan target slot (${expectedWidth}×${expectedHeight}). Ubah Bake Resolution ke ${expectedWidth}×${expectedHeight} di panel kiri.`
+      );
+      return;
+    }
     setBusy(true);
     setStatusText(`Importing into ${runner.toUpperCase()}/VITASHA/ (0 GB · Save-Safe)...`);
     try {
-      const zipBytes = await onBuildExportZip();
-      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const exportZipBase64 = await buildBridgeExportZipBase64();
       const resp = await fetchBridgeJson("/api/vitasha-install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -323,6 +363,8 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           targetStore: effectiveTargetStore || undefined,
           maskHash: effectiveMaskHash || undefined,
           maskStore: effectiveMaskStore || undefined,
+          expectedWidth,
+          expectedHeight,
           folderName: customModName.trim() || undefined,
           displayName: customModName.trim() || undefined,
           exportZipBase64,
@@ -389,8 +431,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setBusy(true);
     setStatusText(`Packing & installing .ttpf via vicerpf (--layer ${runner})...`);
     try {
-      const zipBytes = await onBuildExportZip();
-      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const exportZipBase64 = await buildBridgeExportZipBase64();
       const resp = await fetchBridgeJson("/api/vicerpf-install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -452,8 +493,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
         setStatusText("Stopped vicerpf mod live watcher.");
       } else {
         setStatusText(`Starting vicerpf mod live (${runner})...`);
-        const zipBytes = await onBuildExportZip();
-        const exportZipBase64 = uint8ToBase64(zipBytes);
+        const exportZipBase64 = await buildBridgeExportZipBase64();
         const resp = await fetchBridgeJson("/api/vicerpf-live-start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -497,8 +537,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setBusy(true);
     setStatusText("Pushing updated PNG to vicerpf mod live...");
     try {
-      const zipBytes = await onBuildExportZip();
-      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const exportZipBase64 = await buildBridgeExportZipBase64();
       const resp = await fetchBridgeJson("/api/vicerpf-live-push", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -530,8 +569,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
     setBusy(true);
     setStatusText("Packing shareable vicerpf mod .zip...");
     try {
-      const zipBytes = await onBuildExportZip();
-      const exportZipBase64 = uint8ToBase64(zipBytes);
+      const exportZipBase64 = await buildBridgeExportZipBase64();
       const resp = await fetchBridgeJson("/api/vicerpf-export-zip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -672,7 +710,7 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
       </div>
 
       <div className="btn-row" style={{ flexWrap: "wrap" }}>
-        <button type="button" className="btn-secondary small" disabled={busy} onClick={checkBridge}>
+        <button type="button" className="btn-secondary small" disabled={busy} onClick={() => void checkBridge(false)}>
           <RefreshCw size={12} /> Ping
         </button>
         <button
@@ -759,12 +797,31 @@ export const ImporterBridgePanel: React.FC<ImporterBridgePanelProps> = ({
           Companion Mask Hash
           <input
             type="text"
-            placeholder={defaultMaskHash ? `auto: ${defaultMaskHash}` : "optional 16-hex"}
+            placeholder={
+              hasExplicitTarget
+                ? "none (Maskless RGBA)"
+                : (defaultMaskHash ? `auto: ${defaultMaskHash}` : "optional 16-hex")
+            }
             value={maskHash}
             onChange={(e) => setMaskHash(e.target.value)}
           />
         </label>
       </div>
+
+      <div className="muted-note" style={{ fontSize: "10.5px", lineHeight: 1.35 }}>
+        {effectiveMaskHash ? (
+          <>Mode: <strong>Masked 2-Texture</strong> (diffuse + cutout mask)</>
+        ) : (
+          <>Mode: <strong>Maskless RGBA</strong> (alpha transparan dipertahankan agar cat mobil tetap terlihat)</>
+        )}
+        {expectedWidth && expectedHeight ? <> · Target: <code>{expectedWidth}×{expectedHeight}</code></> : null}
+      </div>
+
+      {hasResolutionMismatch && (
+        <div className="status-err" style={{ fontSize: "11px" }}>
+          Ukuran Bake ({bakeResolutionSize}×{bakeResolutionSize}) ≠ target slot ({expectedWidth}×{expectedHeight}). Ubah Bake Resolution di panel kiri!
+        </div>
+      )}
 
       <label className="field-label">
         Livery Package Name (optional)

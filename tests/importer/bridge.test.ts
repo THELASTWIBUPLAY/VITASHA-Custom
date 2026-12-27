@@ -509,6 +509,21 @@ describe("Localhost Importer Bridge (127.0.0.1)", () => {
       bakedMaskPng: bakedMask,
     });
 
+    const badResResp = await fetch(`${baseUrl}/api/vitasha-install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runner: "vodka",
+        vitashaRoot,
+        folderName: "Mismatch Test",
+        targetHash: "9020be3013f8e83b",
+        expectedWidth: 2048,
+        expectedHeight: 2048,
+        exportZipBase64: Buffer.from(built.exportPackageZip).toString("base64"),
+      }),
+    });
+    expect(badResResp.status).toBe(400);
+
     const installResp = await fetch(`${baseUrl}/api/vitasha-install`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

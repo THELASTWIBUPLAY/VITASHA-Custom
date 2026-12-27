@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.6.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.6.0` Alpha)**
+> **Status: Active Development (`v0.7.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,18 +20,20 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.6.0`
+### What's New in `v0.7.0`
+- **Save-Safe Maskless Alpha Preservation (`baker.ts` + `App.tsx` + `bridge.ts`):** When importing into a **Maskless RGBA** livery slot (`Companion Mask Hash` empty), Studio automatically exports true transparent alpha (`alpha = 0` outside dilated decal fringes) instead of opaque solid background fill, keeping vehicle base paint intact in-game.
+- **In-Game Mod Shop Slot Names & Resolution Guard (`extract_vehicles.py --enrich-labels` + Studio UI):** Chains `vehicleinfo` → `catalog_sp` (`_0x00000106`) → `american_final.rpf` (`global.zldbmt.json` / text tables) to display authentic Vice Auto Customs livery titles (e.g., *CSI Anime Special Edition*, *Spymaid X Edition*, *Twin Stripe*, *Grease Nation Racer*) with explicit `[Masked]` vs `[RGBA Maskless]` tags and exact pixel dimensions, plus automatic mismatch blocking when Studio bake resolution differs from target slot dimensions.
+- **Auto-Connect Studio Bridge:** `ImporterBridgePanel` automatically pings `127.0.0.1:47832` on startup and loads staged `VITASHA/` RAM packages without extra clicks.
+- **`VITASHA.asi v0.7.0` Quality-of-Life (Car Filter, Startup Pin, Auto-Sync):**
+  - **Current Car Filter (`Left/Right`, `Tab`, `D-Pad Left/Right`, or click `[Filter]`):** Automatically sorts matching liveries for your active vehicle to the top and toggles *Current Car Only* vs *All Cars*.
+  - **Pin Auto-Load on Startup (`P` or `RT / R2`):** Persists your favorite livery in `VITASHA/vitasha_config.json` (`pinned_package`) to automatically arm its RAM swap on game launch.
+  - **Live Studio Folder Watcher:** Polls `VITASHA/` timestamps every ~1.5s so new/updated imports from Web Studio appear and re-apply to the active slot without manually pressing `Rescan`.
+
+### Highlights from `v0.6.0`
 - **Save-Safe 1-Click External RAM Swap (`VITASHA.asi` + Studio `Import ke VITASHA` · `0 GB` RPF):**
   - Web Studio Bridge ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) writes exported PNG + `mod_manifest.json` directly into `<VODKA|larp>/VITASHA/<DecalName>/` for whichever stock livery hash you pick (`115/115` vehicles) — **without editing `.rpf` files or injecting custom RPF `part_id`s into savedata**.
   - ViceHook C++17 plugin ([asi/](asi/README.md)) opens a floating Direct2D overlay via **`F6`** (keyboard) or **`LB + D-Pad Down`** / **`L1 + Down`** (Xbox & PlayStation controllers) — keeping **`F4`** (ViceMenu), **`F7`** (First Person), and **`F8`** (VODKA FPS) clean.
-  - Applies RAM texture replacement (`textureReplace`) across all vehicles without forced donor restrictions, with live PNG preview, **Refresh Car** clean copy respawn, **No RoofWing** removal (`elegy_roof_spoiler_histr_01`), anti-bleed `holdGamePad` (leaving **Right Stick** free to orbit the camera), adaptive Xbox/PlayStation prompts (`getPadKind`), and configurable `toggle_key` / `toggle_pad_combo` in `VITASHA/vitasha_config.json`.
-- **Full Door Mesh UV2 Coverage:** Updated `extract_vehicles.py`, `meshFilter.ts`, and `Viewport3D.tsx` to render vehicle **door UV2 islands** in 2D templates and 3D previews.
-- **`vicerpf mod live` Watcher + Vite Dev Proxy & Chrome PNA:** Local Importer Bridge includes `Access-Control-Allow-Private-Network: true`, `/bridge-proxy` dev routing in `vite.config.ts`, and **Start Live / Push Live / Stop Live** endpoints to hot-write PNG revisions while testing.
-- **Studio Forza-Grade Tools (Clip-to-Panel, 3D Click/Cameras, Text & Stripes, UV2 Badges):**
-  - **Clip Layer to Panel Silhouette (`clip_to_zone`)**: Clips rendered pixels cleanly inside the active panel mask derived from `heatmap.png` both during preview and final bake.
-  - **3D Click-to-Select Panel & Quick Camera Angles:** Click directly on any body panel in `Viewport3D` (`Iso`, `Top`, `Left`, `Right`, `Front`, `Rear`) to target its UV zone cleanly.
-  - **Built-in Typography Decal & Dual Racing Stripes Tool:** Generate crisp outlined text layers and clipped racing stripes directly inside Studio.
-  - **Mapped UV2 Panels Badges & Enriched Slot Labels:** `extract_vehicles.py` records per-car `uvPanels` (`115/115` vehicles) and kit `Slot #` / `--lang-dir` / shader role tags.
+  - Full Door Mesh `UV2` coverage (`extract_vehicles.py`, `meshFilter.ts`, `Viewport3D.tsx`), `vicerpf mod live` watcher, `clip_to_zone`, 3D picking, and built-in typography/stripes.
 
 ### Highlights from `v0.5.0`
 - **Full `115 / 115` Vehicle Stock Hash Mapping:** `scripts/extract_vehicles.py` parses `vehicle_metadata.rpf`, `texture-labels.tsv`, and silhouette fallbacks with native `TEXCOORD_2`, cab-over fixes (`iota`), per-panel `uv_zones.json`, and **`vicerpf 0.15.0`** / **`ViceHook 0.34.0`** support.

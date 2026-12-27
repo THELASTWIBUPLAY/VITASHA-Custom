@@ -218,6 +218,16 @@ describe("Studio Engine: UV Symmetry Mirror & Package Exporter", () => {
     const clone = new Uint8ClampedArray(rgba);
     dilateTransparentRgbEdges(clone, 5, 5, 1);
     expect(clone[centerOff]).toBe(250);
+
+    // Maskless RGBA mode preserves transparent alpha=0 outside decal pixels instead of solid background paint
+    const maskless = finalizeCutoutMaskAndDiffuse(rgba, 5, 5, {
+      maskCutoff: 12,
+      edgeBleedPx: 1,
+      preserveAlpha: true,
+    });
+    expect(maskless.diffuseRgba[centerOff + 3]).toBe(255);
+    expect(maskless.diffuseRgba[0]).toBe(0);
+    expect(maskless.diffuseRgba[3]).toBe(0);
   });
 
   it("manages coalesced undo/redo history and preset CRUD cleanly", async () => {

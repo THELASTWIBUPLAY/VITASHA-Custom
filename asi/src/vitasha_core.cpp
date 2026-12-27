@@ -115,7 +115,12 @@ std::string ReadWholeFile(const std::filesystem::path& p) {
   if (!ifs) return {};
   std::ostringstream oss;
   oss << ifs.rdbuf();
-  return oss.str();
+  std::string data = oss.str();
+  if (data.size() >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
+      static_cast<unsigned char>(data[1]) == 0xBB && static_cast<unsigned char>(data[2]) == 0xBF) {
+    data.erase(0, 3);
+  }
+  return data;
 }
 
 std::size_t FindJsonKeyColon(const std::string& json, const std::string& key, std::size_t start_pos = 0) {
@@ -464,23 +469,35 @@ bool BootstrapVitashaDirectory(const std::filesystem::path& runner_root, std::st
 
   const std::filesystem::path config_path = vitasha_dir / "vitasha_config.json";
   if (!std::filesystem::exists(config_path, ec)) {
-    std::ofstream ofs(config_path, std::ios::out | std::ios::trunc);
-    if (ofs) {
-      ofs << "{\n"
-          << "  \"schema_version\": \"1.0.0\",\n"
-          << "  \"expected_game_build\": \"" << kSupportedGameBuild << "\",\n"
-          << "  \"offline_only\": true,\n"
-          << "  \"prefer_dds\": false,\n"
-          << "  \"auto_uninstall_conflicts\": true,\n"
-          << "  \"toggle_key\": \"F6\",\n"
-          << "  \"toggle_pad_combo\": \"LB+DPAD_DOWN\",\n"
-          << "  \"register_vicemenu\": false,\n"
-          << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via ITASHA Custom Studio.\"\n"
-          << "}\n";
-    }
+    VitashaConfig defaults;
+    SaveVitashaConfig(vitasha_dir, defaults);
   }
 
   return !existed;
+}
+
+bool SaveVitashaConfig(const std::filesystem::path& vitasha_root, const VitashaConfig& cfg) {
+  std::error_code ec;
+  std::filesystem::create_directories(vitasha_root, ec);
+  const std::filesystem::path config_path = vitasha_root / "vitasha_config.json";
+  std::ofstream ofs(config_path, std::ios::out | std::ios::trunc);
+  if (!ofs) return false;
+
+  auto bool_str = [](bool v) { return v ? "true" : "false"; };
+  ofs << "{\n"
+      << "  \"schema_version\": \"1.0.0\",\n"
+      << "  \"expected_game_build\": \"" << (cfg.expected_game_build.empty() ? kSupportedGameBuild : cfg.expected_game_build) << "\",\n"
+      << "  \"offline_only\": " << bool_str(cfg.offline_only) << ",\n"
+      << "  \"prefer_dds\": " << bool_str(cfg.prefer_dds) << ",\n"
+      << "  \"auto_uninstall_conflicts\": " << bool_str(cfg.auto_uninstall_conflicts) << ",\n"
+      << "  \"toggle_key\": \"" << (cfg.toggle_key.empty() ? "F6" : cfg.toggle_key) << "\",\n"
+      << "  \"toggle_pad_combo\": \"" << (cfg.toggle_pad_combo.empty() ? "LB+DPAD_DOWN" : cfg.toggle_pad_combo) << "\",\n"
+      << "  \"register_vicemenu\": " << bool_str(cfg.register_vicemenu) << ",\n"
+      << "  \"pinned_package\": \"" << cfg.pinned_package << "\",\n"
+      << "  \"auto_apply_pinned\": " << bool_str(cfg.auto_apply_pinned) << ",\n"
+      << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via Studio Import (F6 or LB+DPAD_DOWN).\"\n"
+      << "}\n";
+  return static_cast<bool>(ofs);
 }
 
 VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root) {
@@ -497,7 +514,48 @@ VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root) {
   const std::string pad_combo = ExtractJsonStringField(raw, "toggle_pad_combo");
   if (!pad_combo.empty()) cfg.toggle_pad_combo = pad_combo;
   cfg.register_vicemenu = ExtractJsonBoolField(raw, "register_vicemenu", false);
+  cfg.pinned_package = ExtractJsonStringField(raw, "pinned_package");
+  cfg.auto_apply_pinned = ExtractJsonBoolField(raw, "auto_apply_pinned", true);
   return cfg;
+}
+
+uint64_t ComputeVitashaDirectorySignature(const std::filesystem::path& vitasha_root) {
+  uint64_t sig = 14695981039346656037ULL;
+  auto mix_byte = [&sig](uint64_t val) {
+    sig ^= val;
+    sig *= 1099511628211ULL;
+  };
+  auto mix_str = [&mix_byte](const std::string& s) {
+    for (unsigned char c : s) mix_byte(c);
+    mix_byte(0xFFu);
+  };
+  auto mix_path_stat = [&](const std::filesystem::path& p) {
+    std::error_code sec;
+    if (!std::filesystem::is_regular_file(p, sec)) return;
+    const auto sz = std::filesystem::file_size(p, sec);
+    const auto wt = std::filesystem::last_write_time(p, sec).time_since_epoch().count();
+    mix_str(p.filename().string());
+    mix_byte(static_cast<uint64_t>(sz));
+    mix_byte(static_cast<uint64_t>(wt));
+  };
+
+  std::error_code ec;
+  std::vector<std::filesystem::path> folders;
+  for (const auto& dir_entry : std::filesystem::directory_iterator(vitasha_root, ec)) {
+    if (!dir_entry.is_directory(ec)) continue;
+    const std::string fname = dir_entry.path().filename().string();
+    if (!fname.empty() && fname[0] == '.') continue;
+    folders.push_back(dir_entry.path());
+  }
+  std::sort(folders.begin(), folders.end());
+  for (const auto& dir : folders) {
+    mix_str(dir.filename().string());
+    mix_path_stat(dir / "mod_manifest.json");
+    mix_path_stat(dir / "textures" / "livery_01_diff.png");
+    mix_path_stat(dir / "textures" / "livery_01_mask.png");
+    mix_path_stat(dir / "vicerpf-mod.json");
+  }
+  return sig;
 }
 
 void AppendLogLine(const std::filesystem::path& vitasha_root, const std::string& line) {
