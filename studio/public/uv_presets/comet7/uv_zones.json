@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "comet7",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from comet7_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0943,
+      "y": 0.2188,
+      "width": 0.8445,
+      "height": 0.2709,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.1153,
+      "y": 0.4676,
+      "width": 0.2222,
+      "height": 0.3909,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.5002,
+      "width": 1.0,
+      "height": 0.4998,
+      "color": "#fb7185"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4311,
+      "y": 0.485,
+      "width": 0.5689,
+      "height": 0.1431,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0003,
+      "y": 0.0,
+      "width": 0.9385,
+      "height": 0.2679,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.2575,
+      "y": 0.4753,
+      "width": 0.1793,
+      "height": 0.3707,
+      "color": "#a78bfa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.5975,
+      "y": 0.6603,
+      "width": 0.3514,
+      "height": 0.3317,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

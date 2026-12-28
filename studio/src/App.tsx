@@ -1175,13 +1175,23 @@ export const App: React.FC = () => {
             setFlipGlbUvY(false);
             setGlbProjectionMode(preset.projection_mode ?? "auto");
             setCustomGlbBytes(gBytes);
+          } else {
+            setCustomGlbBytes(null);
+            setGlbInspectSummary(null);
           }
+        } else {
+          setCustomGlbBytes(null);
+          setGlbInspectSummary(null);
         }
         setActiveLocalVehicleId(preset.id);
         setTemplateLabel(preset.label);
-        setExportStatus(`Loaded built-in local vehicle: ${preset.label}.`);
+        setExportStatus(
+          preset.glb
+            ? `Loaded built-in local vehicle: ${preset.label}.`
+            : `Loaded 2D UV2 preset: ${preset.label} (Reference Coupe 3D).`
+        );
       } catch {
-        // Ignore missing optional local_vehicles assets cleanly
+        // Ignore missing optional local_vehicles / uv_presets assets cleanly
       }
     },
     []
@@ -1190,15 +1200,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      try {
-        const res = await fetch("/local_vehicles/index.json");
-        if (!res.ok) return;
-        const list = (await res.json()) as LocalVehiclePreset[];
-        if (!Array.isArray(list) || list.length === 0 || cancelled) return;
-        setLocalVehicles(list);
-        await loadLocalVehiclePreset(list[0]!);
-      } catch {
-        // No local_vehicles library present
+      for (const indexUrl of ["/local_vehicles/index.json", "/uv_presets/index.json"]) {
+        try {
+          const res = await fetch(indexUrl);
+          if (!res.ok) continue;
+          const list = (await res.json()) as LocalVehiclePreset[];
+          if (!Array.isArray(list) || list.length === 0 || cancelled) return;
+          setLocalVehicles(list);
+          await loadLocalVehiclePreset(list[0]!);
+          return;
+        } catch {
+          // Try next preset catalog cleanly
+        }
       }
     })();
     return () => {
@@ -1409,7 +1422,9 @@ export const App: React.FC = () => {
   };
 
   const handleDownloadGfxTemplate = async (
-    targetPreset: Pick<LocalVehiclePreset, "id" | "label" | "glb" | "template_2048"> | null,
+    targetPreset: (Pick<LocalVehiclePreset, "id" | "label" | "glb" | "template_2048"> & {
+      uv_zones?: string;
+    }) | null,
     size: 2048 | 4096,
     format: "png" | "svg" | "zip" = "png"
   ) => {
@@ -1435,13 +1450,21 @@ export const App: React.FC = () => {
         if (res.ok) glbToUse = new Uint8Array(await res.arrayBuffer());
       }
 
+      let targetZones = customZones;
+      if (!glbToUse && targetPreset?.uv_zones && targetPreset.id !== activeLocalVehicleId) {
+        const zRes = await fetch(targetPreset.uv_zones);
+        if (zRes.ok) {
+          targetZones = parseUvZonesConfig(await zRes.json()).zones;
+        }
+      }
+
       const parsedGlb = glbToUse ? extractClassifiedGlbUvTriangles(glbToUse) : null;
       const tplOpts = {
         size,
         vehicleId: vid,
         label: lbl,
         triangles: parsedGlb?.triangles,
-        zones: parsedGlb?.triangles.length ? undefined : customZones,
+        zones: parsedGlb?.triangles.length ? undefined : targetZones,
       };
 
       if (format === "svg") {
@@ -1863,6 +1886,19 @@ export const App: React.FC = () => {
                 [];
               return (
                 <>
+                  {!activePreset?.glb && !customGlbBytes && (
+                    <div className="asset-free-card" style={{ marginTop: "4px" }}>
+                      <div className="asset-free-title">2D UV2 Preset Mode</div>
+                      <p className="muted-note" style={{ marginBottom: "6px" }}>
+                        117 vehicle UV2 layouts active (0 Rockstar 3D files). 3D preview uses
+                        Reference Coupe — drop any <code>.glb</code> to upgrade 3D mesh.
+                      </p>
+                      <label className="btn-primary small file-btn">
+                        <Box size={12} /> Load / Drop .glb
+                        <input type="file" accept=".glb,.gltf" onChange={handleLoadCustomGlb} />
+                      </label>
+                    </div>
+                  )}
                   {panels.length > 0 && (
                     <div style={{ marginBottom: "8px" }}>
                       <div className="field-label" style={{ marginBottom: "3px" }}>

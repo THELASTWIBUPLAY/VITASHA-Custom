@@ -1,0 +1,61 @@
+{
+  "vehicle_id": "voyager",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from voyager_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.2388,
+      "width": 0.9383,
+      "height": 0.2553,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0804,
+      "width": 0.2864,
+      "height": 0.1528,
+      "color": "#fb7185"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.0344,
+      "y": 0.4743,
+      "width": 0.9039,
+      "height": 0.2887,
+      "color": "#34d399"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.658,
+      "width": 0.9383,
+      "height": 0.3403,
+      "color": "#38bdf8"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0291,
+      "y": 0.0,
+      "width": 0.9332,
+      "height": 0.7364,
+      "color": "#60a5fa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

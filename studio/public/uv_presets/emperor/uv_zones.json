@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "emperor",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from emperor_hi.zft with per-panel bounds.",
+  "zones": {
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3702,
+      "y": 0.5324,
+      "width": 0.3308,
+      "height": 0.2712,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0076,
+      "y": 0.4338,
+      "width": 0.365,
+      "height": 0.4503,
+      "color": "#a78bfa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.331,
+      "width": 1.0,
+      "height": 0.2445,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.4787,
+      "height": 0.1726,
+      "color": "#fb7185"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0856,
+      "y": 0.0569,
+      "width": 0.3009,
+      "height": 0.1556,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7115,
+      "y": 0.4529,
+      "width": 0.257,
+      "height": 0.3493,
+      "color": "#fbbf24"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.7394,
+      "width": 0.9279,
+      "height": 0.2485,
+      "color": "#38bdf8"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

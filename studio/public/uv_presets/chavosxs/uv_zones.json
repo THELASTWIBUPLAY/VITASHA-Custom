@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "chavosxs",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from chavosxs_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.1158,
+      "y": 0.2436,
+      "width": 0.7919,
+      "height": 0.2816,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4047,
+      "y": 0.0,
+      "width": 0.5953,
+      "height": 0.2178,
+      "color": "#60a5fa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.2527,
+      "y": 0.424,
+      "width": 0.6223,
+      "height": 0.3807,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0739,
+      "width": 0.4261,
+      "height": 0.1095,
+      "color": "#fb7185"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7753,
+      "y": 0.4073,
+      "width": 0.1708,
+      "height": 0.4166,
+      "color": "#fbbf24"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0186,
+      "y": 0.3708,
+      "width": 0.2883,
+      "height": 0.4462,
+      "color": "#a78bfa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.1158,
+      "y": 0.7035,
+      "width": 0.7886,
+      "height": 0.2815,
+      "color": "#38bdf8"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

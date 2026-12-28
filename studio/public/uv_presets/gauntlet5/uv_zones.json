@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "gauntlet5",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from gauntlet5_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0522,
+      "y": 0.7142,
+      "width": 0.8965,
+      "height": 0.2733,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0009,
+      "y": 0.3394,
+      "width": 0.379,
+      "height": 0.4044,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4352,
+      "y": 0.3985,
+      "width": 0.4129,
+      "height": 0.4281,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0012,
+      "y": 0.0,
+      "width": 0.3397,
+      "height": 0.1131,
+      "color": "#fb7185"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0522,
+      "y": 0.2376,
+      "width": 0.8965,
+      "height": 0.2734,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.103,
+      "width": 0.3492,
+      "height": 0.1541,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.8261,
+      "y": 0.3777,
+      "width": 0.1549,
+      "height": 0.3717,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

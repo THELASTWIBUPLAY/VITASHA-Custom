@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "primo",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from primo_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.032,
+      "y": 0.7205,
+      "width": 0.9441,
+      "height": 0.2688,
+      "color": "#38bdf8"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.001,
+      "y": 0.0,
+      "width": 0.5343,
+      "height": 0.1191,
+      "color": "#fb7185"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.3658,
+      "width": 0.3061,
+      "height": 0.4972,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.2888,
+      "y": 0.4067,
+      "width": 0.4667,
+      "height": 0.4119,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4061,
+      "y": 0.0148,
+      "width": 0.5939,
+      "height": 0.1732,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.032,
+      "y": 0.237,
+      "width": 0.9441,
+      "height": 0.2677,
+      "color": "#f472b6"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.784,
+      "y": 0.4553,
+      "width": 0.216,
+      "height": 0.3723,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

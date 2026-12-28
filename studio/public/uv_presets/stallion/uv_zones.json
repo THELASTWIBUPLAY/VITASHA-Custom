@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "stallion",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from stallion_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0505,
+      "y": 0.2988,
+      "width": 0.9495,
+      "height": 0.2494,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.8228,
+      "y": 0.4357,
+      "width": 0.0769,
+      "height": 0.4102,
+      "color": "#34d399"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0369,
+      "y": 0.7399,
+      "width": 0.9631,
+      "height": 0.2534,
+      "color": "#38bdf8"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.2382,
+      "y": 0.0441,
+      "width": 0.4182,
+      "height": 0.2974,
+      "color": "#fb7185"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0364,
+      "y": 0.4068,
+      "width": 0.3538,
+      "height": 0.4755,
+      "color": "#a78bfa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.8312,
+      "y": 0.4899,
+      "width": 0.1688,
+      "height": 0.3941,
+      "color": "#fbbf24"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.6613,
+      "y": 0.191,
+      "width": 0.3387,
+      "height": 0.105,
+      "color": "#60a5fa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

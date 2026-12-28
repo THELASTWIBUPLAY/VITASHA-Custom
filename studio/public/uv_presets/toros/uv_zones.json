@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "toros",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from toros_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0062,
+      "y": 0.6989,
+      "width": 0.838,
+      "height": 0.2935,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.318,
+      "y": 0.4164,
+      "width": 0.5219,
+      "height": 0.3919,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4662,
+      "y": 0.0,
+      "width": 0.5338,
+      "height": 0.3415,
+      "color": "#60a5fa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.4896,
+      "height": 0.1391,
+      "color": "#fb7185"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.1252,
+      "y": 0.0971,
+      "width": 0.2371,
+      "height": 0.091,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.101,
+      "y": 0.2325,
+      "width": 0.7432,
+      "height": 0.2935,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0053,
+      "y": 0.3813,
+      "width": 0.2969,
+      "height": 0.4545,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

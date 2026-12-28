@@ -9,6 +9,7 @@ export interface TemplateGalleryVehicle {
   heatmap?: string;
   wireframe?: string;
   template_2048?: string;
+  uv_zones?: string;
   glb?: string;
   defaultTargetHash?: string;
   defaultMaskHash?: string;

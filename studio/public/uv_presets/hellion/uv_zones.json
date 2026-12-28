@@ -1,0 +1,70 @@
+{
+  "vehicle_id": "hellion",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from hellion_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0536,
+      "y": 0.209,
+      "width": 0.842,
+      "height": 0.2859,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.46,
+      "width": 0.2868,
+      "height": 0.2938,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.391,
+      "y": 0.4511,
+      "width": 0.4647,
+      "height": 0.3084,
+      "color": "#34d399"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0536,
+      "y": 0.7177,
+      "width": 0.8433,
+      "height": 0.2823,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.6587,
+      "y": 0.8299,
+      "width": 0.2426,
+      "height": 0.079,
+      "color": "#fbbf24"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.7004,
+      "y": 0.0,
+      "width": 0.2996,
+      "height": 0.2581,
+      "color": "#60a5fa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

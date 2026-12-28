@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "thrax",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from thrax_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.6264,
+      "width": 0.999,
+      "height": 0.3736,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0029,
+      "y": 0.3771,
+      "width": 0.3611,
+      "height": 0.5271,
+      "color": "#a78bfa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.5512,
+      "y": 0.0,
+      "width": 0.4488,
+      "height": 0.103,
+      "color": "#fb7185"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3359,
+      "y": 0.1647,
+      "width": 0.6641,
+      "height": 0.6742,
+      "color": "#34d399"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.1384,
+      "width": 0.9672,
+      "height": 0.5166,
+      "color": "#f472b6"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0,
+      "y": 0.4833,
+      "width": 0.2977,
+      "height": 0.3147,
+      "color": "#fbbf24"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.5727,
+      "height": 0.4001,
+      "color": "#60a5fa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

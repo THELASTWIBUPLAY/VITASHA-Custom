@@ -13,6 +13,7 @@
     "studio": "vite --config studio/vite.config.ts",
     "studio:build": "vite build --config studio/vite.config.ts",
     "extract-vehicles": "python scripts/extract_vehicles.py",
+    "export:uv-presets": "python scripts/export_uv_presets.py",
     "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package_release.ps1"
   },
   "devDependencies": {

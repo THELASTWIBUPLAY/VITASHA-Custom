@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "verus",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from verus_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0057,
+      "y": 0.0104,
+      "width": 0.6685,
+      "height": 0.268,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.894,
+      "color": "#fb7185"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0125,
+      "width": 0.9987,
+      "height": 0.9875,
+      "color": "#60a5fa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.0388,
+      "y": 0.0323,
+      "width": 0.5188,
+      "height": 0.9597,
+      "color": "#34d399"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0057,
+      "y": 0.211,
+      "width": 0.9634,
+      "height": 0.3296,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.8032,
+      "y": 0.7398,
+      "width": 0.119,
+      "height": 0.082,
+      "color": "#a78bfa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.1231,
+      "y": 0.5915,
+      "width": 0.1375,
+      "height": 0.4048,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

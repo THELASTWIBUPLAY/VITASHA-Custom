@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "bandito",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from bandito_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0809,
+      "y": 0.6738,
+      "width": 0.9191,
+      "height": 0.324,
+      "color": "#38bdf8"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.1805,
+      "y": 0.0833,
+      "width": 0.8195,
+      "height": 0.9167,
+      "color": "#60a5fa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.7784,
+      "height": 0.9963,
+      "color": "#fb7185"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0816,
+      "y": 0.8278,
+      "width": 0.2717,
+      "height": 0.0501,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.0,
+      "y": 0.6323,
+      "width": 0.2471,
+      "height": 0.191,
+      "color": "#34d399"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.1517,
+      "y": 0.042,
+      "width": 0.3947,
+      "height": 0.3091,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.3428,
+      "width": 1.0,
+      "height": 0.3919,
+      "color": "#f472b6"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

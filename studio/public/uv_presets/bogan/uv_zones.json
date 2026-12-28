@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "bogan",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from bogan_hi.zft with per-panel bounds.",
+  "zones": {
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4102,
+      "y": 0.4266,
+      "width": 0.4694,
+      "height": 0.3847,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0019,
+      "y": 0.0,
+      "width": 0.5049,
+      "height": 0.1284,
+      "color": "#fb7185"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0097,
+      "y": 0.7337,
+      "width": 0.9903,
+      "height": 0.2581,
+      "color": "#38bdf8"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.1159,
+      "width": 0.9863,
+      "height": 0.207,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7161,
+      "y": 0.1138,
+      "width": 0.2819,
+      "height": 0.2079,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0097,
+      "y": 0.2432,
+      "width": 0.9903,
+      "height": 0.2595,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.001,
+      "y": 0.4575,
+      "width": 0.2697,
+      "height": 0.3201,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

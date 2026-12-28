@@ -1,0 +1,88 @@
+{
+  "vehicle_id": "coquette4",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from coquette4_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0743,
+      "y": 0.6749,
+      "width": 0.8284,
+      "height": 0.3251,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.2905,
+      "y": 0.4191,
+      "width": 0.5823,
+      "height": 0.4175,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.52,
+      "height": 0.274,
+      "color": "#fb7185"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4788,
+      "y": 0.0027,
+      "width": 0.5212,
+      "height": 0.2477,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0743,
+      "y": 0.253,
+      "width": 0.8284,
+      "height": 0.3054,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.6168,
+      "y": 0.3853,
+      "width": 0.3091,
+      "height": 0.4851,
+      "color": "#a78bfa"
+    },
+    "spoiler": {
+      "id": "spoiler",
+      "label": "Spoiler",
+      "x": 0.8722,
+      "y": 0.4318,
+      "width": 0.1121,
+      "height": 0.3921,
+      "color": "#14b8a6"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0917,
+      "y": 0.4067,
+      "width": 0.2205,
+      "height": 0.4369,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

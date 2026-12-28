@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "dorado",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from dorado_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0838,
+      "y": 0.6867,
+      "width": 0.8955,
+      "height": 0.3133,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4214,
+      "y": 0.4675,
+      "width": 0.4763,
+      "height": 0.2573,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0674,
+      "y": 0.4271,
+      "width": 0.3521,
+      "height": 0.4067,
+      "color": "#a78bfa"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0096,
+      "y": 0.1696,
+      "width": 0.2835,
+      "height": 0.1025,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0328,
+      "y": 0.03,
+      "width": 0.2396,
+      "height": 0.0598,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0837,
+      "y": 0.1889,
+      "width": 0.8956,
+      "height": 0.3167,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.2679,
+      "y": 0.0,
+      "width": 0.4098,
+      "height": 0.1188,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

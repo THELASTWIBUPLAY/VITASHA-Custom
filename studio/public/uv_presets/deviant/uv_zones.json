@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "deviant",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from deviant_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0396,
+      "y": 0.6188,
+      "width": 0.959,
+      "height": 0.3811,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3488,
+      "y": 0.4067,
+      "width": 0.6079,
+      "height": 0.4352,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.3803,
+      "y": 0.0037,
+      "width": 0.3695,
+      "height": 0.1943,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0396,
+      "y": 0.246,
+      "width": 0.959,
+      "height": 0.3873,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0202,
+      "y": 0.0009,
+      "width": 0.3528,
+      "height": 0.1698,
+      "color": "#fb7185"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.8381,
+      "y": 0.4101,
+      "width": 0.1522,
+      "height": 0.426,
+      "color": "#fbbf24"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.3868,
+      "width": 0.3893,
+      "height": 0.4723,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

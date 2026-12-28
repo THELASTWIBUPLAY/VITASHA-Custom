@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "growler",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from growler_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.2404,
+      "width": 0.8239,
+      "height": 0.3236,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0005,
+      "width": 0.5399,
+      "height": 0.3082,
+      "color": "#60a5fa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3289,
+      "y": 0.4605,
+      "width": 0.4274,
+      "height": 0.3805,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.476,
+      "y": 0.0189,
+      "width": 0.524,
+      "height": 0.2108,
+      "color": "#fb7185"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.7452,
+      "width": 0.8178,
+      "height": 0.2433,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0005,
+      "y": 0.4494,
+      "width": 0.351,
+      "height": 0.4285,
+      "color": "#a78bfa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.6137,
+      "y": 0.4645,
+      "width": 0.3097,
+      "height": 0.3724,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

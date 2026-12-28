@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "parkland",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from parkland_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0131,
+      "y": 0.2977,
+      "width": 0.9869,
+      "height": 0.2554,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.4254,
+      "height": 0.1309,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.4592,
+      "y": 0.1954,
+      "width": 0.23,
+      "height": 0.0848,
+      "color": "#fbbf24"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3884,
+      "y": 0.5156,
+      "width": 0.4436,
+      "height": 0.2609,
+      "color": "#34d399"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0131,
+      "y": 0.7386,
+      "width": 0.9869,
+      "height": 0.2557,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0047,
+      "y": 0.4084,
+      "width": 0.3529,
+      "height": 0.4752,
+      "color": "#a78bfa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.4089,
+      "y": 0.0,
+      "width": 0.4788,
+      "height": 0.1496,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

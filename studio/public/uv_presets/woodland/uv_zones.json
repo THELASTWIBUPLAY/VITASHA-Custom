@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "woodland",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from woodland_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.1347,
+      "y": 0.2534,
+      "width": 0.8322,
+      "height": 0.3367,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4509,
+      "y": 0.4944,
+      "width": 0.4432,
+      "height": 0.2577,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.4173,
+      "height": 0.1545,
+      "color": "#fb7185"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.4108,
+      "y": 0.0016,
+      "width": 0.3665,
+      "height": 0.1665,
+      "color": "#fbbf24"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0058,
+      "y": 0.1404,
+      "width": 0.8779,
+      "height": 0.2091,
+      "color": "#60a5fa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.1347,
+      "y": 0.701,
+      "width": 0.8314,
+      "height": 0.2922,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0313,
+      "y": 0.3314,
+      "width": 0.3569,
+      "height": 0.4716,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

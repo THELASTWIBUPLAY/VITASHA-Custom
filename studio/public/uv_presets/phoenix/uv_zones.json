@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "phoenix",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from phoenix_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0311,
+      "y": 0.2491,
+      "width": 0.9641,
+      "height": 0.2593,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3332,
+      "y": 0.3771,
+      "width": 0.5548,
+      "height": 0.4719,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.5742,
+      "y": 0.001,
+      "width": 0.4233,
+      "height": 0.1345,
+      "color": "#60a5fa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0429,
+      "y": 0.6973,
+      "width": 0.9523,
+      "height": 0.3027,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.8351,
+      "y": 0.4097,
+      "width": 0.1522,
+      "height": 0.4072,
+      "color": "#fbbf24"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.3489,
+      "height": 0.1767,
+      "color": "#fb7185"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0153,
+      "y": 0.3602,
+      "width": 0.3667,
+      "height": 0.5062,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "allander",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from allander_hi.zft with per-panel bounds.",
+  "zones": {
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0005,
+      "y": 0.1785,
+      "width": 0.8528,
+      "height": 0.3325,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.3535,
+      "width": 0.7611,
+      "height": 0.3388,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.5514,
+      "y": 0.0051,
+      "width": 0.3131,
+      "height": 0.2448,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.006,
+      "y": 0.0,
+      "width": 0.5641,
+      "height": 0.194,
+      "color": "#fb7185"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.8494,
+      "y": 0.0,
+      "width": 0.1089,
+      "height": 0.257,
+      "color": "#fbbf24"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.6894,
+      "width": 0.7596,
+      "height": 0.3076,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.7435,
+      "y": 0.309,
+      "width": 0.2565,
+      "height": 0.3457,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

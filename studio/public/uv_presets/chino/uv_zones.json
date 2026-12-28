@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "chino",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from chino_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.3122,
+      "width": 0.973,
+      "height": 0.2195,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3487,
+      "y": 0.4284,
+      "width": 0.4385,
+      "height": 0.4417,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.428,
+      "width": 0.3813,
+      "height": 0.4423,
+      "color": "#a78bfa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.7758,
+      "width": 0.973,
+      "height": 0.2105,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7088,
+      "y": 0.4376,
+      "width": 0.2649,
+      "height": 0.4233,
+      "color": "#fbbf24"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.534,
+      "y": 0.0,
+      "width": 0.4566,
+      "height": 0.1024,
+      "color": "#60a5fa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0019,
+      "width": 0.4916,
+      "height": 0.0837,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

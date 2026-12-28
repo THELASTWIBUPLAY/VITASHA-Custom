@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "tempesta",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from tempesta_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.668,
+      "width": 0.967,
+      "height": 0.332,
+      "color": "#38bdf8"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.9689,
+      "color": "#60a5fa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.284,
+      "y": 0.3727,
+      "width": 0.683,
+      "height": 0.4658,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.6813,
+      "y": 0.4997,
+      "width": 0.308,
+      "height": 0.2119,
+      "color": "#a78bfa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.4656,
+      "y": 0.0865,
+      "width": 0.5338,
+      "height": 0.1304,
+      "color": "#fb7185"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.1331,
+      "width": 0.967,
+      "height": 0.4102,
+      "color": "#f472b6"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0652,
+      "y": 0.3328,
+      "width": 0.2344,
+      "height": 0.5457,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "akane",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from akane_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.1127,
+      "y": 0.7016,
+      "width": 0.7003,
+      "height": 0.2952,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3165,
+      "y": 0.3987,
+      "width": 0.4401,
+      "height": 0.3616,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.6651,
+      "y": 0.0,
+      "width": 0.3349,
+      "height": 0.1553,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7381,
+      "y": 0.3643,
+      "width": 0.0637,
+      "height": 0.4351,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.1127,
+      "y": 0.2405,
+      "width": 0.7003,
+      "height": 0.2943,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0108,
+      "y": 0.4072,
+      "width": 0.226,
+      "height": 0.4279,
+      "color": "#a78bfa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.2429,
+      "y": 0.1269,
+      "width": 0.4722,
+      "height": 0.2166,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

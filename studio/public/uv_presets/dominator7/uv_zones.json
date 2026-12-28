@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "dominator7",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from dominator7_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.2745,
+      "width": 0.8494,
+      "height": 0.2617,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0059,
+      "y": 0.5038,
+      "width": 0.328,
+      "height": 0.3677,
+      "color": "#a78bfa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3089,
+      "y": 0.4149,
+      "width": 0.5269,
+      "height": 0.455,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.45,
+      "y": 0.1371,
+      "width": 0.5463,
+      "height": 0.1234,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0,
+      "y": 0.1619,
+      "width": 0.2676,
+      "height": 0.1831,
+      "color": "#fbbf24"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.7407,
+      "width": 0.8432,
+      "height": 0.2566,
+      "color": "#38bdf8"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0185,
+      "width": 0.5324,
+      "height": 0.1466,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

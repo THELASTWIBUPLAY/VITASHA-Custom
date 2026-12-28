@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "transgressor",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from transgressor_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.7512,
+      "width": 0.9615,
+      "height": 0.2455,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.692,
+      "y": 0.4184,
+      "width": 0.2951,
+      "height": 0.4439,
+      "color": "#fbbf24"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3451,
+      "y": 0.4304,
+      "width": 0.4791,
+      "height": 0.4199,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.3643,
+      "y": 0.0002,
+      "width": 0.3626,
+      "height": 0.1328,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.284,
+      "width": 0.9615,
+      "height": 0.3873,
+      "color": "#f472b6"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0005,
+      "y": 0.4083,
+      "width": 0.3892,
+      "height": 0.4601,
+      "color": "#a78bfa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0012,
+      "width": 0.3702,
+      "height": 0.1382,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "vamos",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from vamos_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0397,
+      "y": 0.2286,
+      "width": 0.9552,
+      "height": 0.2739,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.316,
+      "y": 0.0005,
+      "width": 0.4752,
+      "height": 0.0813,
+      "color": "#60a5fa"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3698,
+      "y": 0.3903,
+      "width": 0.492,
+      "height": 0.4369,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.3686,
+      "width": 0.421,
+      "height": 0.3854,
+      "color": "#a78bfa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0414,
+      "y": 0.715,
+      "width": 0.9535,
+      "height": 0.2739,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.0015,
+      "y": 0.0,
+      "width": 0.317,
+      "height": 0.18,
+      "color": "#fbbf24"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.3085,
+      "y": 0.0705,
+      "width": 0.416,
+      "height": 0.0692,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

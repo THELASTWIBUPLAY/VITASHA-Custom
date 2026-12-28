@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "outlaw",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from outlaw_hi.zft with per-panel bounds.",
+  "zones": {
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0106,
+      "y": 0.012,
+      "width": 0.9887,
+      "height": 0.9741,
+      "color": "#60a5fa"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0009,
+      "y": 0.0202,
+      "width": 0.9645,
+      "height": 0.639,
+      "color": "#f472b6"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.6751,
+      "y": 0.4048,
+      "width": 0.3153,
+      "height": 0.4303,
+      "color": "#34d399"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.6387,
+      "y": 0.0096,
+      "width": 0.3202,
+      "height": 0.0483,
+      "color": "#fbbf24"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0009,
+      "y": 0.5806,
+      "width": 0.9672,
+      "height": 0.4138,
+      "color": "#38bdf8"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0317,
+      "y": 0.0,
+      "width": 0.2509,
+      "height": 0.3532,
+      "color": "#fb7185"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.371,
+      "width": 0.3477,
+      "height": 0.5825,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

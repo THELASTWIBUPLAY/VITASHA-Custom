@@ -1,0 +1,88 @@
+{
+  "vehicle_id": "elegy",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from elegy_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0772,
+      "y": 0.7131,
+      "width": 0.8496,
+      "height": 0.2799,
+      "color": "#38bdf8"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4241,
+      "y": 0.481,
+      "width": 0.2601,
+      "height": 0.2666,
+      "color": "#34d399"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.5341,
+      "y": 0.0,
+      "width": 0.3799,
+      "height": 0.1313,
+      "color": "#60a5fa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0027,
+      "y": 0.0,
+      "width": 0.5425,
+      "height": 0.2025,
+      "color": "#fb7185"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0772,
+      "y": 0.232,
+      "width": 0.85,
+      "height": 0.2799,
+      "color": "#f472b6"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7048,
+      "y": 0.3842,
+      "width": 0.2703,
+      "height": 0.3753,
+      "color": "#fbbf24"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0,
+      "y": 0.4587,
+      "width": 0.3497,
+      "height": 0.4032,
+      "color": "#a78bfa"
+    },
+    "spoiler": {
+      "id": "spoiler",
+      "label": "Spoiler",
+      "x": 0.9522,
+      "y": 0.6992,
+      "width": 0.0415,
+      "height": 0.2888,
+      "color": "#14b8a6"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

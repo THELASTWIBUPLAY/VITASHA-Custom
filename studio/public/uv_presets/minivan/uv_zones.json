@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "minivan",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from minivan_hi.zft with per-panel bounds.",
+  "zones": {
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0,
+      "y": 0.1623,
+      "width": 0.7952,
+      "height": 0.2885,
+      "color": "#f472b6"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.6739,
+      "height": 0.2226,
+      "color": "#fb7185"
+    },
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.1318,
+      "y": 0.7321,
+      "width": 0.4291,
+      "height": 0.2504,
+      "color": "#34d399"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.8001,
+      "y": 0.2892,
+      "width": 0.1952,
+      "height": 0.3179,
+      "color": "#a78bfa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0,
+      "y": 0.4501,
+      "width": 0.7952,
+      "height": 0.2841,
+      "color": "#38bdf8"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4827,
+      "y": 0.0,
+      "width": 0.5173,
+      "height": 0.1166,
+      "color": "#60a5fa"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.6996,
+      "y": 0.6553,
+      "width": 0.2689,
+      "height": 0.0964,
+      "color": "#fbbf24"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

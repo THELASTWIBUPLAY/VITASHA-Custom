@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "arcturus",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from arcturus_hi.zft with per-panel bounds.",
+  "zones": {
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.4025,
+      "y": 0.4832,
+      "width": 0.4159,
+      "height": 0.3433,
+      "color": "#34d399"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7773,
+      "y": 0.5356,
+      "width": 0.2227,
+      "height": 0.3273,
+      "color": "#fbbf24"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0793,
+      "y": 0.3224,
+      "width": 0.8893,
+      "height": 0.2271,
+      "color": "#f472b6"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0793,
+      "y": 0.7596,
+      "width": 0.8893,
+      "height": 0.2277,
+      "color": "#38bdf8"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0331,
+      "y": 0.4315,
+      "width": 0.3551,
+      "height": 0.4473,
+      "color": "#a78bfa"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.4102,
+      "y": 0.0264,
+      "width": 0.5898,
+      "height": 0.1489,
+      "color": "#60a5fa"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.4809,
+      "height": 0.1003,
+      "color": "#fb7185"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}

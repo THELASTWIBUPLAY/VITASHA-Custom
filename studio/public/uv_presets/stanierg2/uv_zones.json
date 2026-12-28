@@ -1,0 +1,79 @@
+{
+  "vehicle_id": "stanierg2",
+  "uv_template_version": "2.1.0",
+  "notes": "Extracted native UV2 (TEXCOORD_2) from stanierg2_hi.zft with per-panel bounds.",
+  "zones": {
+    "roof": {
+      "id": "roof",
+      "label": "Roof",
+      "x": 0.3639,
+      "y": 0.4241,
+      "width": 0.4215,
+      "height": 0.3731,
+      "color": "#34d399"
+    },
+    "front_bumper": {
+      "id": "front_bumper",
+      "label": "Front Bumper",
+      "x": 0.0322,
+      "y": 0.116,
+      "width": 0.4951,
+      "height": 0.1427,
+      "color": "#fb7185"
+    },
+    "body_right": {
+      "id": "body_right",
+      "label": "Body Right",
+      "x": 0.0317,
+      "y": 0.2337,
+      "width": 0.9415,
+      "height": 0.2765,
+      "color": "#f472b6"
+    },
+    "rear_bumper": {
+      "id": "rear_bumper",
+      "label": "Rear Bumper",
+      "x": 0.0,
+      "y": 0.0009,
+      "width": 0.6636,
+      "height": 0.1195,
+      "color": "#60a5fa"
+    },
+    "body_left": {
+      "id": "body_left",
+      "label": "Body Left",
+      "x": 0.0323,
+      "y": 0.7408,
+      "width": 0.9384,
+      "height": 0.2592,
+      "color": "#38bdf8"
+    },
+    "trunk": {
+      "id": "trunk",
+      "label": "Trunk",
+      "x": 0.7613,
+      "y": 0.4697,
+      "width": 0.1945,
+      "height": 0.3016,
+      "color": "#fbbf24"
+    },
+    "hood": {
+      "id": "hood",
+      "label": "Hood",
+      "x": 0.0375,
+      "y": 0.4582,
+      "width": 0.3004,
+      "height": 0.3252,
+      "color": "#a78bfa"
+    },
+    "full_uv": {
+      "id": "full_uv",
+      "label": "Full UV Canvas",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0,
+      "color": "#94a3b8"
+    }
+  }
+}
