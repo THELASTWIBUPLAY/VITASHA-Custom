@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.4`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.7.4` Alpha)**
+> **Status: Active Development (`v0.8.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,9 +20,14 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.7.4`
-- **Cold-Slot `Preview Clone [R / X]` (`FindColdPreviewPart`) & Full 256+ Part Copy:** Overcomes GTA VI's VRAM texture cache cleanly by selecting an uncached full-color livery slot *strictly on the disposable clone `new_car`*, copying all `>128` non-livery parts (fixing paint/trim truncation), waiting 1 frame before seating the player, and leaving the player's real Personal Vehicle completely untouched (`0%` savedata risk).
-- **Early-Boot Pin Auto-Load (`EarlyBootPinMain`):** Arms the pinned startup livery ~0.3s after `VITASHA.asi` attaches (before savegame loading streams vehicle textures into VRAM), so reloading into your real saved car applies the pinned RAM swap right on boot.
+### What's New in `v0.8.0`
+- **Hybrid Cold `part_id` Sandbox Engine (`VITASHA.asi v0.8.0`):**
+  - Both **`Apply [Enter / A]`** and **`Preview [R / X]`** now switch cleanly to a cold/uncached `part_id` (`FindColdPreviewPart` + MRU/LRU `g_hot_diff_hashes` VRAM tracker) so both fresh spawned un-liveried vehicles (e.g. `sultan`) and cars after Pin/Unpin cycles render immediately (`reads > 0`).
+  - **Automatic Story-Save Protection (`IS_ENTITY_A_MISSION_ENTITY` + ViceHook `holdGameSaves`):** Persistent Story/Personal Vehicles are automatically cloned once into a disposable **Sandbox Clone** (copying all `256+` paint/wheel/kit parts while leaving the real saved car & savedata 100% untouched). Once inside a Sandbox Clone or transient vehicle (`!IsEntityAMissionEntity`), subsequent **`Apply`** and **`Revert [Del / Y]`** swap `part_id` **instantaneously in-place (`<0.1s`)**—so `Revert` immediately restores stock vanilla (or clean paint) right on screen.
+
+### Highlights from `v0.7.4`
+- **Cold-Slot `Preview Clone [R / X]` (`FindColdPreviewPart`) & Full 256+ Part Copy:** Selects uncached full-color/masked livery slots strictly on disposable clones and leaves real Personal Vehicles untouched (`0%` savedata risk).
+- **Early-Boot Pin Auto-Load (`EarlyBootPinMain`):** Arms pinned startup liveries ~0.3s after `VITASHA.asi` attaches before savegames stream vehicle textures into VRAM.
 
 ### Highlights from `v0.7.3`
 - **Smart Equipped-Slot Auto-Match (`ResolvePartTextureBinding` + `scripts/export_part_map.py`):** `VITASHA.asi` reads your car's currently equipped livery part read-only (`getVehicleParts`) and automatically routes `textureReplace` (plus auto-generated `textures/livery_01_mask.png` in `bridge.ts`) directly onto your active slot's hash (`602` mapped part IDs via `part_hash_map.tsv`), so packs activate cleanly without calling `addVehiclePart`/`removeVehiclePart` on your Personal Vehicle.

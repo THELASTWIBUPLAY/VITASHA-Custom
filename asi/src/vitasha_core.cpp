@@ -553,10 +553,18 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
                          const std::string& hot_diff_hash,
                          uint32_t also_avoid_part_id,
                          bool has_mask_png,
-                         PartTextureBinding* out) {
+                         PartTextureBinding* out,
+                         const std::vector<std::string>& extra_hot_hashes) {
   if (!out || vehicle_id.empty()) return false;
   const std::string vid = ToLowerAscii(vehicle_id);
   const std::string hot_diff = InferHexHash16(hot_diff_hash);
+
+  std::vector<std::string> extra_hot;
+  extra_hot.reserve(extra_hot_hashes.size());
+  for (const auto& h : extra_hot_hashes) {
+    const std::string h16 = InferHexHash16(h);
+    if (!h16.empty()) extra_hot.push_back(h16);
+  }
 
   std::vector<PartTextureBinding> candidates;
   for (const auto& entry : kBuiltinPartMaps) {
@@ -586,23 +594,42 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
     }
   }
 
-  auto try_pick = [&](bool require_maskless, bool enforce_also_avoid) -> bool {
+  auto try_pick = [&](bool require_maskless, bool enforce_also_avoid, bool enforce_extra_hot) -> bool {
+    const PartTextureBinding* best_lru = nullptr;
+    std::size_t best_lru_pos = static_cast<std::size_t>(-1);
     for (const auto& c : candidates) {
       if (c.part_id == 0 || c.part_id == hot_part_id) continue;
       if (enforce_also_avoid && also_avoid_part_id != 0 && c.part_id == also_avoid_part_id) continue;
       if (!hot_diff.empty() && c.diff_hash == hot_diff) continue;
       if (require_maskless && !c.mask_hash.empty()) continue;
       if (!c.mask_hash.empty() && !has_mask_png) continue;
-      *out = c;
+      const auto it = std::find(extra_hot.begin(), extra_hot.end(), c.diff_hash);
+      if (enforce_extra_hot && it != extra_hot.end()) continue;
+      if (it == extra_hot.end()) {
+        *out = c;
+        return true;
+      }
+      const std::size_t pos = static_cast<std::size_t>(std::distance(extra_hot.begin(), it));
+      if (!best_lru || pos < best_lru_pos) {
+        best_lru = &c;
+        best_lru_pos = pos;
+      }
+    }
+    if (best_lru) {
+      *out = *best_lru;
       return true;
     }
     return false;
   };
 
-  if (try_pick(true, true)) return true;
-  if (try_pick(false, true)) return true;
-  if (try_pick(true, false)) return true;
-  return try_pick(false, false);
+  // Prefer truly uncached hashes first; if every alternate hash has been used, pick LRU oldest.
+  for (bool enforce_hot : {true, false}) {
+    if (try_pick(true, true, enforce_hot)) return true;
+    if (try_pick(false, true, enforce_hot)) return true;
+    if (try_pick(true, false, enforce_hot)) return true;
+    if (try_pick(false, false, enforce_hot)) return true;
+  }
+  return false;
 }
 
 std::string IdentifyVehicleIdByModelKey(uint64_t model_key) {

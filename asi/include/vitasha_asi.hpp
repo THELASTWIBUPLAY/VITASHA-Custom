@@ -164,7 +164,8 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
                          const std::string& hot_diff_hash,
                          uint32_t also_avoid_part_id,
                          bool has_mask_png,
-                         PartTextureBinding* out);
+                         PartTextureBinding* out,
+                         const std::vector<std::string>& extra_hot_hashes = {});
 
 /**
  * Returns known stock livery part IDs (customizable + bespoke slots) for optional clean part switching.
