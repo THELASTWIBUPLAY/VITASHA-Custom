@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.8.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.8.1` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.8.0`
+### Pembaruan di `v0.8.1`
+- **Prioritas Slot Mod Shop UV2 Penuh (`export_part_map.py` + `vitasha_core.cpp`):** Menyaring 199 slot parsial `0x3FCBD073` (seperti `0x379DB02E` pada `elegy` & `0x5FC83147` pada `sultan`) yang menyebabkan stiker menumpuk setengah dengan tekstur lama, dan otomatis memilih slot bengkel Mod Shop `0x46268FEE` yang bersih (`Spymaid` / `CSI` pada `elegy`, `Grease Nation` / `CSI` / `Guffy` pada `sultan`) lengkap dengan `livery_01_mask.png`.
+- **Anti-Polusi Cache Mipmap VRAM & Full `256+` Part Strip (`dllmain.cpp`):** Mewajibkan duduk di mobil target saat `Apply` agar tekstur bawaan (`9020be3013f8e83b`) tidak terkotori mipmap rendah di VRAM saat menekan tombol dari luar mobil, membaca/menghapus seluruh `>128` part via `GetAllVehicleParts`, serta memastikan **`Revert [Del / Y]`** tetap mereset `g_preview_clone` ke livery asli/cat polos meski ditekan sambil berdiri di luar mobil.
+
+### Sorotan `v0.8.0`
 - **Hybrid Cold `part_id` Sandbox Engine (`VITASHA.asi v0.8.0`):**
   - Baik **`Apply [Enter / A]`** maupun **`Preview [R / X]`** kini otomatis berpindah memakai `part_id` dingin/uncached (`FindColdPreviewPart` + pelacak hash VRAM `g_hot_diff_hashes`), sehingga mobil spawn polos tanpa livery (seperti `sultan`) maupun mobil setelah siklus Pin/Unpin langsung men-stream stiker secara instan (`reads > 0`).
   - **Proteksi Savedata Otomatis (`IS_ENTITY_A_MISSION_ENTITY` + ViceHook `holdGameSaves`):** Jika kamu sedang menaiki mobil Story/Personal yang terikat savedata, `Apply` otomatis membuat 1 **Sandbox Clone** (menyalin semua `256+` part cat/velg/bodykit dan membiarkan mobil savedata aslimu utuh 100%). Begitu berada di Sandbox Clone atau mobil spawn sementara (`!IsEntityAMissionEntity`), **`Apply`** maupun **`Revert [Del / Y]`** menukar `part_id` **langsung di tempat (`<0.1s`)** tanpa perlu respawn lagi — sehingga `Revert` langsung mengembalikan livery bawaan (seperti Yago) atau cat polos di layar seketika, dengan `0%` risiko merusak savedata!

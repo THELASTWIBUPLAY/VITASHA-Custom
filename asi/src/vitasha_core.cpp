@@ -447,27 +447,29 @@ struct BuiltinPartMapEntry {
   const char* vehicle_id;
   const char* diff_hash;
   const char* mask_hash;
+  bool modshop_uv2;
+  bool exclude_cold;
 };
 
 constexpr BuiltinPartMapEntry kBuiltinPartMaps[] = {
     // Elegy (verified from vehicleinfo.zmt + vehicleinfostr.zmt)
-    {0x867D790Eu, "elegy", "9020be3013f8e83b", ""},                  // Jason/Yago Story Bespoke (Maskless)
-    {0x379DB02Eu, "elegy", "b9f8a5b64d66f739", ""},                  // Willie Bespoke (Maskless)
-    {0x857632AAu, "elegy", "1e943e9494843fd3", "d927aaa97c351581"},  // CSI Anime Special Edition #1
-    {0x9BB85F2Eu, "elegy", "1e943e9494843fd3", "d927aaa97c351581"},  // CSI Anime Special Edition #2
-    {0x580D75B2u, "elegy", "f347e80ce4c06af7", "730af52e55712f34"},  // Spymaid X Edition #1
-    {0x292697E5u, "elegy", "f347e80ce4c06af7", "730af52e55712f34"},  // Spymaid X Edition #2
+    {0x867D790Eu, "elegy", "9020be3013f8e83b", "", false, true},                  // Jason/Yago Story Preset (keep for detection/strip only)
+    {0x379DB02Eu, "elegy", "b9f8a5b64d66f739", "", false, true},                  // 0x3FCBD073 partial wrap — never pick for cold swap!
+    {0x580D75B2u, "elegy", "f347e80ce4c06af7", "730af52e55712f34", true, false},  // Spymaid X Edition #1 (Mod Shop 0x46268FEE, C897=0)
+    {0x292697E5u, "elegy", "f347e80ce4c06af7", "730af52e55712f34", true, false},  // Spymaid X Edition #2 (Mod Shop 0x46268FEE)
+    {0x857632AAu, "elegy", "1e943e9494843fd3", "d927aaa97c351581", true, false},  // CSI Anime Special Edition #1 (Mod Shop 0x46268FEE)
+    {0x9BB85F2Eu, "elegy", "1e943e9494843fd3", "d927aaa97c351581", true, false},  // CSI Anime Special Edition #2 (Mod Shop 0x46268FEE)
     // Sultan (verified from vehicleinfo.zmt + vehicleinfostr.zmt)
-    {0x5FC83147u, "sultan", "45eea8864df5c2f1", ""},
-    {0x3854D4F0u, "sultan", "666ebf72da910eb6", ""},                 // Grease Nation Bespoke (Maskless)
-    {0xC69153AFu, "sultan", "666ebf72da910eb6", "48dadbb983d1d296"}, // Grease Nation Racer #1
-    {0xDC3B7F03u, "sultan", "666ebf72da910eb6", "48dadbb983d1d296"}, // Grease Nation Racer #2
-    {0xF56515A3u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #1
-    {0x251FF504u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #2
-    {0xF7E59A90u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #3
-    {0x44F1BBE2u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211"}, // Guffy Catgirl #1
-    {0x52BBD776u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211"}, // Guffy Catgirl #2
-    {0xC034763Du, "sultan", "fe25baf5e2912d93", "49039398114d6d1d"},
+    {0x5FC83147u, "sultan", "45eea8864df5c2f1", "", false, true},                 // 0x3FCBD073 partial wrap — never pick for cold swap!
+    {0x3854D4F0u, "sultan", "666ebf72da910eb6", "", false, false},                // Grease Nation Preset (Maskless fallback)
+    {0xC69153AFu, "sultan", "666ebf72da910eb6", "48dadbb983d1d296", true, false}, // Grease Nation Racer #1 (Mod Shop)
+    {0xDC3B7F03u, "sultan", "666ebf72da910eb6", "48dadbb983d1d296", true, false}, // Grease Nation Racer #2 (Mod Shop)
+    {0xF56515A3u, "sultan", "673f7640deadc62f", "112e3ae48d41058c", true, false}, // CSI Splatter #1 (Mod Shop)
+    {0x251FF504u, "sultan", "673f7640deadc62f", "112e3ae48d41058c", true, false}, // CSI Splatter #2 (Mod Shop)
+    {0xF7E59A90u, "sultan", "673f7640deadc62f", "112e3ae48d41058c", true, false}, // CSI Splatter #3 (Mod Shop)
+    {0x44F1BBE2u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211", true, false}, // Guffy Catgirl #1 (Mod Shop)
+    {0x52BBD776u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211", true, false}, // Guffy Catgirl #2 (Mod Shop)
+    {0xC034763Du, "sultan", "fe25baf5e2912d93", "49039398114d6d1d", false, false},
 };
 
 }  // namespace
@@ -566,10 +568,23 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
     if (!h16.empty()) extra_hot.push_back(h16);
   }
 
-  std::vector<PartTextureBinding> candidates;
+  struct ColdCandidate {
+    PartTextureBinding binding;
+    bool is_modshop = false;
+  };
+  std::vector<ColdCandidate> candidates;
+  auto is_excluded_builtin = [&](uint32_t pid) -> bool {
+    for (const auto& entry : kBuiltinPartMaps) {
+      if (entry.part_id == pid && entry.exclude_cold) return true;
+    }
+    return false;
+  };
   for (const auto& entry : kBuiltinPartMaps) {
-    if (vid == entry.vehicle_id) {
-      candidates.push_back(PartTextureBinding{entry.part_id, entry.vehicle_id, entry.diff_hash, entry.mask_hash});
+    if (vid == entry.vehicle_id && !entry.exclude_cold) {
+      candidates.push_back(ColdCandidate{
+          PartTextureBinding{entry.part_id, entry.vehicle_id, entry.diff_hash, entry.mask_hash},
+          entry.modshop_uv2,
+      });
     }
   }
   if (!vitasha_root.empty()) {
@@ -580,25 +595,31 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
       while (std::getline(iss, line)) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream ls(line);
-        std::string phex, dhex, mhex, rvid;
+        std::string phex, dhex, mhex, rvid, skind;
         if (!std::getline(ls, phex, '\t')) continue;
         if (!std::getline(ls, dhex, '\t')) continue;
         std::getline(ls, mhex, '\t');
         std::getline(ls, rvid, '\t');
+        std::getline(ls, skind, '\t');
         uint32_t pid = 0;
         const std::string d16 = InferHexHash16(dhex);
-        if (ToLowerAscii(rvid) == vid && ParseHexUInt32(phex, &pid) && !d16.empty()) {
-          candidates.push_back(PartTextureBinding{pid, vid, d16, InferHexHash16(mhex)});
+        const std::string m16 = InferHexHash16(mhex);
+        if (ToLowerAscii(rvid) == vid && ParseHexUInt32(phex, &pid) && !d16.empty() && !is_excluded_builtin(pid)) {
+          const bool modshop = (ToLowerAscii(skind) == "modshop") || (skind.empty() && !m16.empty());
+          candidates.push_back(ColdCandidate{PartTextureBinding{pid, vid, d16, m16}, modshop});
         }
       }
     }
   }
 
-  auto try_pick = [&](bool require_maskless, bool enforce_also_avoid, bool enforce_extra_hot) -> bool {
+  auto try_pick = [&](bool require_modshop, bool require_maskless, bool enforce_also_avoid,
+                      bool enforce_extra_hot) -> bool {
     const PartTextureBinding* best_lru = nullptr;
     std::size_t best_lru_pos = static_cast<std::size_t>(-1);
-    for (const auto& c : candidates) {
+    for (const auto& cand : candidates) {
+      const auto& c = cand.binding;
       if (c.part_id == 0 || c.part_id == hot_part_id) continue;
+      if (require_modshop && !cand.is_modshop) continue;
       if (enforce_also_avoid && also_avoid_part_id != 0 && c.part_id == also_avoid_part_id) continue;
       if (!hot_diff.empty() && c.diff_hash == hot_diff) continue;
       if (require_maskless && !c.mask_hash.empty()) continue;
@@ -622,12 +643,17 @@ bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
     return false;
   };
 
-  // Prefer truly uncached hashes first; if every alternate hash has been used, pick LRU oldest.
+  // Prefer genuine Mod Shop customizable UV2 wraps (0x46268FEE, clean c5d0=0) when mask PNG is present;
+  // avoid 0x3FCBD073 partial wraps and prefer uncached hashes before LRU fallback.
   for (bool enforce_hot : {true, false}) {
-    if (try_pick(true, true, enforce_hot)) return true;
-    if (try_pick(false, true, enforce_hot)) return true;
-    if (try_pick(true, false, enforce_hot)) return true;
-    if (try_pick(false, false, enforce_hot)) return true;
+    if (has_mask_png) {
+      if (try_pick(true, false, true, enforce_hot)) return true;
+      if (try_pick(true, false, false, enforce_hot)) return true;
+    }
+    if (try_pick(false, true, true, enforce_hot)) return true;
+    if (try_pick(false, false, true, enforce_hot)) return true;
+    if (try_pick(false, true, false, enforce_hot)) return true;
+    if (try_pick(false, false, false, enforce_hot)) return true;
   }
   return false;
 }

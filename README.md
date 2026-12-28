@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.8.0` Alpha)**
+> **Status: Active Development (`v0.8.1` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.8.0`
+### What's New in `v0.8.1`
+- **Clean Mod Shop UV2 Cold-Slot Priority (`export_part_map.py` + `vitasha_core.cpp`):** Excludes all 199 non-standard `0x3FCBD073` partial-overlay slots (e.g. `0x379DB02E` on `elegy`, `0x5FC83147` on `sultan`) that previously blended half-decal / half-story textures, prioritizing genuine full-car Mod Shop `0x46268FEE` customizable liveries (`Spymaid` / `CSI` on `elegy`, `Grease Nation` / `CSI` / `Guffy` on `sultan`) with auto-generated masks (`livery_01_mask.png`).
+- **On-Foot VRAM Taint Guard & Full `256+` Part Strip (`dllmain.cpp`):** Requires sitting in the matching vehicle before live Free-Roam `Apply` (never polluting stock Mip 3..9 VRAM when triggered on foot), reads/strips all `>128` vehicle parts (`GetAllVehicleParts`), and ensures **`Revert [Del / Y]`** still restores `g_preview_clone` back to original livery/clean paint even if pressed while standing outside the clone.
+
+### Highlights from `v0.8.0`
 - **Hybrid Cold `part_id` Sandbox Engine (`VITASHA.asi v0.8.0`):**
   - Both **`Apply [Enter / A]`** and **`Preview [R / X]`** now switch cleanly to a cold/uncached `part_id` (`FindColdPreviewPart` + MRU/LRU `g_hot_diff_hashes` VRAM tracker) so both fresh spawned un-liveried vehicles (e.g. `sultan`) and cars after Pin/Unpin cycles render immediately (`reads > 0`).
   - **Automatic Story-Save Protection (`IS_ENTITY_A_MISSION_ENTITY` + ViceHook `holdGameSaves`):** Persistent Story/Personal Vehicles are automatically cloned once into a disposable **Sandbox Clone** (copying all `256+` paint/wheel/kit parts while leaving the real saved car & savedata 100% untouched). Once inside a Sandbox Clone or transient vehicle (`!IsEntityAMissionEntity`), subsequent **`Apply`** and **`Revert [Del / Y]`** swap `part_id` **instantaneously in-place (`<0.1s`)**—so `Revert` immediately restores stock vanilla (or clean paint) right on screen.
