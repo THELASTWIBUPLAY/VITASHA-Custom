@@ -23,6 +23,11 @@ int main(int argc, char** argv) {
             << vitasha::ComputeVitashaDirectorySignature(report.vitasha_root) << std::dec << "\n";
   std::cout << "Sanity Murmur3('banshee')=0x" << std::hex << std::uppercase
             << vitasha::MurmurHash3Low64("banshee") << std::dec << "\n";
+  vitasha::PartTextureBinding b_elegy;
+  const bool found_yago = vitasha::ResolvePartTextureBinding(report.vitasha_root, 0x867D790Eu, &b_elegy);
+  std::cout << "Sanity PartMap: 0x867D790E=" << (found_yago ? b_elegy.diff_hash : "missing")
+            << " rev_part=0x" << std::hex << vitasha::FindPreferredPartForHash(report.vitasha_root, "elegy", "9020be3013f8e83b")
+            << std::dec << "\n";
   const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");
   const vitasha::PadCombo c_rb = vitasha::ParsePadCombo("RB+DPAD_DOWN");
   const vitasha::PadCombo c_rs = vitasha::ParsePadCombo("RB+RS");

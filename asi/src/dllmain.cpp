@@ -245,6 +245,8 @@ struct SwapJobRequest {
   uint64_t mask_key64 = 0;
   std::string mask_png_utf8;
   VhEntity vehicle;
+  uint32_t auto_matched_part = 0;
+  uint32_t preview_clone_part_id = 0;
   bool respawn_refresh = false;
   bool is_revert = false;
 };
@@ -317,6 +319,7 @@ bool g_has_mouse_wheel_init = false;
 ActivePackageBinding g_active_binding;
 bool g_has_active_binding = false;
 VehicleBeforeSnapshot g_before_snapshot;
+VhEntity g_preview_clone{};
 ULONGLONG g_last_action_tick = 0;
 DWORD g_last_action_vk = 0;
 
@@ -668,25 +671,74 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, 
     }
   }
 
+  std::string target_hash = entry.target_hash;
+  std::string target_store = vitasha::NormalizeVehicleStorePath(entry.target_store, target_hash);
+  std::string slot_label = entry.livery_slot;
+  if (slot_label.empty()) slot_label = target_hash;
+
+  std::string mask_hash = entry.mask_hash;
+  std::string mask_store = entry.mask_store;
+  std::filesystem::path mask_file_path = entry.mask_png_path;
+  if (mask_file_path.empty()) mask_file_path = entry.auto_mask_png_path;
+
+  uint32_t auto_matched_part = 0;
+  uint32_t preview_clone_part_id = 0;
+
+  // Read-only inspection: auto-match car's currently equipped livery slot so 0% savedata parts are changed.
+  if (car.valid() && g_vh.getVehicleParts) {
+    uint32_t parts[128] = {};
+    const int pcount = std::min(g_vh.getVehicleParts(car, parts, 128), 128);
+    vitasha::PartTextureBinding binding;
+    for (int i = 0; i < pcount; i++) {
+      if (parts[i] != 0 && vitasha::ResolvePartTextureBinding(g_report.vitasha_root, parts[i], &binding) &&
+          !binding.diff_hash.empty()) {
+        const bool can_mask = binding.mask_hash.empty() || !mask_file_path.empty();
+        if (binding.diff_hash == target_hash) {
+          auto_matched_part = parts[i];
+          if (binding.mask_hash.empty()) {
+            mask_hash.clear();
+            mask_store.clear();
+          }
+          break;
+        }
+        if (can_mask) {
+          auto_matched_part = parts[i];
+          target_hash = binding.diff_hash;
+          target_store = vitasha::NormalizeVehicleStorePath("", binding.diff_hash);
+          mask_hash = binding.mask_hash;
+          mask_store = !mask_hash.empty() ? vitasha::NormalizeVehicleStorePath("", mask_hash) : std::string();
+          slot_label = "car:" + binding.diff_hash.substr(0, 8);
+          LogLine("Auto-matched equipped part 0x" +
+                  ([&]() {
+                    char b[16];
+                    std::snprintf(b, sizeof(b), "%08X", parts[i]);
+                    return std::string(b);
+                  })() +
+                  " -> " + target_hash + " (0% savedata mutation).");
+          break;
+        }
+      }
+    }
+  }
+
+  if (auto_matched_part == 0) {
+    preview_clone_part_id = vitasha::FindPreferredPartForHash(g_report.vitasha_root, eff_vid, target_hash);
+  }
+
   uint32_t part_id = 0;
   if (g_report.config.allow_part_edits && !entry.part_id_hex.empty()) {
     vitasha::ParseHexUInt32(entry.part_id_hex, &part_id);
   }
 
-  const std::string target_hash = entry.target_hash;
   uint64_t diff_key64 = 0;
   if (target_hash.empty() || !vitasha::ParseHexUInt64(target_hash, &diff_key64) || diff_key64 == 0) {
     if (err_out) *err_out = "Package missing 16-hex target_hash in mod_manifest.json.";
     return false;
   }
 
-  const std::string target_store = vitasha::NormalizeVehicleStorePath(entry.target_store, target_hash);
-  std::string slot_label = entry.livery_slot;
-  if (slot_label.empty()) slot_label = target_hash;
-
   uint64_t mask_key64 = 0;
-  if (!entry.mask_hash.empty() && !entry.mask_png_path.empty()) {
-    vitasha::ParseHexUInt64(entry.mask_hash, &mask_key64);
+  if (!mask_hash.empty() && !mask_file_path.empty()) {
+    vitasha::ParseHexUInt64(mask_hash, &mask_key64);
   }
 
   out->pkg_index = pkg_idx;
@@ -699,10 +751,12 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, 
   out->diff_key64 = diff_key64;
   out->diff_png_utf8 = entry.diffuse_png_path.u8string();
   out->mask_store_path =
-      mask_key64 != 0 ? vitasha::NormalizeVehicleStorePath(entry.mask_store, entry.mask_hash) : std::string();
+      mask_key64 != 0 ? vitasha::NormalizeVehicleStorePath(mask_store, mask_hash) : std::string();
   out->mask_key64 = mask_key64;
-  out->mask_png_utf8 = mask_key64 != 0 ? entry.mask_png_path.u8string() : std::string();
+  out->mask_png_utf8 = mask_key64 != 0 ? mask_file_path.u8string() : std::string();
   out->vehicle = car;
+  out->auto_matched_part = auto_matched_part;
+  out->preview_clone_part_id = preview_clone_part_id;
   out->respawn_refresh = respawn_refresh;
   out->is_revert = false;
   return true;
@@ -830,7 +884,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
   VhEntity car = GetCurrentPlayerVehicle();
   if (!car.valid()) car = res.req.vehicle;
 
-  // Strict Pure RAM textureReplace mode (part_id == 0): 0% savedata mutation!
+  // Strict Pure RAM textureReplace mode (part_id == 0): 0% savedata mutation on real vehicle!
   if (res.req.part_id == 0) {
     if (res.req.respawn_refresh && car.valid() && g_vh.spawnVehicle && g_vh.getVehicleParts && g_vh.addVehiclePart) {
       const uint64_t model_key = GetEntityModelKey64(car);
@@ -842,27 +896,46 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
       const float rad = heading * (3.14159265f / 180.0f);
       VhVector3 spawn_pos = cur_pos;
-      spawn_pos.x += std::cos(rad) * 3.8f;
-      spawn_pos.y += std::sin(rad) * 3.8f;
+      spawn_pos.x += std::cos(rad) * 4.2f;
+      spawn_pos.y += std::sin(rad) * 4.2f;
+
+      const bool was_already_clone =
+          (g_preview_clone.valid() && car.a == g_preview_clone.a && car.b == g_preview_clone.b);
 
       VhEntity new_car{};
       if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
-        // Keep exact equipped vehicle parts so savedata / custom slots remain untouched.
+        const bool need_clone_slot = (res.req.auto_matched_part == 0 && res.req.preview_clone_part_id != 0);
         for (int i = 0; i < saved_count; i++) {
-          if (saved_parts[i] != 0) {
-            g_vh.addVehiclePart(new_car, saved_parts[i]);
-          }
+          if (saved_parts[i] == 0) continue;
+          if (need_clone_slot && IsKnownLiveryPart(saved_parts[i], res.req.vehicle_id)) continue;
+          g_vh.addVehiclePart(new_car, saved_parts[i]);
+        }
+        if (need_clone_slot) {
+          g_vh.addVehiclePart(new_car, res.req.preview_clone_part_id);
         }
         const VhEntity me = GetPlayerPed();
         if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
-        SetVehicleAsNoLongerNeeded(car);
+        // Only dismiss a previous preview clone; NEVER delete or alter the player's real Personal Vehicle!
+        if (was_already_clone) {
+          SetVehicleAsNoLongerNeeded(car);
+        }
         SetVehicleAsNoLongerNeeded(new_car);
-        SetDrawerStatus("Pure-RAM swap + preview clone: " + res.req.display_name, false);
-        NotifyAndLog("Pure-RAM swap + refreshed car: " + res.req.display_name);
+        g_preview_clone = new_car;
+
+        const std::string clone_msg =
+            need_clone_slot
+                ? ("Preview Clone (slot set on clone only, real car safe): " + res.req.display_name)
+                : ("Preview Clone (" + res.req.slot_label + ", real car safe): " + res.req.display_name);
+        SetDrawerStatus(clone_msg, false);
+        NotifyAndLog(clone_msg);
         return;
       }
     }
-    SetDrawerStatus("Pure-RAM Active -> " + res.req.slot_label + " (0% savedata impact)", false);
+    const std::string arm_msg =
+        (res.req.auto_matched_part != 0)
+            ? ("Armed (" + res.req.slot_label + ")! Press [R/X] Preview Clone to see now.")
+            : ("Armed (" + res.req.target_hash_hex + ")! Press [R/X] Preview Clone (real car safe).");
+    SetDrawerStatus(arm_msg, false);
     NotifyAndLog("Pure-RAM Active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")");
     return;
   }
@@ -1494,7 +1567,7 @@ void RenderF7Drawer() {
 
   const bool ps_pad = g_pad.has_pad && g_pad.pad_kind == VH_PAD_PLAYSTATION;
   const char* lbl_apply = g_pad.has_pad ? (ps_pad ? "Apply [Ent/Cross]" : "Apply [Enter / A]") : "Apply Live [Enter]";
-  const char* lbl_respawn = g_pad.has_pad ? (ps_pad ? "Refresh [R/Sq]" : "Refresh [R / X]") : "Refresh Car [R]";
+  const char* lbl_respawn = g_pad.has_pad ? (ps_pad ? "Preview [R/Sq]" : "Preview [R / X]") : "Preview Clone [R]";
   const char* lbl_revert = g_pad.has_pad ? (ps_pad ? "Revert [Del/Tri]" : "Revert [Del / Y]") : "Revert [Del]";
   const char* lbl_rescan = g_pad.has_pad ? (ps_pad ? "Rescan [F5/R1]" : "Rescan [F5 / RB]") : "Rescan [F5]";
 
@@ -1540,10 +1613,10 @@ void RenderF7Drawer() {
   std::string hints;
   if (g_pad.has_pad) {
     hints = ps_pad
-                ? ("Cross:Apply | Sq:Refresh | Tri:Revert | R2:Pin | L2:NoWing | L/R:Filter | O:Close")
-                : ("A:Apply | X:Refresh | Y:Revert | RT:Pin | LT:NoWing | L/R:Filter | B:Close");
+                ? ("Cross:Apply | Sq:Preview | Tri:Revert | R2:Pin | L/R:Filter | O:Close")
+                : ("A:Apply | X:Preview | Y:Revert | RT:Pin | L/R:Filter | B:Close");
   } else {
-    hints = "Enter:Apply | R:Refresh | Del:Revert | P:Pin | L/R:Filter | C:NoWing | " +
+    hints = "Enter:Apply | R:Preview | Del:Revert | P:Pin | L/R:Filter | " +
             g_report.config.toggle_key + (pad_lbl.empty() ? "" : "/" + pad_lbl) + ":Close";
   }
   g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.012f, 0x94A3B8FFu, 0, 3);
@@ -1647,7 +1720,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.7.2 Pure-RAM Safe Mode (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.7.3 Pure-RAM Safe + AutoMatch (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -1666,7 +1739,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.7.2 (Save-Safe): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.7.3 (Save-Safe): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

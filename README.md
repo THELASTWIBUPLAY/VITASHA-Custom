@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.2`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.3`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.7.2` Alpha)**
+> **Status: Active Development (`v0.7.3` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.7.2`
+### What's New in `v0.7.3`
+- **Smart Equipped-Slot Auto-Match (`ResolvePartTextureBinding` + `scripts/export_part_map.py`):** `VITASHA.asi` reads your car's currently equipped livery part read-only (`getVehicleParts`) and automatically routes `textureReplace` (plus auto-generated `textures/livery_01_mask.png` in `bridge.ts`) directly onto your active slot's hash (`602` mapped part IDs via `part_hash_map.tsv`), so packs activate cleanly without calling `addVehiclePart`/`removeVehiclePart` on your Personal Vehicle.
+- **Non-Destructive `Preview Clone [R / X]` (`g_preview_clone`):** Spawns a disposable preview clone 4.2m ahead cleanly with `SetVehicleAsNoLongerNeeded` on the clone alone—leaving your real saved vehicle intact and setting `part_id` on the clone only if starting from a plain un-liveried car.
+
+### Highlights from `v0.7.2`
 - **Strict Pure-RAM Savedata Lock (`VITASHA.asi v0.7.2`, `allow_part_edits: false`):** Fixed a critical savedata leak where legacy `part_id` overrides or manual part edits could leave a different vehicle livery slot persisted in savegames across autosave/reload even after `Revert`. `VITASHA.asi` now hard-ignores `part_id` and blocks `addVehiclePart`/`removeVehiclePart` by default (`textureReplace` + `textureSwapRemove` only in RAM).
 - **117-Vehicle Asset-Free `uv_presets` Fallback (`scripts/export_uv_presets.py`):** Ships lightweight 2D UV2 wireframes, heatmaps, and `uv_zones.json` coordinates (`~16 MB`, `0` `.glb` meshes or Rockstar textures) so hosted Web Studio works out of the box for all 117 vehicles via the Reference Coupe 3D preview.
 
@@ -110,7 +114,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.7.2.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.7.3.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

@@ -440,6 +440,113 @@ std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id
   return {};
 }
 
+namespace {
+
+struct BuiltinPartMapEntry {
+  uint32_t part_id;
+  const char* vehicle_id;
+  const char* diff_hash;
+  const char* mask_hash;
+};
+
+constexpr BuiltinPartMapEntry kBuiltinPartMaps[] = {
+    // Elegy (verified from vehicleinfo.zmt + vehicleinfostr.zmt)
+    {0x867D790Eu, "elegy", "9020be3013f8e83b", ""},                  // Jason/Yago Story Bespoke (Maskless)
+    {0x379DB02Eu, "elegy", "b9f8a5b64d66f739", ""},                  // Willie Bespoke (Maskless)
+    {0x857632AAu, "elegy", "1e943e9494843fd3", "d927aaa97c351581"},  // CSI Anime Special Edition #1
+    {0x9BB85F2Eu, "elegy", "1e943e9494843fd3", "d927aaa97c351581"},  // CSI Anime Special Edition #2
+    {0x580D75B2u, "elegy", "f347e80ce4c06af7", "730af52e55712f34"},  // Spymaid X Edition #1
+    {0x292697E5u, "elegy", "f347e80ce4c06af7", "730af52e55712f34"},  // Spymaid X Edition #2
+    // Sultan (verified from vehicleinfo.zmt + vehicleinfostr.zmt)
+    {0x5FC83147u, "sultan", "45eea8864df5c2f1", ""},
+    {0x3854D4F0u, "sultan", "666ebf72da910eb6", ""},                 // Grease Nation Bespoke (Maskless)
+    {0xC69153AFu, "sultan", "666ebf72da910eb6", "48dadbb983d1d296"}, // Grease Nation Racer #1
+    {0xDC3B7F03u, "sultan", "666ebf72da910eb6", "48dadbb983d1d296"}, // Grease Nation Racer #2
+    {0xF56515A3u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #1
+    {0x251FF504u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #2
+    {0xF7E59A90u, "sultan", "673f7640deadc62f", "112e3ae48d41058c"}, // CSI Splatter #3
+    {0x44F1BBE2u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211"}, // Guffy Catgirl #1
+    {0x52BBD776u, "sultan", "e2cfb6b812f8f892", "2302a2cce5724211"}, // Guffy Catgirl #2
+    {0xC034763Du, "sultan", "fe25baf5e2912d93", "49039398114d6d1d"},
+};
+
+}  // namespace
+
+bool ResolvePartTextureBinding(const std::filesystem::path& vitasha_root,
+                               uint32_t part_id,
+                               PartTextureBinding* out) {
+  if (!out || part_id == 0) return false;
+  for (const auto& entry : kBuiltinPartMaps) {
+    if (entry.part_id == part_id) {
+      out->part_id = part_id;
+      out->vehicle_id = entry.vehicle_id;
+      out->diff_hash = entry.diff_hash;
+      out->mask_hash = entry.mask_hash;
+      return true;
+    }
+  }
+  if (!vitasha_root.empty()) {
+    const std::string raw = ReadWholeFile(vitasha_root / "part_hash_map.tsv");
+    if (!raw.empty()) {
+      std::istringstream iss(raw);
+      std::string line;
+      while (std::getline(iss, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ls(line);
+        std::string phex, dhex, mhex, vid;
+        if (!std::getline(ls, phex, '\t')) continue;
+        if (!std::getline(ls, dhex, '\t')) continue;
+        std::getline(ls, mhex, '\t');
+        std::getline(ls, vid, '\t');
+        uint32_t pid = 0;
+        if (ParseHexUInt32(phex, &pid) && pid == part_id) {
+          out->part_id = pid;
+          out->diff_hash = InferHexHash16(dhex);
+          out->mask_hash = InferHexHash16(mhex);
+          out->vehicle_id = ToLowerAscii(vid);
+          return !out->diff_hash.empty();
+        }
+      }
+    }
+  }
+  return false;
+}
+
+uint32_t FindPreferredPartForHash(const std::filesystem::path& vitasha_root,
+                                  const std::string& vehicle_id,
+                                  const std::string& diff_hash16) {
+  const std::string target = InferHexHash16(diff_hash16);
+  const std::string vid = ToLowerAscii(vehicle_id);
+  if (target.empty()) return 0;
+  for (const auto& entry : kBuiltinPartMaps) {
+    if (target == entry.diff_hash && (vid.empty() || vid == "custom" || vid == entry.vehicle_id)) {
+      return entry.part_id;
+    }
+  }
+  if (!vitasha_root.empty()) {
+    const std::string raw = ReadWholeFile(vitasha_root / "part_hash_map.tsv");
+    if (!raw.empty()) {
+      std::istringstream iss(raw);
+      std::string line;
+      while (std::getline(iss, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ls(line);
+        std::string phex, dhex, mhex, rvid;
+        if (!std::getline(ls, phex, '\t')) continue;
+        if (!std::getline(ls, dhex, '\t')) continue;
+        std::getline(ls, mhex, '\t');
+        std::getline(ls, rvid, '\t');
+        uint32_t pid = 0;
+        if (InferHexHash16(dhex) == target && ParseHexUInt32(phex, &pid) &&
+            (vid.empty() || vid == "custom" || ToLowerAscii(rvid) == vid)) {
+          return pid;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 std::string IdentifyVehicleIdByModelKey(uint64_t model_key) {
   static const char* const kKnownVehicles[] = {
       "elegy",     "sultan",    "akane",     "banshee",  "jester",   "feroci",
@@ -728,6 +835,12 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
       if (std::filesystem::is_regular_file(resolved_mask, ec)) {
         item.mask_path = resolved_mask;
       }
+    }
+    const std::filesystem::path auto_mask_candidate = dir_entry.path() / "textures" / "livery_01_mask.png";
+    if (!item.mask_png_path.empty()) {
+      item.auto_mask_png_path = item.mask_png_path;
+    } else if (std::filesystem::is_regular_file(auto_mask_candidate, ec)) {
+      item.auto_mask_png_path = auto_mask_candidate;
     }
 
     report.valid_entries.push_back(std::move(item));

@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.2`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.3`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.7.2` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.7.3` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.7.2`
+### Pembaruan di `v0.7.3`
+- **Smart Auto-Match Slot Mobil (`ResolvePartTextureBinding` + `scripts/export_part_map.py`):** `VITASHA.asi` membaca part livery yang sudah terpasang di mobil secara read-only (`getVehicleParts`) dan otomatis mengarahkan `textureReplace` (+ `textures/livery_01_mask.png` otomatis dari `bridge.ts`) ke hash slot aktif tersebut (`602` mapping part lewat `part_hash_map.tsv`) — langsung bekerja tanpa menyentuh `addVehiclePart`/`removeVehiclePart` pada mobil savedata.
+- **`Preview Clone [R / X]` Aman (`g_preview_clone`):** Men-spawn mobil clone sementara 4,2 m di depan tanpa mengubah atau menghapus mobil pribadimu yang tersimpan (`SetVehicleAsNoLongerNeeded` hanya pada clone).
+
+### Sorotan `v0.7.2`
 - **Kunci Proteksi Savedata Pure-RAM (`VITASHA.asi v0.7.2`, `allow_part_edits: false`):** Menutup bug mutasi savedata akibat `part_id` paket lama atau pengeditan part (`addVehiclePart`/`removeVehiclePart`) yang dapat terbawa ke save/autosave dan membuat mobil berpindah slot livery setelah reload meski sudah di-`Revert`. Kini `VITASHA.asi` mengabaikan `part_id` secara permanen saat `allow_part_edits=false` (hanya `textureReplace` & `textureSwapRemove` di RAM).
 - **Fallback 117 Mobil Ringan `uv_presets` (`scripts/export_uv_presets.py`):** Menyertakan wireframe/heatmap UV2 2D dan `uv_zones.json` untuk 117 mobil (`~16 MB`, `0` file `.glb`/tekstur Rockstar) agar Web Studio publik langsung bisa dipakai semua mobil tanpa file game.
 
@@ -105,7 +109,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.7.2.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.7.3.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

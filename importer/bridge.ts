@@ -803,10 +803,10 @@ export function createImporterBridgeServer(): http.Server {
         await fs.mkdir(path.dirname(diffDst), { recursive: true });
         await fs.writeFile(diffDst, ext.diffuseBytes);
 
+        const maskDst = path.join(pkgDir, "textures", "livery_01_mask.png");
+        await fs.writeFile(maskDst, buildGtaLiveryMaskPng(ext.maskBytes));
         const filesObj: Record<string, string> = { diffuse: "textures/livery_01_diff.png" };
         if (ext.maskHash && ext.maskStoreFull) {
-          const maskDst = path.join(pkgDir, "textures", "livery_01_mask.png");
-          await fs.writeFile(maskDst, buildGtaLiveryMaskPng(ext.maskBytes));
           filesObj.mask = "textures/livery_01_mask.png";
         }
 

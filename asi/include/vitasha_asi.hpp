@@ -27,6 +27,7 @@ struct DecalPackageEntry {
   std::filesystem::path diffuse_png_path;
   std::filesystem::path mask_path;
   std::filesystem::path mask_png_path;
+  std::filesystem::path auto_mask_png_path;
   bool offline_only = false;
   bool has_dds = false;
   bool has_vicerpf_mod = false;
@@ -130,6 +131,28 @@ std::string InferStorePathFromHash16(const std::string& hex16);
  * Normalizes a store filename or relative path into "data/ttdb/vehicles/<store>.ttpf".
  */
 std::string NormalizeVehicleStorePath(const std::string& store, const std::string& hash16);
+
+struct PartTextureBinding {
+  uint32_t part_id = 0;
+  std::string vehicle_id;
+  std::string diff_hash;
+  std::string mask_hash;
+};
+
+/**
+ * Resolves a runtime vehicle livery part_id (e.g. 0x867D790E on Elegy) to its underlying
+ * 16-hex diffuse & mask texture hashes so Pure-RAM swap can auto-target any equipped slot.
+ */
+bool ResolvePartTextureBinding(const std::filesystem::path& vitasha_root,
+                               uint32_t part_id,
+                               PartTextureBinding* out);
+
+/**
+ * Reverse-maps a 16-hex diffuse hash to a compatible vehicle part_id for disposable Preview Clones.
+ */
+uint32_t FindPreferredPartForHash(const std::filesystem::path& vitasha_root,
+                                  const std::string& vehicle_id,
+                                  const std::string& diff_hash16);
 
 /**
  * Returns known stock livery part IDs (customizable + bespoke slots) for optional clean part switching.
