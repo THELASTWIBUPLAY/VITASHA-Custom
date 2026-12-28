@@ -48,6 +48,8 @@ export interface ProcessMeshOptions {
   projectionMode: GlbUvProjectionMode;
   flipY: boolean;
   excludeChassisBone?: boolean;
+  /** Prefer `geometry.attributes.uv2` (`TEXCOORD_2` from raw vicerpf GLB) over `attributes.uv`. */
+  preferUv2Channel?: boolean;
   /** Optional car-wide bounds shared across multiple GLB sub-primitives so doors/fenders align 1:1. */
   sharedBounds?: ProjectedCarBounds;
 }
@@ -168,10 +170,31 @@ function isTriangleCollapsedUv(
   const v1 = uvAttr.getY(b);
   const u2 = uvAttr.getX(c);
   const v2 = uvAttr.getY(c);
-  const du = Math.max(Math.abs(u1 - u0), Math.abs(u2 - u0));
-  const dv = Math.max(Math.abs(v1 - v0), Math.abs(v2 - v0));
+  const du = Math.max(Math.abs(u1 - u0), Math.abs(u2 - u0), Math.abs(u2 - u1));
+  const dv = Math.max(Math.abs(v1 - v0), Math.abs(v2 - v0), Math.abs(v2 - v1));
   // Only treat truly degenerate single-point/zero-area triangles (<0.4px at 2048px) as collapsed
   return du < 0.0002 && dv < 0.0002;
+}
+
+function isTriangleInvalidLiveryUv2(
+  uvAttr: THREE.BufferAttribute,
+  a: number,
+  b: number,
+  c: number
+): boolean {
+  const u0 = uvAttr.getX(a);
+  const v0 = uvAttr.getY(a);
+  const u1 = uvAttr.getX(b);
+  const v1 = uvAttr.getY(b);
+  const u2 = uvAttr.getX(c);
+  const v2 = uvAttr.getY(c);
+  const edgeU = Math.max(Math.abs(u1 - u0), Math.abs(u2 - u0), Math.abs(u2 - u1));
+  const edgeV = Math.max(Math.abs(v1 - v0), Math.abs(v2 - v0), Math.abs(v2 - v1));
+  if (Math.hypot(edgeU, edgeV) >= 0.35 && Math.max(edgeU, edgeV) >= 0.35) {
+    return true;
+  }
+  const area = Math.abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5;
+  return area <= 1e-7;
 }
 
 function buildUnindexedSubGeometry(
@@ -534,11 +557,16 @@ function computeGroupBoundsFromTris(
 function classifyBodyTriangles(
   mesh: THREE.Mesh,
   excludeChassisBone?: boolean,
-  excludeOutOfBoundsUv?: boolean
+  excludeOutOfBoundsUv?: boolean,
+  preferUv2Channel?: boolean
 ) {
   const geometry = mesh.geometry;
   const posAttr = geometry.attributes.position as THREE.BufferAttribute | undefined;
-  const uvAttr = geometry.attributes.uv as THREE.BufferAttribute | undefined;
+  const uvAttr = (
+    preferUv2Channel && geometry.attributes.uv2
+      ? geometry.attributes.uv2
+      : geometry.attributes.uv
+  ) as THREE.BufferAttribute | undefined;
   const bodyTris: TriData[] = [];
   const excludedTris: TriData[] = [];
   let collapsedBodyTriangles = 0;
@@ -580,6 +608,10 @@ function classifyBodyTriangles(
     const isExcludedChassis = Boolean(excludeChassisBone) && /^chassis$/i.test(primaryBone);
     const isUnderbody = n.y < -0.5 && cy < underbodyMaxY;
     const isOutOfBounds = Boolean(excludeOutOfBoundsUv) && isTriangleOutOfBoundsUv(uvAttr, a, b, c);
+    const isInvalidUv2 =
+      Boolean(preferUv2Channel) &&
+      Boolean(geometry.attributes.uv2) &&
+      isTriangleInvalidLiveryUv2(uvAttr, a, b, c);
     const tri: TriData = {
       a,
       b,
@@ -593,7 +625,7 @@ function classifyBodyTriangles(
       primaryBone,
     };
 
-    if (hasAnyNonBodyBone || isExcludedChassis || isUnderbody || isOutOfBounds) {
+    if (hasAnyNonBodyBone || isExcludedChassis || isUnderbody || isOutOfBounds || isInvalidUv2) {
       excludedTris.push(tri);
     } else {
       bodyTris.push(tri);
@@ -637,8 +669,14 @@ export function processBodyMeshGeometry(
   usedMultiMaterial: boolean;
 } {
   const geometry = mesh.geometry;
+  const useRawOobFilter = options.projectionMode === "raw" || Boolean(options.preferUv2Channel);
   const { posAttr, uvAttr, bodyTris, excludedTris, collapsedBodyTriangles } =
-    classifyBodyTriangles(mesh, options.excludeChassisBone, options.projectionMode === "raw");
+    classifyBodyTriangles(
+      mesh,
+      options.excludeChassisBone,
+      useRawOobFilter,
+      options.preferUv2Channel
+    );
   if (!posAttr || !uvAttr) {
     return {
       summary: {
@@ -856,7 +894,14 @@ export function processBodyMeshGeometry(
     };
   }
 
-  // Raw UVs: reorder index buffer cleanly into [bodyTris, excludedTris] without modifying UVs
+  // Raw UVs: promote TEXCOORD_2 -> attributes.uv if present, and split [bodyTris, excludedTris]
+  if (
+    options.preferUv2Channel &&
+    geometry.attributes.uv2 &&
+    uvAttr !== geometry.attributes.uv
+  ) {
+    geometry.setAttribute("uv", uvAttr.clone());
+  }
   if (excludedTris.length > 0 && bodyTris.length > 0) {
     const useUint32 = posAttr.count > 65535;
     const flatIndices = useUint32

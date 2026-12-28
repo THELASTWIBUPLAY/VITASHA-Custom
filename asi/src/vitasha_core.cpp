@@ -320,20 +320,20 @@ bool ParseHexUInt64(const std::string& text, uint64_t* out) {
 int ParseToggleKeyVk(const std::string& key_name) {
   const std::string upper = ToUpperAscii(key_name);
   if (upper == "F5") return 0x74;
-  if (upper == "F6" || upper.empty()) return 0x75;
+  if (upper == "F6") return 0x75;
   if (upper == "F7") return 0x76;
   if (upper == "F8") return 0x77;
   if (upper == "F9") return 0x78;
   if (upper == "F10") return 0x79;
   if (upper == "F11") return 0x7A;
-  if (upper == "F12") return 0x7B;
+  if (upper == "F12" || upper.empty()) return 0x7B;
   if (upper == "INSERT") return 0x2D;
   if (upper == "HOME") return 0x24;
   uint32_t parsed = 0;
   if (ParseHexUInt32(upper, &parsed) && parsed > 0 && parsed < 255) {
     return static_cast<int>(parsed);
   }
-  return 0x75;  // VK_F6 default
+  return 0x7B;  // VK_F12 default
 }
 
 PadCombo ParsePadCombo(const std::string& combo_spec) {
@@ -385,12 +385,12 @@ PadCombo ParsePadCombo(const std::string& combo_spec) {
 
   PadCombo def;
   def.enabled = true;
-  def.modifier_mask = kPadLeftShoulder;
+  def.modifier_mask = kPadRightShoulder;
   def.trigger_mask = kPadDpadDown;
-  def.modifier_vk = 0xC8;
+  def.modifier_vk = 0xC7;
   def.trigger_vk = 0xCC;
-  def.label_xbox = "LB+Down";
-  def.label_ps = "L1+Down";
+  def.label_xbox = "RB+Down";
+  def.label_ps = "R1+Down";
   return def;
 }
 
@@ -490,12 +490,12 @@ bool SaveVitashaConfig(const std::filesystem::path& vitasha_root, const VitashaC
       << "  \"offline_only\": " << bool_str(cfg.offline_only) << ",\n"
       << "  \"prefer_dds\": " << bool_str(cfg.prefer_dds) << ",\n"
       << "  \"auto_uninstall_conflicts\": " << bool_str(cfg.auto_uninstall_conflicts) << ",\n"
-      << "  \"toggle_key\": \"" << (cfg.toggle_key.empty() ? "F6" : cfg.toggle_key) << "\",\n"
-      << "  \"toggle_pad_combo\": \"" << (cfg.toggle_pad_combo.empty() ? "LB+DPAD_DOWN" : cfg.toggle_pad_combo) << "\",\n"
+      << "  \"toggle_key\": \"" << (cfg.toggle_key.empty() ? "F12" : cfg.toggle_key) << "\",\n"
+      << "  \"toggle_pad_combo\": \"" << (cfg.toggle_pad_combo.empty() ? "RB+DPAD_DOWN" : cfg.toggle_pad_combo) << "\",\n"
       << "  \"register_vicemenu\": " << bool_str(cfg.register_vicemenu) << ",\n"
       << "  \"pinned_package\": \"" << cfg.pinned_package << "\",\n"
       << "  \"auto_apply_pinned\": " << bool_str(cfg.auto_apply_pinned) << ",\n"
-      << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via Studio Import (F6 or LB+DPAD_DOWN).\"\n"
+      << "  \"note\": \"Place exported decal folders inside VITASHA/<DecalName>/ via Studio Import (F12 or RB+DPAD_DOWN).\"\n"
       << "}\n";
   return static_cast<bool>(ofs);
 }

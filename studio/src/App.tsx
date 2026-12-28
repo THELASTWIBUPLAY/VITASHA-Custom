@@ -83,6 +83,7 @@ import {
   buildLayeredGfxTemplateZip,
   extractClassifiedGlbUvTriangles,
   renderGfxTemplateCanvas,
+  synthesizeClientUvTemplateFromGlb,
 } from "./engine/uvTemplateExport.js";
 import type { GlbUvProjectionMode, MeshInspectSummary } from "./engine/meshFilter.js";
 
@@ -350,6 +351,7 @@ export const App: React.FC = () => {
   const [activeLocalVehicleId, setActiveLocalVehicleId] = useState<string>("");
   const [glbInspectSummary, setGlbInspectSummary] = useState<MeshInspectSummary | null>(null);
   const [templateLabel, setTemplateLabel] = useState("Built-in Reference Coupe");
+  const [isDragOverViewport, setIsDragOverViewport] = useState(false);
   const [textToolOpen, setTextToolOpen] = useState(false);
   const [decalTextValue, setDecalTextValue] = useState("VITASHA");
   const [decalTextColor, setDecalTextColor] = useState("#f8fafc");
@@ -482,11 +484,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleUndo, handleRedo, selectedLayer, updateLayer]);
 
-  const handleUploadAsset = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
+  const addImageFileAsLayer = async (file: File) => {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
     const img = await bytesToHtmlImage(rawBytes, file.type || "image/png");
 
@@ -538,6 +536,14 @@ export const App: React.FC = () => {
 
     setRecipe((prev) => ({ ...prev, layers: [...prev.layers, newLayer] }));
     setSelectedLayerId(newId);
+    setExportStatus(`Added decal layer '${file.name}'.`);
+  };
+
+  const handleUploadAsset = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await addImageFileAsLayer(file);
   };
 
   const handleAddTextDecal = async () => {
@@ -1200,14 +1206,12 @@ export const App: React.FC = () => {
     };
   }, [loadLocalVehiclePreset]);
 
-  const handleLoadUvZonesJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  const loadUvZonesJsonFile = async (file: File) => {
     try {
       const parsed = parseUvZonesConfig(JSON.parse(await file.text()));
       const prevZones = customZones;
       setCustomZones(parsed.zones);
+      setAvailableZoneIds(parsed.loadedZoneIds);
       setRecipe((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, parsed.zones)),
@@ -1221,6 +1225,13 @@ export const App: React.FC = () => {
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleLoadUvZonesJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await loadUvZonesJsonFile(file);
   };
 
   const handleLoadUvWireframe = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1238,18 +1249,79 @@ export const App: React.FC = () => {
     }
   };
 
+  const loadCustomGlbFile = async (file: File) => {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const guessId = file.name
+        .toLowerCase()
+        .replace(/(\.zft)?\.(glb|gltf)$/i, "")
+        .replace(/_hi$/i, "");
+      const prof = getVehicleProfile(guessId);
+      const localMatch = localVehicles.find((v) => v.id === guessId);
+
+      setFlipGlbUvY(false);
+      setGlbProjectionMode("auto");
+      setCustomGlbBytes(bytes);
+      setActiveLocalVehicleId(localMatch?.id ?? "");
+      if (prof) {
+        setVehicleId(prof.vehicle_id);
+        setCustomVehicleMode(false);
+        setUvTemplateVersion(prof.uv_template_version);
+        setColorSpace(prof.default_color_space);
+      } else if (/^[a-z0-9_]{2,32}$/.test(guessId)) {
+        setVehicleId(guessId);
+        setCustomVehicleMode(true);
+      }
+
+      const synth = synthesizeClientUvTemplateFromGlb(
+        bytes,
+        guessId || file.name,
+        REFERENCE_UV_ZONES
+      );
+      if (synth) {
+        const prevZones = customZones;
+        setAvailableZoneIds(synth.loadedZoneIds);
+        setCustomZones(synth.zones);
+        setRecipe((prev) => ({
+          ...prev,
+          layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, synth.zones)),
+        }));
+        setUvWireframeImg(synth.wireframeCanvas);
+        setUvHeatmapImg(synth.heatmapCanvas);
+        setShowUvHeatmap(true);
+        setTemplateLabel(`GLB UV2: ${file.name}`);
+        setExportStatus(
+          `Loaded '${file.name}' -> Auto-mapped ${Math.max(1, synth.loadedZoneIds.length - 1)} panels via ${synth.usedChannel} (${synth.triangleCount.toLocaleString()} tris).`
+        );
+      } else {
+        setTemplateLabel(`GLB: ${file.name}`);
+        setExportStatus(`Loaded local 3D mesh '${file.name}' into Viewport 3D.`);
+      }
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleLoadCustomGlb = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      setGlbProjectionMode("auto");
-      setCustomGlbBytes(bytes);
-      setTemplateLabel(`GLB: ${file.name}`);
-      setExportStatus(`Loaded local 3D mesh '${file.name}' into Viewport 3D.`);
-    } catch (err) {
-      setExportStatus(err instanceof Error ? err.message : String(err));
+    await loadCustomGlbFile(file);
+  };
+
+  const handleViewportDrop = async (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    setIsDragOverViewport(false);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".glb") || lower.endsWith(".gltf")) {
+        await loadCustomGlbFile(file);
+      } else if (lower.endsWith(".json")) {
+        await loadUvZonesJsonFile(file);
+      } else if (/\.(png|jpe?g|webp|svg)$/i.test(lower)) {
+        await addImageFileAsLayer(file);
+      }
     }
   };
 
@@ -1320,8 +1392,13 @@ export const App: React.FC = () => {
   };
 
   const handleResetLocalTemplates = () => {
+    const prevZones = customZones;
     setAvailableZoneIds(undefined);
     setCustomZones(REFERENCE_UV_ZONES);
+    setRecipe((prev) => ({
+      ...prev,
+      layers: prev.layers.map((layer) => remapLayerBetweenZones(layer, prevZones, REFERENCE_UV_ZONES)),
+    }));
     setUvWireframeImg(null);
     setUvHeatmapImg(null);
     setCustomGlbBytes(null);
@@ -1680,6 +1757,31 @@ export const App: React.FC = () => {
             <p className="muted-note">
               Active: <strong>{templateLabel}</strong>
             </p>
+            {localVehicles.length === 0 && (
+              <div className="asset-free-card">
+                <div className="asset-free-title">Hosted Asset-Free Mode</div>
+                <p className="muted-note" style={{ marginBottom: "6px" }}>
+                  Zero Rockstar files hosted. Preview & export now on the Reference Coupe, or drop
+                  any car <code>.glb</code> (via prebuilt <code>vicerpf.exe convert</code> — no
+                  compiling) to auto-build 2D UV2 wireframe, heatmap &amp; 3D view right in-browser.
+                </p>
+                <div className="btn-row" style={{ flexWrap: "wrap" }}>
+                  <label className="btn-primary small file-btn">
+                    <Box size={12} /> Load / Drop .glb
+                    <input type="file" accept=".glb,.gltf" onChange={handleLoadCustomGlb} />
+                  </label>
+                  {customGlbBytes && (
+                    <button
+                      type="button"
+                      className="btn-secondary small"
+                      onClick={handleResetLocalTemplates}
+                    >
+                      Reference Coupe
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {localVehicles.length > 0 && (() => {
               const catCounts = new Map<string, number>();
               for (const v of localVehicles) {
@@ -2185,8 +2287,23 @@ export const App: React.FC = () => {
           </div>
         </aside>
 
-        {/* Center Viewport: 2D UV Canvas & 3D Preview */}
-        <main className="viewport-area">
+        {/* Center Viewport: 2D UV Canvas & 3D Preview (supports .glb / .png / .json Drag & Drop) */}
+        <main
+          className={`viewport-area${isDragOverViewport ? " drag-over" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDragOverViewport) setIsDragOverViewport(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setIsDragOverViewport(false);
+          }}
+          onDrop={(e) => void handleViewportDrop(e)}
+        >
+          {isDragOverViewport && (
+            <div className="drop-overlay-banner">
+              Drop <strong>.glb</strong> (auto-extract UV2 + 3D), <strong>.png/.webp/.svg</strong> (add decal layer), or <strong>.json</strong> (UV zones)
+            </div>
+          )}
           <div className="viewport-toolbar">
             {uvHeatmapImg && (
               <label title="Blue=body shell, Pink=doors/small panels">

@@ -394,7 +394,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             const posAttr = mesh.geometry?.attributes?.position;
-            const uvAttr = mesh.geometry?.attributes?.uv;
+            const uvAttr = mesh.geometry?.attributes?.uv ?? mesh.geometry?.attributes?.uv2;
             if (!posAttr || !uvAttr) return;
             mesh.geometry.computeBoundingBox();
             const bbSize = new THREE.Vector3();
@@ -410,6 +410,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
           return mat?.name === "livery_uv2";
         });
+        const hasUv2Attr =
+          !hasLiveryUv2Mat &&
+          candidates.some((c) => Boolean(c.mesh.geometry?.attributes?.uv2));
+        const hasPaintShaderUv2 =
+          hasUv2Attr &&
+          candidates.some((c) => {
+            const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
+            return (
+              Boolean(c.mesh.geometry?.attributes?.uv2) &&
+              /shader([012])(?:_|$)/i.test(mat?.name ?? "")
+            );
+          });
 
         // Target dominant exterior body shell(s) geometrically:
         // wheels, tires, lights, mirrors, and small interior pieces have much smaller bounding spans or vertex counts.
@@ -425,16 +437,23 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
               return mat?.name === "livery_uv2";
             })
-          : hasBodyshellBone
+          : hasUv2Attr
             ? candidates.filter((c) => {
-                const sk = c.mesh as THREE.SkinnedMesh;
-                return (
-                  !c.hasOwnMap ||
-                  (sk.isSkinnedMesh &&
-                    Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name))))
-                );
+                if (!c.mesh.geometry?.attributes?.uv2) return false;
+                if (!hasPaintShaderUv2) return true;
+                const mat = Array.isArray(c.mesh.material) ? c.mesh.material[0] : c.mesh.material;
+                return /shader([012])(?:_|$)/i.test(mat?.name ?? "");
               })
-            : candidates.filter((c) => !c.hasOwnMap);
+            : hasBodyshellBone
+              ? candidates.filter((c) => {
+                  const sk = c.mesh as THREE.SkinnedMesh;
+                  return (
+                    !c.hasOwnMap ||
+                    (sk.isSkinnedMesh &&
+                      Boolean(sk.skeleton?.bones?.some((b) => /\bbodyshell\b/i.test(b.name))))
+                  );
+                })
+              : candidates.filter((c) => !c.hasOwnMap);
         const activeZones = zones ?? REFERENCE_UV_ZONES;
         const desiredFlipY = flipTextureY ?? !customGlbBytes;
         const appliedTargets = new Set<THREE.Mesh>();
@@ -444,7 +463,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           metalness: 0.25,
         });
 
-        const selectedCandidates = selectLiveryBodyCandidates(bodyPool, hasLiveryUv2Mat);
+        const selectedCandidates = selectLiveryBodyCandidates(
+          bodyPool,
+          hasLiveryUv2Mat || hasPaintShaderUv2
+        );
         const excludeChassis = (!hasLiveryUv2Mat || projectionMode !== "raw") && hasBodyshellBone;
 
         const sharedBounds =
@@ -466,6 +488,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             projectionMode,
             flipY: desiredFlipY,
             excludeChassisBone: excludeChassis,
+            preferUv2Channel: !hasLiveryUv2Mat && hasUv2Attr,
             sharedBounds,
           });
           totalBodyTris += result.summary.bodyTriangles;

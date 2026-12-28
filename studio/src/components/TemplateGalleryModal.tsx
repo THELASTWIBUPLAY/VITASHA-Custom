@@ -132,8 +132,10 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
               <strong>Static Demo Mode (No Local Vehicles Indexed)</strong>
               <p className="muted-note" style={{ margin: "4px 0" }}>
                 Game <code>.glb</code> models are excluded from Git for copyright compliance. Run{" "}
-                <code>npm run extract-vehicles</code> locally with <code>vicerpf</code> to populate
-                all 114 vehicles, or download the <strong>Reference Coupe</strong> layered guide pack below.
+                Drop any converted <code>.glb</code> directly onto Studio (using prebuilt{" "}
+                <code>vicerpf.exe convert</code> — no compiling needed), run{" "}
+                <code>npm run extract-vehicles -- --vehicle sultan</code> locally for 1 car, or
+                download the <strong>Reference Coupe</strong> layered guide pack below.
               </p>
               <div className="btn-row" style={{ flexWrap: "wrap", marginTop: "6px" }}>
                 <button

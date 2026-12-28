@@ -3,6 +3,7 @@ dist/
 studio/dist/
 studio/public/local_vehicles/
 dist_templates/
+dist_releases/
 asi/build/
 __pycache__/
 *.pyc

@@ -24,10 +24,13 @@ int main(int argc, char** argv) {
   std::cout << "Sanity Murmur3('banshee')=0x" << std::hex << std::uppercase
             << vitasha::MurmurHash3Low64("banshee") << std::dec << "\n";
   const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");
+  const vitasha::PadCombo c_rb = vitasha::ParsePadCombo("RB+DPAD_DOWN");
   const vitasha::PadCombo c_rs = vitasha::ParsePadCombo("RB+RS");
   const vitasha::PadCombo c_off = vitasha::ParsePadCombo("NONE");
   std::cout << "Sanity PadCombo: L1+Down=(mod=0x" << std::hex << c_ps.modifier_mask
             << ",trig=0x" << c_ps.trigger_mask << ",ps=" << c_ps.label_ps << ")"
+            << " RB+DPAD_DOWN=(mod=0x" << c_rb.modifier_mask << ",trig=0x" << c_rb.trigger_mask
+            << ",ps=" << c_rb.label_ps << ")"
             << " RB+RS=(mod=0x" << c_rs.modifier_mask << ",trig=0x" << c_rs.trigger_mask << ")"
             << " NONE=(enabled=" << (c_off.enabled ? "true" : "false") << ")" << std::dec << "\n";
 

@@ -99,10 +99,12 @@ interface GltfJsonMinimal {
     byteOffset?: number;
     count: number;
     componentType: number;
+    normalized?: boolean;
     type: string;
   }>;
   bufferViews?: Array<{
     byteOffset?: number;
+    byteStride?: number;
   }>;
   materials?: Array<{ name?: string }>;
   meshes?: Array<{
@@ -133,16 +135,33 @@ function readAccessorValues(
   const ct = acc.componentType;
   const stride =
     ct === 5126 ? 4 : ct === 5125 ? 4 : ct === 5123 || ct === 5122 ? 2 : 1;
+  const elemStride =
+    bv.byteStride && bv.byteStride >= stride * numComp ? bv.byteStride : stride * numComp;
+  const norm = Boolean(acc.normalized);
 
-  for (let i = 0; i < acc.count * numComp; i++) {
-    const off = baseOff + i * stride;
-    if (off + stride > binView.byteLength) break;
-    if (ct === 5126) out[i] = binView.getFloat32(off, true);
-    else if (ct === 5125) out[i] = binView.getUint32(off, true);
-    else if (ct === 5123) out[i] = binView.getUint16(off, true);
-    else if (ct === 5122) out[i] = binView.getInt16(off, true);
-    else if (ct === 5121) out[i] = binView.getUint8(off);
-    else if (ct === 5120) out[i] = binView.getInt8(off);
+  for (let v = 0; v < acc.count; v++) {
+    const vBase = baseOff + v * elemStride;
+    for (let k = 0; k < numComp; k++) {
+      const off = vBase + k * stride;
+      if (off + stride > binView.byteLength) break;
+      let val = 0;
+      if (ct === 5126) val = binView.getFloat32(off, true);
+      else if (ct === 5125) val = binView.getUint32(off, true);
+      else if (ct === 5123) {
+        val = binView.getUint16(off, true);
+        if (norm) val /= 65535;
+      } else if (ct === 5122) {
+        val = binView.getInt16(off, true);
+        if (norm) val = Math.max(-1, val / 32767);
+      } else if (ct === 5121) {
+        val = binView.getUint8(off);
+        if (norm) val /= 255;
+      } else if (ct === 5120) {
+        val = binView.getInt8(off);
+        if (norm) val = Math.max(-1, val / 127);
+      }
+      out[v * numComp + k] = val;
+    }
   }
   return { data: out, numComp, count: acc.count };
 }
@@ -153,20 +172,29 @@ function readAccessorValues(
  */
 export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
   frontIsNegZ: boolean;
+  usedChannel: "TEXCOORD_0" | "TEXCOORD_2";
   triangles: ClassifiedUvTriangle[];
 } {
-  if (glbBytes.byteLength < 20) return { frontIsNegZ: true, triangles: [] };
+  if (glbBytes.byteLength < 20) {
+    return { frontIsNegZ: true, usedChannel: "TEXCOORD_0", triangles: [] };
+  }
   const view = new DataView(glbBytes.buffer, glbBytes.byteOffset, glbBytes.byteLength);
-  if (view.getUint32(0, true) !== 0x46546c67) return { frontIsNegZ: true, triangles: [] };
+  if (view.getUint32(0, true) !== 0x46546c67) {
+    return { frontIsNegZ: true, usedChannel: "TEXCOORD_0", triangles: [] };
+  }
 
   const jsonLen = view.getUint32(12, true);
-  if (20 + jsonLen > glbBytes.byteLength) return { frontIsNegZ: true, triangles: [] };
+  if (20 + jsonLen > glbBytes.byteLength) {
+    return { frontIsNegZ: true, usedChannel: "TEXCOORD_0", triangles: [] };
+  }
   const gltf = JSON.parse(
     new TextDecoder().decode(glbBytes.subarray(20, 20 + jsonLen))
   ) as GltfJsonMinimal;
 
   const binHeaderOff = 20 + jsonLen;
-  if (binHeaderOff + 8 > glbBytes.byteLength) return { frontIsNegZ: true, triangles: [] };
+  if (binHeaderOff + 8 > glbBytes.byteLength) {
+    return { frontIsNegZ: true, usedChannel: "TEXCOORD_0", triangles: [] };
+  }
   const binLen = view.getUint32(binHeaderOff, true);
   const binView = new DataView(
     glbBytes.buffer,
@@ -179,6 +207,24 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
   const meshes = gltf.meshes ?? [];
   const nodes = gltf.nodes ?? [];
   const skins = gltf.skins ?? [];
+
+  // Raw vicerpf GLBs store the livery UV channel on TEXCOORD_2 of vehicle shader primitives
+  let hasTexcoord2 = false;
+  let hasPaintShaderTexcoord2 = false;
+  if (!hasLiveryUv2) {
+    for (let mi = 0; mi < Math.min(2, meshes.length); mi++) {
+      for (const pr of meshes[mi]?.primitives ?? []) {
+        if (pr.attributes.TEXCOORD_2 === undefined) continue;
+        hasTexcoord2 = true;
+        const matName = pr.material !== undefined ? mats[pr.material]?.name ?? "" : "";
+        if (/shader([012])(?:_|$)/i.test(matName)) {
+          hasPaintShaderTexcoord2 = true;
+        }
+      }
+    }
+  }
+  const usedChannel: "TEXCOORD_0" | "TEXCOORD_2" =
+    !hasLiveryUv2 && hasTexcoord2 ? "TEXCOORD_2" : "TEXCOORD_0";
 
   interface PrimRef {
     pos: Float32Array;
@@ -201,9 +247,14 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
 
     for (const pr of meshes[mi]?.primitives ?? []) {
       const matName = pr.material !== undefined ? mats[pr.material]?.name ?? "" : "";
-      if (hasLiveryUv2 && matName !== "livery_uv2") continue;
+      if (hasLiveryUv2) {
+        if (matName !== "livery_uv2") continue;
+      } else if (hasTexcoord2) {
+        if (pr.attributes.TEXCOORD_2 === undefined) continue;
+        if (hasPaintShaderTexcoord2 && !/shader([012])(?:_|$)/i.test(matName)) continue;
+      }
       const posAcc = pr.attributes.POSITION;
-      const uvAcc = pr.attributes.TEXCOORD_0;
+      const uvAcc = usedChannel === "TEXCOORD_2" ? pr.attributes.TEXCOORD_2 : pr.attributes.TEXCOORD_0;
       const idxAcc = pr.indices;
       if (posAcc === undefined || uvAcc === undefined || idxAcc === undefined) continue;
       const pos = readAccessorValues(gltf, binView, posAcc).data;
@@ -215,7 +266,7 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
     }
   }
 
-  if (batches.length === 0) return { frontIsNegZ: true, triangles: [] };
+  if (batches.length === 0) return { frontIsNegZ: true, usedChannel, triangles: [] };
 
   let xMin = Infinity;
   let xMax = -Infinity;
@@ -325,6 +376,15 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
       ) {
         continue;
       }
+      const maxEdge = Math.max(
+        Math.abs(u1 - u0),
+        Math.abs(u2 - u0),
+        Math.abs(u2 - u1),
+        Math.abs(v1 - v0),
+        Math.abs(v2 - v0),
+        Math.abs(v2 - v1)
+      );
+      if (maxEdge > 0.35) continue;
       const uvArea = Math.abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) * 0.5;
       if (uvArea <= 1e-7) continue;
 
@@ -341,11 +401,134 @@ export function extractClassifiedGlbUvTriangles(glbBytes: Uint8Array): {
     }
   }
 
-  return { frontIsNegZ, triangles };
+  return { frontIsNegZ, usedChannel, triangles };
+}
+
+export interface ClientUvSynthResult {
+  zones: Record<UvZone, UvZoneRect>;
+  loadedZoneIds: UvZone[];
+  usedChannel: "TEXCOORD_0" | "TEXCOORD_2";
+  triangleCount: number;
+  wireframeCanvas: HTMLCanvasElement;
+  heatmapCanvas: HTMLCanvasElement;
+}
+
+const PANEL_TO_UV_ZONE: Partial<Record<PanelKind, UvZone>> = {
+  hood: "hood",
+  roof: "roof",
+  trunk: "trunk",
+  body_left: "body_left",
+  body_right: "body_right",
+  front_bumper: "front_bumper",
+  rear_bumper: "rear_bumper",
+  spoiler: "spoiler",
+};
+
+/**
+ * Derives normalized per-panel UV zone boxes from classified GLB triangles in-browser
+ * (pure CPU geometry stats; zero Rockstar assets required).
+ */
+export function computeZonesFromClassifiedTriangles(
+  triangles: ClassifiedUvTriangle[],
+  baseZones: Record<UvZone, UvZoneRect>
+): { zones: Record<UvZone, UvZoneRect>; loadedZoneIds: UvZone[] } {
+  const stats = new Map<
+    UvZone,
+    { count: number; minU: number; maxU: number; minV: number; maxV: number }
+  >();
+  for (const t of triangles) {
+    const zId = PANEL_TO_UV_ZONE[t.panel];
+    if (!zId) continue;
+    const minU = Math.max(0, Math.min(1, t.u0, t.u1, t.u2));
+    const maxU = Math.max(0, Math.min(1, Math.max(t.u0, t.u1, t.u2)));
+    const minV = Math.max(0, Math.min(1, t.v0, t.v1, t.v2));
+    const maxV = Math.max(0, Math.min(1, Math.max(t.v0, t.v1, t.v2)));
+    const cur = stats.get(zId);
+    if (!cur) {
+      stats.set(zId, { count: 1, minU, maxU, minV, maxV });
+    } else {
+      cur.count++;
+      if (minU < cur.minU) cur.minU = minU;
+      if (maxU > cur.maxU) cur.maxU = maxU;
+      if (minV < cur.minV) cur.minV = minV;
+      if (maxV > cur.maxV) cur.maxV = maxV;
+    }
+  }
+
+  const zones: Record<UvZone, UvZoneRect> = { ...baseZones };
+  const loadedZoneIds: UvZone[] = [];
+  for (const [zId, s] of stats.entries()) {
+    const w = s.maxU - s.minU;
+    const h = s.maxV - s.minV;
+    if (s.count < 20 || w < 0.015 || h < 0.015) continue;
+    zones[zId] = {
+      ...zones[zId],
+      x: s.minU,
+      y: s.minV,
+      width: w,
+      height: h,
+    };
+    loadedZoneIds.push(zId);
+  }
+  loadedZoneIds.push("full_uv");
+  return { zones, loadedZoneIds };
+}
+
+/**
+ * Generates live 2D UV2 wireframe, panel heatmap, and zones directly in the browser from any
+ * local `.glb` (patched `livery_uv2` or raw `vicerpf convert *_hi.zft` with `TEXCOORD_2`).
+ */
+export function synthesizeClientUvTemplateFromGlb(
+  glbBytes: Uint8Array,
+  label: string,
+  baseZones: Record<UvZone, UvZoneRect>
+): ClientUvSynthResult | null {
+  const parsed = extractClassifiedGlbUvTriangles(glbBytes);
+  if (parsed.triangles.length === 0) return null;
+
+  const { zones, loadedZoneIds } = computeZonesFromClassifiedTriangles(
+    parsed.triangles,
+    baseZones
+  );
+
+  const wireframeCanvas = document.createElement("canvas");
+  renderGfxTemplateCanvas(wireframeCanvas, {
+    size: 2048,
+    vehicleId: label,
+    label,
+    includeGrid: false,
+    includeFill: false,
+    includeWireframe: true,
+    includeLabels: true,
+    includeBanner: false,
+    triangles: parsed.triangles,
+  });
+
+  const heatmapCanvas = document.createElement("canvas");
+  renderGfxTemplateCanvas(heatmapCanvas, {
+    size: 2048,
+    vehicleId: label,
+    label,
+    includeGrid: true,
+    includeFill: true,
+    includeWireframe: true,
+    includeLabels: true,
+    includeBanner: false,
+    triangles: parsed.triangles,
+  });
+
+  return {
+    zones,
+    loadedZoneIds,
+    usedChannel: parsed.usedChannel,
+    triangleCount: parsed.triangles.length,
+    wireframeCanvas,
+    heatmapCanvas,
+  };
 }
 
 export interface GfxTemplateRenderOptions {
-  size: 2048 | 4096;
+  size: 1024 | 2048 | 4096;
   vehicleId: string;
   label: string;
   includeGrid?: boolean;

@@ -283,7 +283,7 @@ std::thread g_fallback_worker;
 
 std::filesystem::path g_runner_root;
 vitasha::ScanReport g_report;
-int g_toggle_vk = 0x75;  // VK_F6
+int g_toggle_vk = 0x7B;  // VK_F12
 vitasha::PadCombo g_pad_combo;
 int g_key_claim_id = 0;
 int g_pad_claim_id = 0;
@@ -1075,9 +1075,12 @@ void PollGamepadInput(bool* out_has_pad) {
     if (g_drawer_open) {
       g_vh.holdGamePad(g_module, "VITASHA Livery Studio", VH_PAD_DRAWER_HOLD_MASK);
     } else if (g_pad_combo.enabled && g_pad_combo.modifier_mask != 0) {
+      // Only suppress the trigger button (D-Pad Down) while the shoulder modifier (RB) is held.
+      // Never suppress RB/LB when D-Pad Down is tapped alone during normal gameplay.
       uint32_t hold = 0;
-      if ((mask & g_pad_combo.modifier_mask) == g_pad_combo.modifier_mask) hold |= g_pad_combo.trigger_mask;
-      if ((mask & g_pad_combo.trigger_mask) == g_pad_combo.trigger_mask) hold |= g_pad_combo.modifier_mask;
+      if ((mask & g_pad_combo.modifier_mask) == g_pad_combo.modifier_mask) {
+        hold |= g_pad_combo.trigger_mask;
+      }
       hold &= ~vitasha::kPadStart;
       if (hold != 0) g_vh.holdGamePad(g_module, "VITASHA Livery Studio", hold);
     }
@@ -1639,7 +1642,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.7.0 External Drawer (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.7.1 External Drawer (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
@@ -1657,7 +1660,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.7: " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.7.1: " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

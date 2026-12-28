@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.7.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.7.1` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,19 +20,25 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.7.0`
+### Pembaruan di `v0.7.1`
+- **Mode Web Bebas Aset Rockstar & Auto-UV2 `.glb` Langsung di Browser (`uvTemplateExport.ts` + `meshFilter.ts` + `App.tsx`):**
+  - **Tanpa Hosting File Rockstar, Tetap Bisa Direview:** Meski `studio/public/local_vehicles/` kosong saat di-deploy publik, Web Studio berjalan normal di **Hosted Asset-Free Mode** dengan model 3D *Reference Coupe* interaktif, spek slot 117 kendaraan, BYOK AI, dan export PNG/SVG/ZIP.
+  - **Drag & Drop `.glb` Mana Saja ke Browser (Tanpa Compiling `vicerpf`!):** User cukup memakai binary resmi **siap pakai** `vicerpf.exe` (tidak perlu compile — bahkan `ViceHook 0.36.0` sudah membundelnya di `%LOCALAPPDATA%\ViceHook\vicerpf\vicerpf.exe`!), jalankan `vicerpf convert <mobil>_hi.zft --format glb`, lalu drag `.glb`-nya ke viewport Studio. Browser otomatis membaca `TEXCOORD_2` (`uv2`) atau `livery_uv2`, membentuk wireframe + heatmap UV 2D + zona panel + preview 3D secara instan.
+  - **Ekstraksi Cepat 1 Mobil (`--vehicle`):** `npm run extract-vehicles -- --vehicle sultan,elegy` mengekstrak 1–2 mobil lokal hanya dalam ~2–3 detik tanpa menunggu seluruh 117 kendaraan.
+- **Perbaikan Konflik Tombol `VITASHA.asi v0.7.1` & Dukungan `ViceHook 0.36.0` / `vicerpf 0.16.0`:**
+  - Shortcut keyboard dipindah dari `F6` → **`F12`** agar tidak bentrok dengan `VODKA`/`larp` (`F5–F10`) dan Garage (`F11`).
+  - Shortcut controller diubah dari `LB+Down` → **`RB+Down`** / **`R1+Down`** (rapi sejajar dengan `ViceMenu` `RB+Right` dan `Kerosene` `RB+Left`), disertai **`holdGamePad` asimetris** agar menekan `D-Pad Down` saja saat menyetir tidak memblokir `RB`/`LB` maupun memicu spam `ViceHook.log`.
+  - Script rilis siap-pakai (`scripts/package_release.ps1` / `npm run package:release`) mengemas `VITASHA-v0.7.1.zip` (`VITASHA.asi` + `vitasha_asi_probe.exe` + `.sha256`) agar user tidak perlu Visual Studio/CMake.
+
+### Sorotan `v0.7.0`
 - **Transparansi Alpha Otomatis untuk Slot Maskless (`baker.ts` + `App.tsx` + `bridge.ts`):** Saat mengimpor stiker ke slot **Maskless RGBA** (`Companion Mask Hash` kosong), Studio kini otomatis mengekspor alpha transparan asli (`alpha = 0` di luar stiker) alih-alih mengisi background cat gelap solid, sehingga cat asli mobil di game tetap utuh.
 - **Nama Livery Asli Bengkel & Pengecekan Resolusi (`extract_vehicles.py --enrich-labels` + Studio UI):** Menghubungkan rantai `vehicleinfo` → `catalog_sp` (`_0x00000106`) → tabel bahasa `american_final.rpf` sehingga dropdown menampilkan nama Vice Auto Customs (*CSI Anime Special Edition*, *Spymaid X Edition*, *Twin Stripe*, *Grease Nation Racer*, dll.), tipe slot `[Masked]` vs `[RGBA Maskless]`, serta dimensi `2048×2048` + peringatan/validasi otomatis jika ukuran Bake Studio berbeda dari ukuran slot target.
-- **Auto-Connect Bridge saat Studio Dibuka:** `ImporterBridgePanel` otomatis mengecek koneksi `127.0.0.1:47832` & memuat daftar `VITASHA RAM Packages` saat halaman dibuka tanpa perlu klik `Ping` manual.
-- **Peningkatan `VITASHA.asi v0.7.0` (Filter Mobil, Pin Startup, Auto-Sync):**
-  - **Filter Mobil Aktif (`Left/Right`, `Tab`, `D-Pad Left/Right`, atau klik `[Filter]`):** Mengurutkan livery yang cocok dengan mobil yang sedang dinaiki ke paling atas, plus mode *Current Car Only* vs *All Cars*.
-  - **Pin Auto-Load saat Start Game (`P` atau `RT / R2`):** Menyimpan stiker favorit ke `VITASHA/vitasha_config.json` (`pinned_package`) supaya langsung aktif otomatis saat game dibuka.
-  - **Auto-Detect Folder Studio:** Memantau perubahan timestamp `VITASHA/` setiap ~1,5 detik agar paket baru/update dari Web Studio otomatis masuk ke drawer dan langsung disinkronkan ulang ke slot RAM yang sedang aktif.
+- **Auto-Connect Bridge saat Studio Dibuka & Fitur `VITASHA.asi`:** Koneksi otomatis ke `127.0.0.1:47832`, filter mobil aktif (`Left/Right` / `D-Pad Left/Right`), **Pin Startup Auto-Load** (`P` / `RT/R2`), dan pemantau folder `VITASHA/` setiap ~1,5 detik.
 
 ### Fitur Utama `v0.6.0`
 - **External RAM Replace 1-Klik via `VITASHA.asi` (`0 GB` RPF, Aman Savedata) + Support Controller:**
   - Studio Bridge UI ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) langsung mengekspor PNG + `mod_manifest.json` ke `<VODKA|larp>/VITASHA/<Nama>/` memakai hash slot bawaan mana pun (`115/115` kendaraan) — **tanpa mengubah file `.rpf` atau menyuntik `part_id` asing ke savedata**.
-  - Plugin ViceHook C++17 ([asi/](asi/README.md)) dibuka lewat **`F6`** (keyboard) atau **`LB + D-Pad Down`** / **`L1 + Down`** (controller **Xbox** & **PlayStation**) — menjaga **`F4`**, **`F7`**, dan **`F8`** tetap bersih.
+  - Plugin ViceHook C++17 ([asi/](asi/README.md)) dibuka lewat **`F12`** (keyboard) atau **`RB + D-Pad Down`** / **`R1 + Down`** (controller **Xbox** & **PlayStation**) — menjaga **`F4`**, **`F5–F10`** (`VODKA`/`larp`), dan **`F11`** tetap bersih.
   - Perbaikan UV2 pintu kendaraan (`extract_vehicles.py`, `meshFilter.ts`, `Viewport3D.tsx`), `vicerpf mod live`, `clip_to_zone`, klik panel 3D, serta text & racing stripes bawaan.
 
 ### Fitur Utama `v0.5.0`
@@ -46,9 +52,9 @@ Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA V
 
 ## Prasyarat & Batasan Saat Ini (WIP)
 
-- **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf) dan [`ViceHook`](https://github.com/0x000NULL/vicehook):**
-  - **`vicerpf` (`0.15.0+`)** dipakai untuk mengekstrak `.zft` → `.glb` + template `UV2` (`npm run extract-vehicles`), encode `.ttpf` RAM swap di dalam game, serta mengemas mod `.rpf`/`.zip` opsional untuk `VODKA` / `larp`.
-  - **`ViceHook` (`0.25.0+`, teruji `0.34.0`)** menjalankan plugin in-game [VITASHA.asi](asi/README.md) untuk pemasangan livery 0 GB via RAM (`F6` atau controller `LB+Down` / `L1+Down`).
+- **Membutuhkan [`vicerpf`](https://github.com/0x000NULL/vicerpf) dan [`ViceHook`](https://github.com/0x000NULL/vicehook) Versi Siap Pakai (Tanpa Compiling):**
+  - **`vicerpf` (`0.15.0+`, binary `0.16.0` juga sudah dibundel di `ViceHook 0.36.0`)** untuk mengekstrak `.zft` → `.glb` (drag-and-drop 1 `.glb` langsung di Studio atau batch `npm run extract-vehicles`), encode `.ttpf` RAM swap di dalam game, serta mengemas mod `.rpf`/`.zip` opsional.
+  - **`ViceHook` (`0.25.0+`, teruji `0.36.0`)** menjalankan plugin [VITASHA.asi](asi/README.md) untuk pemasangan livery 0 GB via RAM (`F12` atau controller `RB+Down` / `R1+Down`).
 - **External RAM Replace (`0 GB`, Aman untuk Savedata):** Mengganti tekstur slot livery bawaan langsung di RAM via `VITASHA.asi` tanpa menyentuh file `.rpf` maupun menulis ID part asing ke savedata — ketika mod dilepas, save game tetap utuh dengan livery standar. *(Mode injeksi RPF standalone dinonaktifkan di UI/Bridge demi keamanan savedata.)*
 
 ---
@@ -93,14 +99,16 @@ npm run bridge
 npm run studio:build
 ```
 
-### Build `VITASHA.asi` (Plugin In-Game)
+### Memasang / Build `VITASHA.asi` (Plugin In-Game)
+
+Unduh arsip siap pakai **`VITASHA-v0.7.1.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
 cmake --build asi/build --config Release
 ```
 
-Salin `asi/build/Release/VITASHA.asi` ke folder `mods/` milik runner (`%LOCALAPPDATA%\VODKA\mods\`), letakkan folder paket stiker di `<runner>\VITASHA\<DecalName>\`, lalu tekan **`F6`** (keyboard) atau **`LB + D-Pad Down`** / **`L1 + Down`** (controller) di dalam game. Uji offline lewat `.\asi\build\Release\vitasha_asi_probe.exe "%LOCALAPPDATA%\VODKA"` dan lihat detail kontrol di [asi/README.md](asi/README.md).
+Salin `mods/VITASHA.asi` ke folder `mods/` milik runner (`%LOCALAPPDATA%\VODKA\mods\`), letakkan folder paket stiker di `<runner>\VITASHA\<DecalName>\`, lalu tekan **`F12`** (keyboard) atau **`RB + D-Pad Down`** / **`R1 + Down`** (controller) di dalam game. Uji offline lewat `.\asi\build\Release\vitasha_asi_probe.exe "%LOCALAPPDATA%\VODKA"` dan lihat detail kontrol di [asi/README.md](asi/README.md).
 
 ---
 

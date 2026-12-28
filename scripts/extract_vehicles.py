@@ -1406,6 +1406,7 @@ def main() -> int:
     parser.add_argument("--match-hashes", action="store_true", help="Scan ttdb_vehicles*.ttpf + metadata to auto-map diffuse & mask hashes")
     parser.add_argument("--templates", action="store_true", help="Generate 2048x2048 3D-labeled transparent GFX template PNG per vehicle")
     parser.add_argument("--templates-zip", default="", help="Optional output ZIP path packing all generated 2048x2048 templates by category (for GitHub Releases)")
+    parser.add_argument("--vehicle", default="", help="Optional comma-separated vehicle IDs (e.g. sultan,elegy) for fast ~2s single-car extraction")
     args = parser.parse_args()
 
     vicerpf_exe = resolve_vicerpf_exe(args.vicerpf)
@@ -1477,6 +1478,12 @@ def main() -> int:
         print(f"[enrich] Updated {updated_cands} slot labels across {updated_cars}/{len(entries_data)} vehicles (lang_keys={len(lang_strings)}).", flush=True)
         return 0
 
+    only_vehicles = {
+        v.strip().lower()
+        for v in str(args.vehicle).split(",")
+        if v.strip()
+    }
+
     if not args.skip_convert and not args.match_only:
         if not args.game:
             print("Error: --game <GTA6_GAME_DIR> (or env GTA6_GAME_DIR) is required unless --skip-convert or --match-only is set.", file=sys.stderr)
@@ -1496,9 +1503,17 @@ def main() -> int:
         print(f"[1/4] Exporting catalog metadata using {vicerpf_exe}...", flush=True)
         run_vicerpf(vicerpf_exe, ["catalog", "export", args.game, "--out", str(catalog_dir)])
 
-        print("[2/4] Extracting vehicle *_hi.zft & converting to glTF (.glb)...", flush=True)
-        run_vicerpf(vicerpf_exe, ["extract", str(levels_rpf), "-r", "-p", "*_hi.zft", "-o", str(zft_dir)])
+        if only_vehicles:
+            print(f"[2/4] Extracting selected vehicle(s) {sorted(only_vehicles)} *_hi.zft & converting to .glb...", flush=True)
+            for vid_filter in sorted(only_vehicles):
+                run_vicerpf(vicerpf_exe, ["extract", str(levels_rpf), "-r", "-p", f"{vid_filter}_hi.zft", "-o", str(zft_dir)])
+        else:
+            print("[2/4] Extracting vehicle *_hi.zft & converting to glTF (.glb)...", flush=True)
+            run_vicerpf(vicerpf_exe, ["extract", str(levels_rpf), "-r", "-p", "*_hi.zft", "-o", str(zft_dir)])
         for zft_p in sorted(zft_dir.rglob("*_hi.zft")):
+            vid_zft = zft_p.name.replace("_hi.zft", "").lower()
+            if only_vehicles and vid_zft not in only_vehicles:
+                continue
             rel_inside = zft_p.relative_to(zft_dir).as_posix()
             # Keep convert target rooted inside levels.rpf so vicerpf 0.10+ resolves shader/skeleton keys cleanly
             target = str(Path(args.game) / rel_inside) if rel_inside.startswith("levels.rpf/") else f"{levels_rpf}/{rel_inside}"
@@ -1548,7 +1563,7 @@ def main() -> int:
         vid = os.path.basename(z).replace("_hi.zft", "").lower()
         zfts.setdefault(vid, z)
 
-    common = [] if args.match_only else sorted(glbs.keys())
+    common = [] if args.match_only else sorted(k for k in glbs.keys() if not only_vehicles or k in only_vehicles)
     print(
         f"[build] {'Reusing existing out_root vehicles (--match-only)' if args.match_only else f'Patching UV2 & 3D panel classification across {len(common)} GLBs ({len(zfts)} ZFT fallbacks available)'}...",
         flush=True,

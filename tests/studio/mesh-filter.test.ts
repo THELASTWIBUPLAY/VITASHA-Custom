@@ -240,4 +240,58 @@ describe("Studio Skinned Mesh & Collapsed UV Filter", () => {
     expect(result.summary.excludedTriangles).toBe(1);
     expect(result.usedMultiMaterial).toBe(true);
   });
+
+  it("promotes attributes.uv2 (TEXCOORD_2) to uv when preferUv2Channel is enabled for raw vicerpf GLBs", () => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(
+        new Float32Array([
+          0, 0, 0, 1, 0, 0, 0, 1, 0,
+          0, 0, 1, 1, 0, 1, 0, 1, 1,
+        ]),
+        3
+      )
+    );
+    geo.setAttribute(
+      "uv",
+      new THREE.BufferAttribute(
+        new Float32Array([
+          4.2, 4.2, 4.8, 4.2, 4.5, 4.8,
+          2.0, 2.0, 2.5, 2.0, 2.2, 2.5,
+        ]),
+        2
+      )
+    );
+    geo.setAttribute(
+      "uv2",
+      new THREE.BufferAttribute(
+        new Float32Array([
+          0.15, 0.25, 0.45, 0.25, 0.3, 0.55,
+          0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ]),
+        2
+      )
+    );
+    geo.setIndex([0, 1, 2, 3, 4, 5]);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ name: "vehicle_paint_shader0" })
+    );
+
+    const result = processBodyMeshGeometry(mesh, {
+      zones: REFERENCE_UV_ZONES,
+      projectionMode: "auto",
+      flipY: false,
+      preferUv2Channel: true,
+    });
+
+    expect(result.summary.planarProjectionApplied).toBe(false);
+    expect(result.summary.bodyTriangles).toBe(1);
+    expect(result.summary.excludedTriangles).toBe(1);
+    const promotedUv = mesh.geometry.attributes.uv as THREE.BufferAttribute;
+    expect(promotedUv.getX(0)).toBeCloseTo(0.15, 4);
+    expect(promotedUv.getY(0)).toBeCloseTo(0.25, 4);
+  });
 });

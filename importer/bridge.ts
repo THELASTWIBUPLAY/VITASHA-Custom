@@ -39,7 +39,15 @@ export function resolveVicerpfExe(env: NodeJS.ProcessEnv = process.env): string 
   const explicit = env.VICERPF_EXE?.trim();
   if (explicit) return explicit;
 
+  const localVh = path.join(
+    env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+    "ViceHook",
+    "vicerpf",
+    "vicerpf.exe"
+  );
   const emuRoot = "C:\\Games\\gta6-emu";
+  let bestStandAlone: { path: string; tuple: [number, number, number]; mtimeMs: number } | null = null;
+
   try {
     if (fsSync.existsSync(emuRoot)) {
       const dirs = fsSync
@@ -50,23 +58,35 @@ export function resolveVicerpfExe(env: NodeJS.ProcessEnv = process.env): string 
 
       for (const dirName of dirs) {
         const direct = path.join(emuRoot, dirName, "vicerpf.exe");
-        if (fsSync.existsSync(direct)) return direct;
         const nested = path.join(emuRoot, dirName, dirName, "vicerpf.exe");
-        if (fsSync.existsSync(nested)) return nested;
+        const chosen = fsSync.existsSync(direct) ? direct : fsSync.existsSync(nested) ? nested : "";
+        if (chosen) {
+          bestStandAlone = {
+            path: chosen,
+            tuple: parseSemverTuple(dirName),
+            mtimeMs: fsSync.statSync(chosen).mtimeMs,
+          };
+          break;
+        }
       }
     }
   } catch {
     // Ignore permission/read errors cleanly
   }
 
-  const localVh = path.join(
-    env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-    "ViceHook",
-    "vicerpf",
-    "vicerpf.exe"
-  );
-  if (fsSync.existsSync(localVh)) return localVh;
+  // Prefer ViceHook's bundled vicerpf when present & newer (e.g. ViceHook 0.36.0 ships vicerpf 0.16.0)
+  if (fsSync.existsSync(localVh)) {
+    try {
+      const vhMtime = fsSync.statSync(localVh).mtimeMs;
+      if (!bestStandAlone || vhMtime >= bestStandAlone.mtimeMs) {
+        return localVh;
+      }
+    } catch {
+      return localVh;
+    }
+  }
 
+  if (bestStandAlone) return bestStandAlone.path;
   return "vicerpf";
 }
 

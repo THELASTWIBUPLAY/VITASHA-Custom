@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.7.0` Alpha)**
+> **Status: Active Development (`v0.7.1` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,19 +20,26 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.7.0`
+### What's New in `v0.7.1`
+- **Hosted Asset-Free Review & In-Browser Raw `.glb` UV2 Auto-Pipeline (`uvTemplateExport.ts` + `meshFilter.ts` + `App.tsx`):**
+  - **Zero Rockstar Files Hosted, Instant Preview:** Even without running `extract_vehicles.py` (`studio/public/local_vehicles/` stays empty & gitignored), Web Studio launches cleanly in **Hosted Asset-Free Mode** on the built-in 3D Reference Coupe with all UI panels, 117 vehicle slot specs, BYOK AI, and PNG/SVG/Layered ZIP export active.
+  - **Drag & Drop ANY `.glb` Straight Into Browser:** Users do **NOT** need to compile `vicerpf` or extract all 117 cars up front — download official **prebuilt** `vicerpf.exe` (or use `ViceHook 0.36.0`'s bundled `%LOCALAPPDATA%\ViceHook\vicerpf\vicerpf.exe`), run `vicerpf convert <car>_hi.zft --format glb`, and drag the `.glb` onto Studio. Studio automatically reads native `TEXCOORD_2` (`uv2`) or patched `livery_uv2`, builds crisp 2D UV Wireframe + UV Heatmap + per-panel `uv_zones`, and renders 3D preview client-side!
+  - **Fast Single-Car Extraction (`--vehicle`):** Added `--vehicle <id>` (e.g., `npm run extract-vehicles -- --vehicle sultan,elegy`) to `scripts/extract_vehicles.py` for ~2–3s single-car local extraction.
+- **`VITASHA.asi v0.7.1` Conflict-Free Hotkeys & `ViceHook 0.36.0` / `vicerpf 0.16.0` Update:**
+  - Moved default keyboard drawer key from `F6` → **`F12`** so it no longer collides with `VODKA`/`larp` (`F5–F10`) or Garage (`F11`).
+  - Changed default controller toggle from `LB+Down` → **`RB+Down`** / **`R1+Down`** (aligning cleanly alongside `ViceMenu` `RB+Right` and `Kerosene` `RB+Left`), with **asymmetric `holdGamePad`** so pressing `D-Pad Down` alone during normal driving never locks `RB`/`LB` or spams `ViceHook.log`.
+  - Prebuilt release bundle packager (`scripts/package_release.ps1` / `npm run package:release`) outputs ready-to-drop `VITASHA-v0.7.1.zip` (`VITASHA.asi` + `vitasha_asi_probe.exe` + `.sha256`) so players don't need Visual Studio/CMake.
+
+### Highlights from `v0.7.0`
 - **Save-Safe Maskless Alpha Preservation (`baker.ts` + `App.tsx` + `bridge.ts`):** When importing into a **Maskless RGBA** livery slot (`Companion Mask Hash` empty), Studio automatically exports true transparent alpha (`alpha = 0` outside dilated decal fringes) instead of opaque solid background fill, keeping vehicle base paint intact in-game.
 - **In-Game Mod Shop Slot Names & Resolution Guard (`extract_vehicles.py --enrich-labels` + Studio UI):** Chains `vehicleinfo` → `catalog_sp` (`_0x00000106`) → `american_final.rpf` (`global.zldbmt.json` / text tables) to display authentic Vice Auto Customs livery titles (e.g., *CSI Anime Special Edition*, *Spymaid X Edition*, *Twin Stripe*, *Grease Nation Racer*) with explicit `[Masked]` vs `[RGBA Maskless]` tags and exact pixel dimensions, plus automatic mismatch blocking when Studio bake resolution differs from target slot dimensions.
 - **Auto-Connect Studio Bridge:** `ImporterBridgePanel` automatically pings `127.0.0.1:47832` on startup and loads staged `VITASHA/` RAM packages without extra clicks.
-- **`VITASHA.asi v0.7.0` Quality-of-Life (Car Filter, Startup Pin, Auto-Sync):**
-  - **Current Car Filter (`Left/Right`, `Tab`, `D-Pad Left/Right`, or click `[Filter]`):** Automatically sorts matching liveries for your active vehicle to the top and toggles *Current Car Only* vs *All Cars*.
-  - **Pin Auto-Load on Startup (`P` or `RT / R2`):** Persists your favorite livery in `VITASHA/vitasha_config.json` (`pinned_package`) to automatically arm its RAM swap on game launch.
-  - **Live Studio Folder Watcher:** Polls `VITASHA/` timestamps every ~1.5s so new/updated imports from Web Studio appear and re-apply to the active slot without manually pressing `Rescan`.
+- **`VITASHA.asi` Quality-of-Life (Car Filter, Startup Pin, Auto-Sync):** Current-car priority sorting/filtering (`Left/Right`, `Tab`, `D-Pad Left/Right`), Startup Pin Auto-Load (`P` or `RT/R2` persisted in `vitasha_config.json`), and ~1.5s `VITASHA/` auto-sync watcher.
 
 ### Highlights from `v0.6.0`
 - **Save-Safe 1-Click External RAM Swap (`VITASHA.asi` + Studio `Import ke VITASHA` · `0 GB` RPF):**
   - Web Studio Bridge ([ImporterBridgePanel.tsx](studio/src/components/ImporterBridgePanel.tsx) + `/api/vitasha-install`) writes exported PNG + `mod_manifest.json` directly into `<VODKA|larp>/VITASHA/<DecalName>/` for whichever stock livery hash you pick (`115/115` vehicles) — **without editing `.rpf` files or injecting custom RPF `part_id`s into savedata**.
-  - ViceHook C++17 plugin ([asi/](asi/README.md)) opens a floating Direct2D overlay via **`F6`** (keyboard) or **`LB + D-Pad Down`** / **`L1 + Down`** (Xbox & PlayStation controllers) — keeping **`F4`** (ViceMenu), **`F7`** (First Person), and **`F8`** (VODKA FPS) clean.
+  - ViceHook C++17 plugin ([asi/](asi/README.md)) opens a floating Direct2D overlay via **`F12`** (keyboard) or **`RB + D-Pad Down`** / **`R1 + Down`** (Xbox & PlayStation controllers) — keeping **`F4`** (ViceMenu), **`F5–F10`** (VODKA/larp), and **`F11`** (Garage) clean.
   - Full Door Mesh `UV2` coverage (`extract_vehicles.py`, `meshFilter.ts`, `Viewport3D.tsx`), `vicerpf mod live` watcher, `clip_to_zone`, 3D picking, and built-in typography/stripes.
 
 ### Highlights from `v0.5.0`
@@ -44,9 +51,9 @@ Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA V
 
 ### Prerequisites & Current Limitations (WIP)
 
-- **Requires [`vicerpf`](https://github.com/0x000NULL/vicerpf) and [`ViceHook`](https://github.com/0x000NULL/vicehook):**
-  - **`vicerpf` (`0.15.0+`)** extracts `.zft` → `.glb` + `UV2` templates (`npm run extract-vehicles`), encodes external `.ttpf` RAM textures in-game, and packs optional `.rpf`/`.zip` mods for `VODKA` / `larp`.
-  - **`ViceHook` (`0.25.0+`, tested `0.34.0`)** runs [VITASHA.asi](asi/README.md) in-game for 0 GB External RAM livery swaps (`F6` or Xbox `LB+Down` / PS `L1+Down`).
+- **Requires Prebuilt [`vicerpf`](https://github.com/0x000NULL/vicerpf) and [`ViceHook`](https://github.com/0x000NULL/vicehook) (No Compiling Required):**
+  - **`vicerpf` (`0.15.0+`, prebuilt `0.16.0` is also bundled inside `ViceHook 0.36.0`)** converts `.zft` → `.glb` (drop 1 `.glb` directly onto Studio, or batch via `npm run extract-vehicles`), encodes external `.ttpf` RAM textures in-game, and packs optional `.rpf`/`.zip` mods for `VODKA` / `larp`.
+  - **`ViceHook` (`0.25.0+`, tested `0.36.0`)** runs prebuilt [VITASHA.asi](asi/README.md) in-game for 0 GB External RAM livery swaps (`F12` or Xbox `RB+Down` / PS `R1+Down`).
 - **External RAM Replace (`0 GB`, Savedata-Safe):** Replace stock livery slots directly in RAM (`VITASHA.asi`) without modifying `.rpf` archives or writing custom part IDs to your savedata — removing the mod leaves your savegame intact on vanilla stock liveries. *(Experimental RPF standalone slot injection is disabled in the UI/Bridge to protect savedata.)*
 
 ---
@@ -97,14 +104,16 @@ npm run bridge
 npm run studio:build
 ```
 
-### Building `VITASHA.asi` (In-Game Plugin)
+### Installing / Building `VITASHA.asi` (In-Game Plugin)
+
+Download the prebuilt **`VITASHA-v0.7.1.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
 cmake --build asi/build --config Release
 ```
 
-Copy `asi/build/Release/VITASHA.asi` to your runner's `mods/` folder (`%LOCALAPPDATA%\VODKA\mods\`), place exported decal folders in `<runner>\VITASHA\<DecalName>\`, and press **`F6`** (keyboard) or **`LB + D-Pad Down`** / **`L1 + Down`** (controller) in-game. Run offline verification with `.\asi\build\Release\vitasha_asi_probe.exe "%LOCALAPPDATA%\VODKA"`. See [asi/README.md](asi/README.md) for all controller mappings.
+Copy `mods/VITASHA.asi` to your runner's `mods/` folder (`%LOCALAPPDATA%\VODKA\mods\`), place exported decal folders in `<runner>\VITASHA\<DecalName>\`, and press **`F12`** (keyboard) or **`RB + D-Pad Down`** / **`R1 + Down`** (controller) in-game. Run offline verification with `.\asi\build\Release\vitasha_asi_probe.exe "%LOCALAPPDATA%\VODKA"`. See [asi/README.md](asi/README.md) for all controller mappings.
 
 ### Using the Importer CLI (VODKA & larp)
 

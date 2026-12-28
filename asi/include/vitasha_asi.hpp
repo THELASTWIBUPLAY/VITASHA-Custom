@@ -38,8 +38,8 @@ struct VitashaConfig {
   bool offline_only = true;
   bool prefer_dds = false;
   bool auto_uninstall_conflicts = true;
-  std::string toggle_key = "F6";
-  std::string toggle_pad_combo = "LB+DPAD_DOWN";
+  std::string toggle_key = "F12";
+  std::string toggle_pad_combo = "RB+DPAD_DOWN";
   bool register_vicemenu = false;
   std::string pinned_package;
   bool auto_apply_pinned = true;
@@ -109,12 +109,12 @@ bool ParseHexUInt32(const std::string& text, uint32_t* out);
 bool ParseHexUInt64(const std::string& text, uint64_t* out);
 
 /**
- * Maps a configured toggle key name (e.g. "F7", "F6", "F9", "0x76") to a Win32 VK code.
+ * Maps a configured toggle key name (e.g. "F12", "F7", "F9", "0x7B") to a Win32 VK code.
  */
 int ParseToggleKeyVk(const std::string& key_name);
 
 /**
- * Parses a configured gamepad toggle combo (e.g. "LB+DPAD_DOWN", "LB+RS", "RB+LEFT", "NONE").
+ * Parses a configured gamepad toggle combo (e.g. "RB+DPAD_DOWN", "LB+RS", "RB+LEFT", "NONE").
  * Supports Xbox (LB/RB/LT/RT/LS/RS/A/B/X/Y/BACK) and PlayStation (L1/R1/L2/R2/L3/R3/CROSS/CIRCLE/SQUARE/TRIANGLE/SHARE).
  */
 PadCombo ParsePadCombo(const std::string& combo_spec);
