@@ -25,8 +25,11 @@ int main(int argc, char** argv) {
             << vitasha::MurmurHash3Low64("banshee") << std::dec << "\n";
   vitasha::PartTextureBinding b_elegy;
   const bool found_yago = vitasha::ResolvePartTextureBinding(report.vitasha_root, 0x867D790Eu, &b_elegy);
+  vitasha::PartTextureBinding cold_elegy;
+  const bool found_cold = vitasha::FindColdPreviewPart(report.vitasha_root, "elegy", 0x867D790Eu, "9020be3013f8e83b", 0, true, &cold_elegy);
   std::cout << "Sanity PartMap: 0x867D790E=" << (found_yago ? b_elegy.diff_hash : "missing")
             << " rev_part=0x" << std::hex << vitasha::FindPreferredPartForHash(report.vitasha_root, "elegy", "9020be3013f8e83b")
+            << " cold_preview=" << (found_cold ? cold_elegy.diff_hash : "none")
             << std::dec << "\n";
   const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");
   const vitasha::PadCombo c_rb = vitasha::ParsePadCombo("RB+DPAD_DOWN");

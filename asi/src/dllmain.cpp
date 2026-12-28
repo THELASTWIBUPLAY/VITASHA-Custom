@@ -320,6 +320,7 @@ ActivePackageBinding g_active_binding;
 bool g_has_active_binding = false;
 VehicleBeforeSnapshot g_before_snapshot;
 VhEntity g_preview_clone{};
+uint32_t g_last_cold_clone_part = 0;
 ULONGLONG g_last_action_tick = 0;
 DWORD g_last_action_vk = 0;
 
@@ -335,6 +336,9 @@ std::deque<SwapJobRequest> g_pending_requests;
 std::deque<SwapJobResult> g_completed_results;
 std::map<SwapKey, int> g_swap_by_key;
 std::thread g_swap_worker;
+std::thread g_early_pin_thread;
+std::atomic<bool> g_early_pin_scanned{false};
+std::atomic<bool> g_early_pin_armed{false};
 
 // Key transitions from KeyboardHandler queued to script tick for clean thread handling
 std::mutex g_key_mutex;
@@ -725,6 +729,26 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, 
     preview_clone_part_id = vitasha::FindPreferredPartForHash(g_report.vitasha_root, eff_vid, target_hash);
   }
 
+  // On Preview Clone [R/X], switch ONLY the disposable clone to a COLD/uncached livery slot
+  // so textureReplace streams in immediately without touching the real Personal Vehicle!
+  if (respawn_refresh) {
+    vitasha::PartTextureBinding cold;
+    if (vitasha::FindColdPreviewPart(g_report.vitasha_root, eff_vid, auto_matched_part, target_hash,
+                                     g_last_cold_clone_part, !mask_file_path.empty(), &cold)) {
+      target_hash = cold.diff_hash;
+      target_store = vitasha::NormalizeVehicleStorePath("", cold.diff_hash);
+      mask_hash = cold.mask_hash;
+      mask_store = !mask_hash.empty() ? vitasha::NormalizeVehicleStorePath("", mask_hash) : std::string();
+      slot_label = "cold:" + cold.diff_hash.substr(0, 8);
+      preview_clone_part_id = cold.part_id;
+      g_last_cold_clone_part = cold.part_id;
+      char pbuf[16];
+      std::snprintf(pbuf, sizeof(pbuf), "0x%08X", cold.part_id);
+      LogLine(std::string("Preview Clone targeting cold uncached slot ") + pbuf + " -> " + target_hash +
+              " (real car & savedata untouched).");
+    }
+  }
+
   uint32_t part_id = 0;
   if (g_report.config.allow_part_edits && !entry.part_id_hex.empty()) {
     vitasha::ParseHexUInt32(entry.part_id_hex, &part_id);
@@ -890,9 +914,12 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       const uint64_t model_key = GetEntityModelKey64(car);
       const VhVector3 cur_pos = GetEntityCoords(car);
       const float heading = GetEntityHeading(car);
-      uint32_t saved_parts[128] = {};
-      int saved_count = g_vh.getVehicleParts(car, saved_parts, 128);
-      if (saved_count > 128) saved_count = 128;
+      int cap_needed = g_vh.getVehicleParts(car, nullptr, 0);
+      if (cap_needed < 256) cap_needed = 256;
+      if (cap_needed > 1024) cap_needed = 1024;
+      std::vector<uint32_t> saved_parts(static_cast<std::size_t>(cap_needed), 0);
+      int saved_count = g_vh.getVehicleParts(car, saved_parts.data(), cap_needed);
+      if (saved_count > cap_needed) saved_count = cap_needed;
 
       const float rad = heading * (3.14159265f / 180.0f);
       VhVector3 spawn_pos = cur_pos;
@@ -904,14 +931,22 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
       VhEntity new_car{};
       if (model_key != 0 && g_vh.spawnVehicle(model_key, spawn_pos, heading, &new_car) && new_car.valid()) {
-        const bool need_clone_slot = (res.req.auto_matched_part == 0 && res.req.preview_clone_part_id != 0);
+        // Clear any random stock livery spawned on new_car, copy ALL non-livery parts (color/wheels/kit),
+        // then attach the COLD slot strictly on this disposable clone so reads > 0 immediately.
+        StripExistingLiveryParts(new_car, res.req.vehicle_id);
+        const bool switch_clone_slot = (res.req.preview_clone_part_id != 0);
         for (int i = 0; i < saved_count; i++) {
-          if (saved_parts[i] == 0) continue;
-          if (need_clone_slot && IsKnownLiveryPart(saved_parts[i], res.req.vehicle_id)) continue;
-          g_vh.addVehiclePart(new_car, saved_parts[i]);
+          if (saved_parts[static_cast<std::size_t>(i)] == 0) continue;
+          if (switch_clone_slot && IsKnownLiveryPart(saved_parts[static_cast<std::size_t>(i)], res.req.vehicle_id)) {
+            continue;
+          }
+          g_vh.addVehiclePart(new_car, saved_parts[static_cast<std::size_t>(i)]);
         }
-        if (need_clone_slot) {
+        if (switch_clone_slot) {
           g_vh.addVehiclePart(new_car, res.req.preview_clone_part_id);
+        }
+        if (g_vh.scriptWait) {
+          g_vh.scriptWait(50);
         }
         const VhEntity me = GetPlayerPed();
         if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
@@ -923,8 +958,8 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
         g_preview_clone = new_car;
 
         const std::string clone_msg =
-            need_clone_slot
-                ? ("Preview Clone (slot set on clone only, real car safe): " + res.req.display_name)
+            switch_clone_slot
+                ? ("Preview Clone ready (" + res.req.slot_label + ", real car safe): " + res.req.display_name)
                 : ("Preview Clone (" + res.req.slot_label + ", real car safe): " + res.req.display_name);
         SetDrawerStatus(clone_msg, false);
         NotifyAndLog(clone_msg);
@@ -1711,19 +1746,78 @@ void PollAutoRescan() {
   SetDrawerStatus("Auto-synced VITASHA/ (" + std::to_string(g_report.valid_entries.size()) + " packs)", false);
 }
 
-void ScriptMain() {
+void EarlyBootPinMain() {
+  Sleep(250);
+  if (!g_running.load()) return;
+
   g_runner_root = ResolveRunnerRoot(g_module);
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
+  g_early_pin_scanned.store(true);
+
+  if (!g_report.config.auto_apply_pinned || g_report.config.pinned_package.empty() || !g_vh.textureReplace) {
+    return;
+  }
+
+  for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
+    if (g_report.valid_entries[i].folder_name != g_report.config.pinned_package) continue;
+    SwapJobRequest req;
+    std::string err;
+    if (!BuildApplyRequest(i, VhEntity{}, false, &req, &err)) {
+      LogLine("[EarlyPin] Skipped: " + err);
+      return;
+    }
+
+    int swap_id = 0;
+    for (int attempt = 0; attempt < 2 && g_running.load() && swap_id <= 0; attempt++) {
+      swap_id = g_vh.textureReplace(req.store_path.c_str(), req.diff_key64, req.diff_png_utf8.c_str());
+      if (swap_id <= 0 && attempt == 0) Sleep(800);
+    }
+
+    if (swap_id > 0) {
+      std::lock_guard<std::mutex> lk(g_worker_mutex);
+      const SwapKey diff_sk{req.store_path, req.diff_key64};
+      g_swap_by_key[diff_sk] = swap_id;
+      int mask_swap_id = 0;
+      if (req.mask_key64 != 0 && !req.mask_png_utf8.empty()) {
+        mask_swap_id = g_vh.textureReplace(req.mask_store_path.c_str(), req.mask_key64, req.mask_png_utf8.c_str());
+        if (mask_swap_id > 0) g_swap_by_key[SwapKey{req.mask_store_path, req.mask_key64}] = mask_swap_id;
+      }
+      SwapJobResult res;
+      res.req = std::move(req);
+      res.diff_swap_id = swap_id;
+      res.mask_swap_id = mask_swap_id;
+      res.ok = true;
+      res.message = "Early-boot Pin armed before save load (#" + std::to_string(swap_id) + ")";
+      g_completed_results.push_back(std::move(res));
+      g_early_pin_armed.store(true);
+      LogLine("[EarlyPin] Armed pinned livery '" + g_report.valid_entries[i].display_name + "' (id=" +
+              std::to_string(swap_id) + ") before savegame streamed.");
+    } else {
+      LogLine("[EarlyPin] Deferred (textureReplace returned 0 during early boot; will retry in ScriptMain).");
+    }
+    return;
+  }
+}
+
+void ScriptMain() {
+  if (g_early_pin_thread.joinable()) {
+    g_early_pin_thread.join();
+  }
+  if (!g_early_pin_scanned.load()) {
+    g_runner_root = ResolveRunnerRoot(g_module);
+    g_report = vitasha::ScanVitashaPackages(g_runner_root);
+  }
   g_toggle_vk = vitasha::ParseToggleKeyVk(g_report.config.toggle_key);
   g_pad_combo = vitasha::ParsePadCombo(g_report.config.toggle_pad_combo);
   g_last_dir_sig = vitasha::ComputeVitashaDirectorySignature(g_report.vitasha_root);
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.7.3 Pure-RAM Safe + AutoMatch (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.7.4 Pure-RAM Safe + ColdClone + EarlyPin (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
+          ", early_pin=" + (g_early_pin_armed.load() ? "armed" : "off") +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
           std::to_string(g_report.valid_entries.size()) + ").");
   for (const auto& warn : g_report.warnings) {
@@ -1731,7 +1825,9 @@ void ScriptMain() {
   }
 
   g_swap_worker = std::thread(SwapWorkerLoop);
-  TriggerAutoApplyPinned();
+  if (!g_early_pin_armed.load()) {
+    TriggerAutoApplyPinned();
+  }
   if (g_vh.keyboardHandlerRegister) {
     g_vh.keyboardHandlerRegister(OnKeyboard);
   }
@@ -1739,7 +1835,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.7.3 (Save-Safe): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.7.4 (Save-Safe): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
@@ -1794,13 +1890,16 @@ void OnUnload() {
     g_vh.keyboardHandlerUnregister(OnKeyboard);
   }
   ReleaseThumbnails();
+  if (g_early_pin_thread.joinable()) {
+    g_early_pin_thread.join();
+  }
   StopSwapWorker();
   g_menu_strings.clear();
 }
 
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpReserved*/) {
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved) {
   if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
     DisableThreadLibraryCalls(hModule);
     g_module = hModule;
@@ -1811,6 +1910,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
       if (g_vh.unloadHandlerRegister) {
         g_vh.unloadHandlerRegister(hModule, OnUnload);
       }
+      g_early_pin_thread = std::thread(EarlyBootPinMain);
     } else {
       g_fallback_worker = std::thread([hModule]() {
         g_runner_root = ResolveRunnerRoot(hModule);
@@ -1824,9 +1924,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpRese
     if (g_vh.scriptUnregister) {
       g_vh.scriptUnregister(hModule);
     }
-    StopSwapWorker();
-    if (g_fallback_worker.joinable()) {
-      g_fallback_worker.join();
+    if (lpReserved == nullptr) {
+      if (g_early_pin_thread.joinable()) {
+        g_early_pin_thread.join();
+      }
+      StopSwapWorker();
+      if (g_fallback_worker.joinable()) {
+        g_fallback_worker.join();
+      }
     }
     g_menu_strings.clear();
   }

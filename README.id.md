@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.3`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.4`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.7.3` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.7.4` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.7.3`
+### Pembaruan di `v0.7.4`
+- **Cold-Slot `Preview Clone [R / X]` (`FindColdPreviewPart`) & Salin Penuh `256+` Part:** Mengatasi cache VRAM GTA VI secara aman dengan memasang slot livery dingin (*uncached*) **hanya pada mobil clone sementara `new_car`**, menyalin seluruh `>128` part non-livery (cat/bodykit/velg tetap utuh), menunggu 1 frame sebelum mendudukkan pemain, serta membiarkan mobil pribadi aslimu utuh 100% (`0%` risiko savedata).
+- **Early-Boot Pin Auto-Load (`EarlyBootPinMain`):** Mengaktifkan paket yang di-Pin (`[P / RT]`) ~0,3 detik setelah `VITASHA.asi` dimuat (sebelum loading savegame men-stream tekstur mobil ke VRAM), sehingga mobil savedata aslimu langsung terganti di RAM saat start game.
+
+### Sorotan `v0.7.3`
 - **Smart Auto-Match Slot Mobil (`ResolvePartTextureBinding` + `scripts/export_part_map.py`):** `VITASHA.asi` membaca part livery yang sudah terpasang di mobil secara read-only (`getVehicleParts`) dan otomatis mengarahkan `textureReplace` (+ `textures/livery_01_mask.png` otomatis dari `bridge.ts`) ke hash slot aktif tersebut (`602` mapping part lewat `part_hash_map.tsv`) — langsung bekerja tanpa menyentuh `addVehiclePart`/`removeVehiclePart` pada mobil savedata.
 - **`Preview Clone [R / X]` Aman (`g_preview_clone`):** Men-spawn mobil clone sementara 4,2 m di depan tanpa mengubah atau menghapus mobil pribadimu yang tersimpan (`SetVehicleAsNoLongerNeeded` hanya pada clone).
 
@@ -109,7 +113,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.7.3.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.7.4.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

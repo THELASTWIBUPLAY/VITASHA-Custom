@@ -547,6 +547,64 @@ uint32_t FindPreferredPartForHash(const std::filesystem::path& vitasha_root,
   return 0;
 }
 
+bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
+                         const std::string& vehicle_id,
+                         uint32_t hot_part_id,
+                         const std::string& hot_diff_hash,
+                         uint32_t also_avoid_part_id,
+                         bool has_mask_png,
+                         PartTextureBinding* out) {
+  if (!out || vehicle_id.empty()) return false;
+  const std::string vid = ToLowerAscii(vehicle_id);
+  const std::string hot_diff = InferHexHash16(hot_diff_hash);
+
+  std::vector<PartTextureBinding> candidates;
+  for (const auto& entry : kBuiltinPartMaps) {
+    if (vid == entry.vehicle_id) {
+      candidates.push_back(PartTextureBinding{entry.part_id, entry.vehicle_id, entry.diff_hash, entry.mask_hash});
+    }
+  }
+  if (!vitasha_root.empty()) {
+    const std::string raw = ReadWholeFile(vitasha_root / "part_hash_map.tsv");
+    if (!raw.empty()) {
+      std::istringstream iss(raw);
+      std::string line;
+      while (std::getline(iss, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ls(line);
+        std::string phex, dhex, mhex, rvid;
+        if (!std::getline(ls, phex, '\t')) continue;
+        if (!std::getline(ls, dhex, '\t')) continue;
+        std::getline(ls, mhex, '\t');
+        std::getline(ls, rvid, '\t');
+        uint32_t pid = 0;
+        const std::string d16 = InferHexHash16(dhex);
+        if (ToLowerAscii(rvid) == vid && ParseHexUInt32(phex, &pid) && !d16.empty()) {
+          candidates.push_back(PartTextureBinding{pid, vid, d16, InferHexHash16(mhex)});
+        }
+      }
+    }
+  }
+
+  auto try_pick = [&](bool require_maskless, bool enforce_also_avoid) -> bool {
+    for (const auto& c : candidates) {
+      if (c.part_id == 0 || c.part_id == hot_part_id) continue;
+      if (enforce_also_avoid && also_avoid_part_id != 0 && c.part_id == also_avoid_part_id) continue;
+      if (!hot_diff.empty() && c.diff_hash == hot_diff) continue;
+      if (require_maskless && !c.mask_hash.empty()) continue;
+      if (!c.mask_hash.empty() && !has_mask_png) continue;
+      *out = c;
+      return true;
+    }
+    return false;
+  };
+
+  if (try_pick(true, true)) return true;
+  if (try_pick(false, true)) return true;
+  if (try_pick(true, false)) return true;
+  return try_pick(false, false);
+}
+
 std::string IdentifyVehicleIdByModelKey(uint64_t model_key) {
   static const char* const kKnownVehicles[] = {
       "elegy",     "sultan",    "akane",     "banshee",  "jester",   "feroci",

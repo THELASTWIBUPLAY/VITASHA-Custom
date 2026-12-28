@@ -155,6 +155,18 @@ uint32_t FindPreferredPartForHash(const std::filesystem::path& vitasha_root,
                                   const std::string& diff_hash16);
 
 /**
+ * Selects a different ("cold", uncached in VRAM) full-color livery part for Preview Clone
+ * so `textureReplace` streams immediately without touching or mutating the player's real car.
+ */
+bool FindColdPreviewPart(const std::filesystem::path& vitasha_root,
+                         const std::string& vehicle_id,
+                         uint32_t hot_part_id,
+                         const std::string& hot_diff_hash,
+                         uint32_t also_avoid_part_id,
+                         bool has_mask_png,
+                         PartTextureBinding* out);
+
+/**
  * Returns known stock livery part IDs (customizable + bespoke slots) for optional clean part switching.
  */
 std::vector<uint32_t> GetKnownVehicleLiveryPartIds(const std::string& vehicle_id);

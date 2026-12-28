@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.3`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.4`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.7.3` Alpha)**
+> **Status: Active Development (`v0.7.4` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.7.3`
+### What's New in `v0.7.4`
+- **Cold-Slot `Preview Clone [R / X]` (`FindColdPreviewPart`) & Full 256+ Part Copy:** Overcomes GTA VI's VRAM texture cache cleanly by selecting an uncached full-color livery slot *strictly on the disposable clone `new_car`*, copying all `>128` non-livery parts (fixing paint/trim truncation), waiting 1 frame before seating the player, and leaving the player's real Personal Vehicle completely untouched (`0%` savedata risk).
+- **Early-Boot Pin Auto-Load (`EarlyBootPinMain`):** Arms the pinned startup livery ~0.3s after `VITASHA.asi` attaches (before savegame loading streams vehicle textures into VRAM), so reloading into your real saved car applies the pinned RAM swap right on boot.
+
+### Highlights from `v0.7.3`
 - **Smart Equipped-Slot Auto-Match (`ResolvePartTextureBinding` + `scripts/export_part_map.py`):** `VITASHA.asi` reads your car's currently equipped livery part read-only (`getVehicleParts`) and automatically routes `textureReplace` (plus auto-generated `textures/livery_01_mask.png` in `bridge.ts`) directly onto your active slot's hash (`602` mapped part IDs via `part_hash_map.tsv`), so packs activate cleanly without calling `addVehiclePart`/`removeVehiclePart` on your Personal Vehicle.
 - **Non-Destructive `Preview Clone [R / X]` (`g_preview_clone`):** Spawns a disposable preview clone 4.2m ahead cleanly with `SetVehicleAsNoLongerNeeded` on the clone alone—leaving your real saved vehicle intact and setting `part_id` on the clone only if starting from a plain un-liveried car.
 
@@ -114,7 +118,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.7.3.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.7.4.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
