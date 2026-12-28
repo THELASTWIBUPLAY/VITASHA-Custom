@@ -490,6 +490,7 @@ bool SaveVitashaConfig(const std::filesystem::path& vitasha_root, const VitashaC
       << "  \"offline_only\": " << bool_str(cfg.offline_only) << ",\n"
       << "  \"prefer_dds\": " << bool_str(cfg.prefer_dds) << ",\n"
       << "  \"auto_uninstall_conflicts\": " << bool_str(cfg.auto_uninstall_conflicts) << ",\n"
+      << "  \"allow_part_edits\": " << bool_str(cfg.allow_part_edits) << ",\n"
       << "  \"toggle_key\": \"" << (cfg.toggle_key.empty() ? "F12" : cfg.toggle_key) << "\",\n"
       << "  \"toggle_pad_combo\": \"" << (cfg.toggle_pad_combo.empty() ? "RB+DPAD_DOWN" : cfg.toggle_pad_combo) << "\",\n"
       << "  \"register_vicemenu\": " << bool_str(cfg.register_vicemenu) << ",\n"
@@ -509,6 +510,7 @@ VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root) {
   cfg.offline_only = ExtractJsonBoolField(raw, "offline_only", true);
   cfg.prefer_dds = ExtractJsonBoolField(raw, "prefer_dds", false);
   cfg.auto_uninstall_conflicts = ExtractJsonBoolField(raw, "auto_uninstall_conflicts", true);
+  cfg.allow_part_edits = ExtractJsonBoolField(raw, "allow_part_edits", false);
   const std::string key = ExtractJsonStringField(raw, "toggle_key");
   if (!key.empty()) cfg.toggle_key = key;
   const std::string pad_combo = ExtractJsonStringField(raw, "toggle_pad_combo");
@@ -647,6 +649,12 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
     item.vehicle_id = ToLowerAscii(ExtractJsonStringField(raw, "vehicle_id"));
     item.livery_slot = ExtractJsonStringField(raw, "livery_slot");
     item.part_id_hex = ExtractJsonStringField(raw, "part_id");
+    if (!item.part_id_hex.empty() && !report.config.allow_part_edits) {
+      report.warnings.push_back(
+          "Package '" + folder_name + "' contains legacy part_id (" + item.part_id_hex +
+          ") — ignored in Pure-RAM mode to protect savedata.");
+      item.part_id_hex.clear();
+    }
     item.target_store = ExtractJsonStringField(raw, "target_store");
     item.mask_hash = InferHexHash16(ExtractJsonStringField(raw, "mask_hash"));
     item.mask_store = ExtractJsonStringField(raw, "mask_store");

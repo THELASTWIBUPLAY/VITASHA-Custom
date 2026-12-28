@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.2`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.7.1` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.7.2` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.7.1`
+### Pembaruan di `v0.7.2`
+- **Kunci Proteksi Savedata Pure-RAM (`VITASHA.asi v0.7.2`, `allow_part_edits: false`):** Menutup bug mutasi savedata akibat `part_id` paket lama atau pengeditan part (`addVehiclePart`/`removeVehiclePart`) yang dapat terbawa ke save/autosave dan membuat mobil berpindah slot livery setelah reload meski sudah di-`Revert`. Kini `VITASHA.asi` mengabaikan `part_id` secara permanen saat `allow_part_edits=false` (hanya `textureReplace` & `textureSwapRemove` di RAM).
+- **Fallback 117 Mobil Ringan `uv_presets` (`scripts/export_uv_presets.py`):** Menyertakan wireframe/heatmap UV2 2D dan `uv_zones.json` untuk 117 mobil (`~16 MB`, `0` file `.glb`/tekstur Rockstar) agar Web Studio publik langsung bisa dipakai semua mobil tanpa file game.
+
+### Sorotan `v0.7.1`
 - **Mode Web Bebas Aset Rockstar & Auto-UV2 `.glb` Langsung di Browser (`uvTemplateExport.ts` + `meshFilter.ts` + `App.tsx`):**
   - **Tanpa Hosting File Rockstar, Tetap Bisa Direview:** Meski `studio/public/local_vehicles/` kosong saat di-deploy publik, Web Studio berjalan normal di **Hosted Asset-Free Mode** dengan model 3D *Reference Coupe* interaktif, spek slot 117 kendaraan, BYOK AI, dan export PNG/SVG/ZIP.
   - **Drag & Drop `.glb` Mana Saja ke Browser (Tanpa Compiling `vicerpf`!):** User cukup memakai binary resmi **siap pakai** `vicerpf.exe` (tidak perlu compile — bahkan `ViceHook 0.36.0` sudah membundelnya di `%LOCALAPPDATA%\ViceHook\vicerpf\vicerpf.exe`!), jalankan `vicerpf convert <mobil>_hi.zft --format glb`, lalu drag `.glb`-nya ke viewport Studio. Browser otomatis membaca `TEXCOORD_2` (`uv2`) atau `livery_uv2`, membentuk wireframe + heatmap UV 2D + zona panel + preview 3D secara instan.
@@ -101,7 +105,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.7.1.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.7.2.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

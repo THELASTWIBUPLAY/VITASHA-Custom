@@ -631,6 +631,11 @@ void CaptureBeforeSnapshotIfNeeded(VhEntity car, const std::string& vid) {
 }
 
 void RemoveWhiteRoofSpoilerFromCar(VhEntity car) {
+  if (!g_report.config.allow_part_edits) {
+    SetDrawerStatus("Safe Mode ON: part edits blocked to protect savedata (use Vice Auto Customs).", false);
+    NotifyAndLog("Blocked part edit (allow_part_edits=false) to protect savedata.");
+    return;
+  }
   if (!car.valid()) {
     SetDrawerStatus("Sit inside Elegy first to remove roof spoiler.", true);
     return;
@@ -664,7 +669,7 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool respawn_refresh, 
   }
 
   uint32_t part_id = 0;
-  if (!entry.part_id_hex.empty()) {
+  if (g_report.config.allow_part_edits && !entry.part_id_hex.empty()) {
     vitasha::ParseHexUInt32(entry.part_id_hex, &part_id);
   }
 
@@ -825,7 +830,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
   VhEntity car = GetCurrentPlayerVehicle();
   if (!car.valid()) car = res.req.vehicle;
 
-  // Pure RAM textureReplace mode (no part_id override): safe for any of the 115 vehicles & savedata!
+  // Strict Pure RAM textureReplace mode (part_id == 0): 0% savedata mutation!
   if (res.req.part_id == 0) {
     if (res.req.respawn_refresh && car.valid() && g_vh.spawnVehicle && g_vh.getVehicleParts && g_vh.addVehiclePart) {
       const uint64_t model_key = GetEntityModelKey64(car);
@@ -852,13 +857,13 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
         if (me.valid()) SetPedIntoVehicle(me, new_car, -1);
         SetVehicleAsNoLongerNeeded(car);
         SetVehicleAsNoLongerNeeded(new_car);
-        SetDrawerStatus("Refreshed car with RAM swap: " + res.req.display_name, false);
-        NotifyAndLog("RAM swap + refreshed car: " + res.req.display_name);
+        SetDrawerStatus("Pure-RAM swap + preview clone: " + res.req.display_name, false);
+        NotifyAndLog("Pure-RAM swap + refreshed car: " + res.req.display_name);
         return;
       }
     }
-    SetDrawerStatus("RAM swap active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")", false);
-    NotifyAndLog("RAM swap active: " + res.req.display_name);
+    SetDrawerStatus("Pure-RAM Active -> " + res.req.slot_label + " (0% savedata impact)", false);
+    NotifyAndLog("Pure-RAM Active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")");
     return;
   }
 
@@ -1642,8 +1647,9 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.7.1 External Drawer (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.7.2 Pure-RAM Safe Mode (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
+          ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
           std::to_string(g_report.valid_entries.size()) + ").");
@@ -1660,7 +1666,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.7.1: " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.7.2 (Save-Safe): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

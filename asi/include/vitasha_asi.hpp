@@ -38,6 +38,7 @@ struct VitashaConfig {
   bool offline_only = true;
   bool prefer_dds = false;
   bool auto_uninstall_conflicts = true;
+  bool allow_part_edits = false;  // Hard-disabled by default so VITASHA never mutates vehicle parts / savedata
   std::string toggle_key = "F12";
   std::string toggle_pad_combo = "RB+DPAD_DOWN";
   bool register_vicemenu = false;

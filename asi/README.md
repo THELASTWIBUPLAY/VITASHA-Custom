@@ -2,7 +2,7 @@
 
 Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline story only), terintegrasi dengan **ViceHook (`ViceHook.dll` >= `0.25.0`, teruji dengan `0.36.0`)**.
 
-## Fitur Utama (`v0.7.1` — External RAM Swap, Save-Safe 0 GB + Controller + Auto-Sync)
+## Fitur Utama (`v0.7.2` — Strict Pure-RAM Mode, 0% Mutasi Savedata + Controller + Auto-Sync)
 1. **Menu Drawer Khusus (`F12` atau Controller `RB+Down` / `R1+Down`, bebas bentrok `F4` ViceMenu, `F5–F10` VODKA/larp, & `F11` Garage):**
    - Panel floating Direct2D khusus (`drawGradient`, `drawRect`, `drawTextFont`, `drawImage` thumbnail PNG real-time) dengan navigasi **Keyboard** (`Up`/`Down`/`Left`/`Right`/`Enter`/`R`/`Del`/`P`/`C`/`F5`/`F12`), **Mouse** (`click`/`scroll`), dan **Controller Xbox & PlayStation** (`getPadState` + `getPadKind` + `holdGamePad` asimetris agar `DPAD_DOWN` normal tetap mulus).
    - Kontrol Controller saat drawer terbuka: `D-Pad Up/Down` / `Left Stick` navigasi list, `D-Pad Left/Right` filter mobil aktif vs semua, `A/Cross` Apply Live, `X/Square` Respawn Clean Car, `Y/Triangle` Revert Original, `RT/R2` Pin Auto-Load saat start game, `LT/L2` No RoofWing, `RB/R1` Rescan, `B/Circle` Tutup, serta **Right Stick** tetap bebas untuk memutar kamera mobil.
@@ -14,7 +14,7 @@ Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline
    - Mendukung **semua 115 kendaraan** secara seragam cukup lewat `target_hash` (+ `target_store` otomatis) dari slot livery bawaan mana saja yang dipilih user di Studio, tanpa pembatasan donor slot tertentu.
    - Mendukung **`Refresh Car`** (`spawnVehicle` salinan mobil dengan part bawaan utuh) untuk memecah cache tekstur ~60 detik bila mengganti PNG di slot yang sedang terpasang.
 3. **Bootstrap & Config (`VITASHA/vitasha_config.json`):**
-   - Mengatur `expected_game_build`, `offline_only`, `prefer_dds`, `toggle_key` (default `"F12"`), `toggle_pad_combo` (default `"RB+DPAD_DOWN"` / `"R1+Down"`), `pinned_package`, `auto_apply_pinned`, dan `register_vicemenu` (default `false` agar `F4` tetap bersih).
+   - Mengatur `expected_game_build`, `offline_only`, `prefer_dds`, `allow_part_edits` (default **`false`** agar `addVehiclePart`/`removeVehiclePart` tidak pernah mengubah slot mobil di savedata meski ada `part_id` lama), `toggle_key` (default `"F12"`), `toggle_pad_combo` (default `"RB+DPAD_DOWN"` / `"R1+Down"`), `pinned_package`, `auto_apply_pinned`, dan `register_vicemenu` (default `false` agar `F4` tetap bersih).
 
 ## Cara Build dengan CMake (Visual Studio / MSVC)
 

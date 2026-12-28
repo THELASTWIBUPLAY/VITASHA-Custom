@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.7.2`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.7.1` Alpha)**
+> **Status: Active Development (`v0.7.2` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,11 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.7.1`
+### What's New in `v0.7.2`
+- **Strict Pure-RAM Savedata Lock (`VITASHA.asi v0.7.2`, `allow_part_edits: false`):** Fixed a critical savedata leak where legacy `part_id` overrides or manual part edits could leave a different vehicle livery slot persisted in savegames across autosave/reload even after `Revert`. `VITASHA.asi` now hard-ignores `part_id` and blocks `addVehiclePart`/`removeVehiclePart` by default (`textureReplace` + `textureSwapRemove` only in RAM).
+- **117-Vehicle Asset-Free `uv_presets` Fallback (`scripts/export_uv_presets.py`):** Ships lightweight 2D UV2 wireframes, heatmaps, and `uv_zones.json` coordinates (`~16 MB`, `0` `.glb` meshes or Rockstar textures) so hosted Web Studio works out of the box for all 117 vehicles via the Reference Coupe 3D preview.
+
+### Highlights from `v0.7.1`
 - **Hosted Asset-Free Review & In-Browser Raw `.glb` UV2 Auto-Pipeline (`uvTemplateExport.ts` + `meshFilter.ts` + `App.tsx`):**
   - **Zero Rockstar Files Hosted, Instant Preview:** Even without running `extract_vehicles.py` (`studio/public/local_vehicles/` stays empty & gitignored), Web Studio launches cleanly in **Hosted Asset-Free Mode** on the built-in 3D Reference Coupe with all UI panels, 117 vehicle slot specs, BYOK AI, and PNG/SVG/Layered ZIP export active.
   - **Drag & Drop ANY `.glb` Straight Into Browser:** Users do **NOT** need to compile `vicerpf` or extract all 117 cars up front — download official **prebuilt** `vicerpf.exe` (or use `ViceHook 0.36.0`'s bundled `%LOCALAPPDATA%\ViceHook\vicerpf\vicerpf.exe`), run `vicerpf convert <car>_hi.zft --format glb`, and drag the `.glb` onto Studio. Studio automatically reads native `TEXCOORD_2` (`uv2`) or patched `livery_uv2`, builds crisp 2D UV Wireframe + UV Heatmap + per-panel `uv_zones`, and renders 3D preview client-side!
@@ -106,7 +110,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.7.1.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.7.2.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
