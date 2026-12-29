@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.8.1` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.9.0` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,16 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.8.1`
+### Pembaruan di `v0.9.0`
+- **Mapping Livery Instan `~5 ms` di Dalam Game (`textureSwapAdd` + Cache `.chunk_cache` Persisten):**
+  - Menghilangkan jeda **~42 detik** akibat proses encode CPU masker `DXGI 98` BC7 (`2048x2048`) yang sebelumnya dijalankan ulang dari nol oleh `textureReplace` setiap kali game dibuka / tombol `Apply` ditekan.
+  - `VITASHA.asi v0.9.0` memvalidasi cache lokal `<DecalName>/.chunk_cache/<key16>/` (`chunks.json` + file `.bin` dijaga signature SHA-256 PNG `cache.sig`) lalu menyuntikkan chunk siap pakai ke ViceHook lewat **`textureSwapAdd` hanya dalam `~5 ms`** — termasuk saat **Early-Boot Pin** sebelum savegame streaming selesai.
+  - Jika PNG baru belum punya cache saat `Apply` pertama di game, `VITASHA.asi` otomatis mem-bake `.chunk_cache` **1 kali saja** via `vicerpf texture encode` (mengambil path langsung dari `rpfModInfo`) disertai progres `Step 1/2` / `Step 2/2` di drawer `F12`, lalu seluruh pemakaian berikutnya menjadi instan.
+- **Pre-Warm Otomatis Studio Bridge & CLI (`importer/bridge.ts` + `scripts/prewarm_cache.py`):**
+  - Tombol **Import ke VITASHA** di Web Studio kini langsung mengantrekan pre-baking `.chunk_cache` untuk slot `modshop` dingin teratas secara asynchronous di background tanpa menahan respons Studio.
+  - Tersedia command `npm run prewarm-cache -- --runner vodka --max-slots 2` (`scripts/prewarm_cache.py`) untuk memanaskan cache seluruh paket di folder `VITASHA/` sebelum masuk ke game.
+
+### Sorotan `v0.8.1`
 - **Prioritas Slot Mod Shop UV2 Penuh (`export_part_map.py` + `vitasha_core.cpp`):** Menyaring 199 slot parsial `0x3FCBD073` (seperti `0x379DB02E` pada `elegy` & `0x5FC83147` pada `sultan`) yang menyebabkan stiker menumpuk setengah dengan tekstur lama, dan otomatis memilih slot bengkel Mod Shop `0x46268FEE` yang bersih (`Spymaid` / `CSI` pada `elegy`, `Grease Nation` / `CSI` / `Guffy` pada `sultan`) lengkap dengan `livery_01_mask.png`.
 - **Anti-Polusi Cache Mipmap VRAM & Full `256+` Part Strip (`dllmain.cpp`):** Mewajibkan duduk di mobil target saat `Apply` agar tekstur bawaan (`9020be3013f8e83b`) tidak terkotori mipmap rendah di VRAM saat menekan tombol dari luar mobil, membaca/menghapus seluruh `>128` part via `GetAllVehicleParts`, serta memastikan **`Revert [Del / Y]`** tetap mereset `g_preview_clone` ke livery asli/cat polos meski ditekan sambil berdiri di luar mobil.
 
@@ -122,7 +131,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.7.4.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.9.0.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

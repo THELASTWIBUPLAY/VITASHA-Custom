@@ -1,6 +1,6 @@
 {
   "name": "itasha-custom",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "description": "ITASHA Custom Studio, Preset Schema & Importer Pipeline for GTA 6 Xbox Series 1.0.2.1 (VODKA / larp)",
   "type": "module",
@@ -14,6 +14,7 @@
     "studio:build": "vite build --config studio/vite.config.ts",
     "extract-vehicles": "python scripts/extract_vehicles.py",
     "export:uv-presets": "python scripts/export_uv_presets.py",
+    "prewarm-cache": "python scripts/prewarm_cache.py",
     "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package_release.ps1"
   },
   "devDependencies": {

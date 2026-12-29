@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.8.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.0`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.8.1` Alpha)**
+> **Status: Active Development (`v0.9.0` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,16 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.8.1`
+### What's New in `v0.9.0`
+- **Instant `~5 ms` In-Game Livery Swap (`textureSwapAdd` + Persistent `.chunk_cache`):**
+  - Eliminated the **~42-second** per-apply CPU `DXGI 98` BC7 mask encoding stall observed in previous builds when switching liveries (`textureReplace` re-encoded from scratch on every boot/apply and discarded chunks on exit).
+  - `VITASHA.asi v0.9.0` validates `<DecalName>/.chunk_cache/<key16>/` (`chunks.json` + `.bin` chunks guarded by portable PNG SHA-256 `cache.sig`) and streams them straight into ViceHook via `textureSwapAdd` in **`~5 ms`** — including during early-boot Startup Pin before savegames finish streaming.
+  - On first apply of any uncached PNG in-game, `VITASHA.asi` auto-encodes once via `vicerpf texture encode` (paths from `rpfModInfo`) while showing live `Step 1/2` / `Step 2/2` progress in the `F12` drawer, and saves `.chunk_cache/` so every future apply/reboot is instant.
+- **Background Pre-Warm & CLI (`importer/bridge.ts` + `scripts/prewarm_cache.py`):**
+  - Studio **Import to VITASHA** now schedules non-blocking background pre-baking for each car's top cold `modshop` slots right after writing `mod_manifest.json`.
+  - Added `npm run prewarm-cache -- --runner vodka --max-slots 2` (`scripts/prewarm_cache.py`) to pre-encode all staged decals ahead of time outside the game.
+
+### Highlights from `v0.8.1`
 - **Clean Mod Shop UV2 Cold-Slot Priority (`export_part_map.py` + `vitasha_core.cpp`):** Excludes all 199 non-standard `0x3FCBD073` partial-overlay slots (e.g. `0x379DB02E` on `elegy`, `0x5FC83147` on `sultan`) that previously blended half-decal / half-story textures, prioritizing genuine full-car Mod Shop `0x46268FEE` customizable liveries (`Spymaid` / `CSI` on `elegy`, `Grease Nation` / `CSI` / `Guffy` on `sultan`) with auto-generated masks (`livery_01_mask.png`).
 - **On-Foot VRAM Taint Guard & Full `256+` Part Strip (`dllmain.cpp`):** Requires sitting in the matching vehicle before live Free-Roam `Apply` (never polluting stock Mip 3..9 VRAM when triggered on foot), reads/strips all `>128` vehicle parts (`GetAllVehicleParts`), and ensures **`Revert [Del / Y]`** still restores `g_preview_clone` back to original livery/clean paint even if pressed while standing outside the clone.
 
@@ -127,7 +136,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.7.4.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.0.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

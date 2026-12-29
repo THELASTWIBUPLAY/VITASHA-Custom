@@ -56,12 +56,35 @@ int main(int argc, char** argv) {
 
   std::cout << "Discovered valid decals: " << report.valid_entries.size() << "\n";
   for (const auto& entry : report.valid_entries) {
+    vitasha::PrebakedTextureCache cache_probe;
+    std::string cache_err;
+    const bool cached = !entry.target_hash.empty() &&
+                        vitasha::LoadChunkCacheForKey(entry.package_dir, entry.target_hash,
+                                                      entry.diffuse_png_path, &cache_probe, &cache_err);
+    vitasha::PartTextureBinding cold_slot;
+    const std::filesystem::path mask_png = entry.package_dir / "textures" / "livery_01_mask.png";
+    const bool has_mask = std::filesystem::is_regular_file(mask_png);
+    const bool has_cold = vitasha::FindColdPreviewPart(
+        report.vitasha_root, entry.vehicle_id, 0, entry.target_hash, 0, has_mask, &cold_slot);
+    vitasha::PrebakedTextureCache cold_diff_cache;
+    vitasha::PrebakedTextureCache cold_mask_cache;
+    const bool cold_diff_hit = has_cold && vitasha::LoadChunkCacheForKey(
+        entry.package_dir, cold_slot.diff_hash, entry.diffuse_png_path, &cold_diff_cache);
+    const bool cold_mask_hit = has_cold && has_mask && !cold_slot.mask_hash.empty() &&
+        vitasha::LoadChunkCacheForKey(entry.package_dir, cold_slot.mask_hash, mask_png, &cold_mask_cache);
     std::cout << "  - " << entry.folder_name
               << " | name=" << entry.display_name
               << " | vehicle=" << entry.vehicle_id
               << " | part=" << (entry.part_id_hex.empty() ? "-" : entry.part_id_hex)
               << " | hash=" << (entry.target_hash.empty() ? "-" : entry.target_hash)
               << " | store=" << (entry.target_store.empty() ? "-" : entry.target_store)
+              << " | cache=" << (cached ? ("HIT(" + std::to_string(cache_probe.chunks.size()) + ")") : cache_err)
+              << " | cold=" << (has_cold ? cold_slot.diff_hash : "-")
+              << (cold_diff_hit ? ("[diff:HIT:" + std::to_string(cold_diff_cache.chunks.size()) + "]") : "[diff:miss]")
+              << (has_mask ? (cold_mask_hit ? ("[mask:HIT:" + cold_mask_cache.store_filename + ":" +
+                                               std::to_string(cold_mask_cache.chunks.size()) + "]")
+                                            : "[mask:miss]")
+                           : "")
               << " | png=" << entry.diffuse_png_path.string() << "\n";
   }
   return 0;

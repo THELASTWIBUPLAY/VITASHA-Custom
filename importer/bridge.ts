@@ -286,6 +286,246 @@ function sendJson(
   res.end(body);
 }
 
+let vitashaPrewarmChain: Promise<void> = Promise.resolve();
+
+async function computeFileContentSigNode(filePath: string): Promise<string> {
+  const { createHash } = await import("node:crypto");
+  const data = await fs.readFile(filePath);
+  const h16 = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  return `v1:${data.byteLength}:${h16}`;
+}
+
+function runHiddenVicerpf(
+  vicerpfExe: string,
+  args: string[],
+  cwd: string
+): Promise<{ code: number; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(vicerpfExe, args, {
+      cwd,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const chunks: Buffer[] = [];
+    child.stdout?.on("data", (d: Buffer) => chunks.push(d));
+    child.stderr?.on("data", (d: Buffer) => chunks.push(d));
+    child.on("error", (err) => resolve({ code: 1, output: err.message }));
+    child.on("close", (code) => {
+      resolve({ code: code ?? 1, output: Buffer.concat(chunks).toString("utf8") });
+    });
+  });
+}
+
+async function listVehicleLooseStores(gameDir: string, preferredRel: string): Promise<string[]> {
+  const { existsSync } = await import("node:fs");
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addIfFile = (p: string) => {
+    const norm = path.resolve(p).toLowerCase();
+    if (!seen.has(norm) && existsSync(p)) {
+      seen.add(norm);
+      out.push(p);
+    }
+  };
+  if (preferredRel) {
+    addIfFile(path.join(gameDir, preferredRel.replace(/\//g, path.sep)));
+  }
+  const vehDir = path.join(gameDir, "data", "ttdb", "vehicles");
+  try {
+    const files = (await fs.readdir(vehDir)).filter((f) => /^ttdb_vehicles.*\.ttpf$/i.test(f));
+    files.sort((a, b) => {
+      const aLoose = a.toLowerCase().includes("_loose_") ? 0 : 1;
+      const bLoose = b.toLowerCase().includes("_loose_") ? 0 : 1;
+      return aLoose - bLoose || a.localeCompare(b);
+    });
+    for (const f of files) {
+      addIfFile(path.join(vehDir, f));
+    }
+  } catch {
+    // ignore missing dir
+  }
+  return out;
+}
+
+async function collectPrewarmTargetsNode(
+  vitashaRoot: string,
+  pkgDir: string,
+  vehicleId: string,
+  targetHash: string,
+  targetStore: string,
+  maskHash: string | null,
+  maskStore: string | null,
+  diffPath: string,
+  maskPath: string,
+  maxSlots = 2
+): Promise<Array<{ key16: string; pngPath: string; preferredStore: string }>> {
+  const { existsSync } = await import("node:fs");
+  const hasMaskFile = existsSync(maskPath);
+  const targets: Array<{ key16: string; pngPath: string; preferredStore: string }> = [];
+  const seenKeys = new Set<string>();
+
+  const pushTarget = (keyHex: string, pngPath: string, preferredStore: string) => {
+    const k = keyHex.trim().toLowerCase().replace(/^0x/, "");
+    if (!/^[0-9a-f]{16}$/.test(k) || !existsSync(pngPath) || seenKeys.has(k)) return;
+    seenKeys.add(k);
+    targets.push({ key16: k, pngPath, preferredStore });
+  };
+
+  if (targetHash) pushTarget(targetHash, diffPath, targetStore);
+  if (maskHash && hasMaskFile) pushTarget(maskHash, maskPath, maskStore ?? targetStore);
+
+  const tsvPath = path.join(vitashaRoot, "part_hash_map.tsv");
+  if (existsSync(tsvPath) && vehicleId) {
+    try {
+      const raw = await fs.readFile(tsvPath, "utf8");
+      const rows: Array<{ diff: string; mask: string; kind: string }> = [];
+      const vidLower = vehicleId.trim().toLowerCase();
+      for (const line of raw.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith("#")) continue;
+        const cols = t.split("\t").map((c) => c.trim().toLowerCase());
+        if (cols.length >= 5 && cols[3] === vidLower && cols[1]) {
+          rows.push({ diff: cols[1], mask: cols[2] ?? "", kind: cols[4] ?? "" });
+        }
+      }
+      const modshop = rows.filter((r) => r.kind === "modshop" && (!r.mask || hasMaskFile));
+      const presets = rows.filter((r) => r.kind !== "modshop");
+      const ordered = [...modshop, ...presets];
+      const seenDiff = new Set<string>();
+      let count = 0;
+      for (const row of ordered) {
+        if (seenDiff.has(row.diff)) continue;
+        seenDiff.add(row.diff);
+        pushTarget(row.diff, diffPath, targetStore);
+        if (row.mask && hasMaskFile) {
+          pushTarget(row.mask, maskPath, maskStore ?? targetStore);
+        }
+        count++;
+        if (count >= maxSlots) break;
+      }
+    } catch {
+      // ignore TSV read issues
+    }
+  }
+
+  return targets;
+}
+
+function scheduleVitashaPrewarmCache(opts: {
+  vitashaRoot: string;
+  pkgDir: string;
+  vehicleId: string;
+  targetHash: string;
+  targetStore: string;
+  maskHash: string | null;
+  maskStore: string | null;
+  diffPath: string;
+  maskPath: string;
+}): boolean {
+  if (process.env.VITASHA_NO_PREWARM === "1") return false;
+  let vicerpfExe = "";
+  try {
+    vicerpfExe = resolveVicerpfExe();
+  } catch {
+    return false;
+  }
+  const tsvPath = path.join(opts.vitashaRoot, "part_hash_map.tsv");
+  const gameDataDir = path.join(DEFAULT_GAME_DIR, "data");
+  let syncFs: typeof import("node:fs") | null = null;
+  try {
+    // Only auto-prewarm in real desktop setups where part_hash_map.tsv + GTA VI files exist.
+    // Keeps unit tests on temporary mock dirs fast and isolated.
+    if (!require("node:fs").existsSync(tsvPath) || !require("node:fs").existsSync(gameDataDir)) {
+      return false;
+    }
+    syncFs = require("node:fs") as typeof import("node:fs");
+  } catch {
+    return false;
+  }
+  if (!syncFs.existsSync(vicerpfExe)) return false;
+
+  vitashaPrewarmChain = vitashaPrewarmChain
+    .then(async () => {
+      const { existsSync } = await import("node:fs");
+      if (!existsSync(opts.pkgDir)) return;
+      const targets = await collectPrewarmTargetsNode(
+        opts.vitashaRoot,
+        opts.pkgDir,
+        opts.vehicleId,
+        opts.targetHash,
+        opts.targetStore,
+        opts.maskHash,
+        opts.maskStore,
+        opts.diffPath,
+        opts.maskPath,
+        2
+      );
+      for (const item of targets) {
+        if (!existsSync(opts.pkgDir) || !existsSync(item.pngPath)) return;
+        const expectedSig = await computeFileContentSigNode(item.pngPath);
+        const cacheRoot = path.join(opts.pkgDir, ".chunk_cache");
+        const finalDir = path.join(cacheRoot, item.key16);
+        const tmpDir = path.join(cacheRoot, `${item.key16}.tmp`);
+        const sigPath = path.join(finalDir, "cache.sig");
+        const chunksPath = path.join(finalDir, "chunks.json");
+        try {
+          if (
+            existsSync(sigPath) &&
+            existsSync(chunksPath) &&
+            (await fs.readFile(sigPath, "utf8")).trim() === expectedSig
+          ) {
+            continue;
+          }
+        } catch {
+          // re-encode on read error
+        }
+
+        const stores = await listVehicleLooseStores(DEFAULT_GAME_DIR, item.preferredStore);
+        let matchedStore: string | null = null;
+        for (const s of stores) {
+          const chk = await runHiddenVicerpf(
+            vicerpfExe,
+            ["texture", "chunks", s, item.key16],
+            DEFAULT_GAME_DIR
+          );
+          if (chk.code === 0) {
+            matchedStore = s;
+            break;
+          }
+        }
+        if (!matchedStore) continue;
+
+        await fs.rm(tmpDir, { recursive: true, force: true });
+        await fs.mkdir(tmpDir, { recursive: true });
+        const enc = await runHiddenVicerpf(
+          vicerpfExe,
+          [
+            "texture",
+            "encode",
+            "--store",
+            matchedStore,
+            "--key",
+            item.key16,
+            "--out",
+            tmpDir,
+            item.pngPath,
+          ],
+          DEFAULT_GAME_DIR
+        );
+        if (enc.code === 0 && existsSync(path.join(tmpDir, "chunks.json"))) {
+          await fs.rm(finalDir, { recursive: true, force: true });
+          await fs.rename(tmpDir, finalDir);
+          await fs.writeFile(path.join(finalDir, "cache.sig"), `${expectedSig}\n`, "utf8");
+        } else {
+          await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+      }
+    })
+    .catch(() => {});
+
+  return true;
+}
+
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -831,6 +1071,18 @@ export function createImporterBridgeServer(): http.Server {
           "utf8"
         );
 
+        const cachePrewarmQueued = scheduleVitashaPrewarmCache({
+          vitashaRoot,
+          pkgDir,
+          vehicleId: ext.vehicleId,
+          targetHash: ext.targetHash,
+          targetStore: ext.targetStoreFull,
+          maskHash: ext.maskHash,
+          maskStore: ext.maskStoreFull,
+          diffPath: diffDst,
+          maskPath: maskDst,
+        });
+
         sendJson(
           res,
           200,
@@ -846,6 +1098,7 @@ export function createImporterBridgeServer(): http.Server {
             maskHash: ext.maskHash,
             maskStore: ext.maskStoreFull,
             packageDir: pkgDir,
+            cachePrewarmQueued,
           },
           allowedOrigin
         );

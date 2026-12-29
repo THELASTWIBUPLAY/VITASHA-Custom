@@ -965,4 +965,478 @@ ScanReport ScanVitashaPackages(const std::filesystem::path& runner_root) {
   return report;
 }
 
+namespace {
+
+inline uint32_t Rotr32(uint32_t v, uint32_t bits) {
+  return (v >> bits) | (v << (32 - bits));
+}
+
+class PortableSha256 {
+ public:
+  void Update(const uint8_t* data, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+      buf_[buf_len_++] = data[i];
+      if (buf_len_ == 64) {
+        Transform(buf_);
+        bit_len_ += 512;
+        buf_len_ = 0;
+      }
+    }
+  }
+
+  std::string FinalHex16() {
+    uint64_t total_bits = bit_len_ + static_cast<uint64_t>(buf_len_) * 8ULL;
+    buf_[buf_len_++] = 0x80;
+    if (buf_len_ > 56) {
+      while (buf_len_ < 64) buf_[buf_len_++] = 0;
+      Transform(buf_);
+      buf_len_ = 0;
+    }
+    while (buf_len_ < 56) buf_[buf_len_++] = 0;
+    for (int i = 7; i >= 0; --i) {
+      buf_[buf_len_++] = static_cast<uint8_t>((total_bits >> (i * 8)) & 0xFFU);
+    }
+    Transform(buf_);
+
+    static const char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(16);
+    for (int w = 0; w < 2; ++w) {
+      for (int b = 3; b >= 0; --b) {
+        uint8_t byte_val = static_cast<uint8_t>((state_[w] >> (b * 8)) & 0xFFU);
+        out.push_back(kHex[(byte_val >> 4) & 0xF]);
+        out.push_back(kHex[byte_val & 0xF]);
+      }
+    }
+    return out;
+  }
+
+ private:
+  void Transform(const uint8_t block[64]) {
+    static const uint32_t k[64] = {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+        0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+        0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+        0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+        0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+    uint32_t m[64];
+    for (int i = 0; i < 16; ++i) {
+      m[i] = (static_cast<uint32_t>(block[i * 4]) << 24) |
+             (static_cast<uint32_t>(block[i * 4 + 1]) << 16) |
+             (static_cast<uint32_t>(block[i * 4 + 2]) << 8) |
+             static_cast<uint32_t>(block[i * 4 + 3]);
+    }
+    for (int i = 16; i < 64; ++i) {
+      uint32_t s0 = Rotr32(m[i - 15], 7) ^ Rotr32(m[i - 15], 18) ^ (m[i - 15] >> 3);
+      uint32_t s1 = Rotr32(m[i - 2], 17) ^ Rotr32(m[i - 2], 19) ^ (m[i - 2] >> 10);
+      m[i] = m[i - 16] + s0 + m[i - 7] + s1;
+    }
+    uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
+    uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
+    for (int i = 0; i < 64; ++i) {
+      uint32_t s1 = Rotr32(e, 6) ^ Rotr32(e, 11) ^ Rotr32(e, 25);
+      uint32_t ch = (e & f) ^ ((~e) & g);
+      uint32_t temp1 = h + s1 + ch + k[i] + m[i];
+      uint32_t s0 = Rotr32(a, 2) ^ Rotr32(a, 13) ^ Rotr32(a, 22);
+      uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+      uint32_t temp2 = s0 + maj;
+      h = g; g = f; f = e; e = d + temp1;
+      d = c; c = b; b = a; a = temp1 + temp2;
+    }
+    state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
+    state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+  }
+
+  uint32_t state_[8] = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+                        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+  uint64_t bit_len_ = 0;
+  uint8_t buf_[64] = {};
+  size_t buf_len_ = 0;
+};
+
+void SkipJsonWs(const std::string& s, size_t& pos) {
+  while (pos < s.size()) {
+    char c = s[pos];
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      ++pos;
+    } else {
+      break;
+    }
+  }
+}
+
+bool ParseJsonStringAt(const std::string& s, size_t& pos, std::string* out) {
+  SkipJsonWs(s, pos);
+  if (pos >= s.size() || s[pos] != '"') return false;
+  ++pos;
+  std::string result;
+  while (pos < s.size()) {
+    char c = s[pos++];
+    if (c == '"') {
+      if (out) *out = result;
+      return true;
+    }
+    if (c == '\\') {
+      if (pos >= s.size()) return false;
+      char esc = s[pos++];
+      switch (esc) {
+        case '"': result.push_back('"'); break;
+        case '\\': result.push_back('\\'); break;
+        case '/': result.push_back('/'); break;
+        case 'b': result.push_back('\b'); break;
+        case 'f': result.push_back('\f'); break;
+        case 'n': result.push_back('\n'); break;
+        case 'r': result.push_back('\r'); break;
+        case 't': result.push_back('\t'); break;
+        case 'u':
+          if (pos + 4 > s.size()) return false;
+          pos += 4;
+          result.push_back('?');
+          break;
+        default: result.push_back(esc); break;
+      }
+    } else {
+      result.push_back(c);
+    }
+  }
+  return false;
+}
+
+bool ParseJsonUint64At(const std::string& s, size_t& pos, uint64_t* out) {
+  SkipJsonWs(s, pos);
+  if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+  uint64_t val = 0;
+  while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') {
+    val = val * 10ULL + static_cast<uint64_t>(s[pos] - '0');
+    ++pos;
+  }
+  if (out) *out = val;
+  return true;
+}
+
+bool SkipJsonValueAt(const std::string& s, size_t& pos) {
+  SkipJsonWs(s, pos);
+  if (pos >= s.size()) return false;
+  char c = s[pos];
+  if (c == '"') {
+    return ParseJsonStringAt(s, pos, nullptr);
+  }
+  if (c == '{' || c == '[') {
+    int depth = 0;
+    while (pos < s.size()) {
+      char ch = s[pos];
+      if (ch == '"') {
+        if (!ParseJsonStringAt(s, pos, nullptr)) return false;
+        continue;
+      }
+      if (ch == '{' || ch == '[') {
+        ++depth;
+      } else if (ch == '}' || ch == ']') {
+        --depth;
+        if (depth == 0) {
+          ++pos;
+          return true;
+        }
+      }
+      ++pos;
+    }
+    return false;
+  }
+  while (pos < s.size()) {
+    char ch = s[pos];
+    if (ch == ',' || ch == '}' || ch == ']' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+      return true;
+    }
+    ++pos;
+  }
+  return true;
+}
+
+std::string NormalizeHexKey16(const std::string& key_hex16) {
+  std::string lower = ToLowerAscii(key_hex16);
+  if (lower.rfind("0x", 0) == 0) {
+    lower = lower.substr(2);
+  }
+  if (lower.size() != 16) return {};
+  for (char c : lower) {
+    bool is_hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if (!is_hex) return {};
+  }
+  return lower;
+}
+
+std::string ExtractStoreFilename(const std::string& store_raw) {
+  size_t sep = store_raw.find_last_of("\\/");
+  if (sep == std::string::npos) return store_raw;
+  return store_raw.substr(sep + 1);
+}
+
+bool IsSafeChunkFilename(const std::string& rel_file) {
+  if (rel_file.empty()) return false;
+  if (rel_file.find("..") != std::string::npos) return false;
+  if (rel_file.find('\\') != std::string::npos) return false;
+  if (rel_file.find('/') != std::string::npos) return false;
+  return true;
+}
+
+bool ReadFileUtf8(const std::filesystem::path& path, std::string* out) {
+  std::ifstream ifs(path, std::ios::binary);
+  if (!ifs.is_open()) return false;
+  std::string data((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+  *out = std::move(data);
+  return true;
+}
+
+}  // namespace
+
+std::string ComputeFileContentSignature(const std::filesystem::path& file_path) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(file_path, ec)) return {};
+  uint64_t byte_size = std::filesystem::file_size(file_path, ec);
+  if (ec) return {};
+
+  std::ifstream ifs(file_path, std::ios::binary);
+  if (!ifs.is_open()) return {};
+
+  PortableSha256 hasher;
+  uint8_t buf[65536];
+  while (ifs) {
+    ifs.read(reinterpret_cast<char*>(buf), sizeof(buf));
+    std::streamsize n = ifs.gcount();
+    if (n > 0) {
+      hasher.Update(buf, static_cast<size_t>(n));
+    }
+  }
+  return "v1:" + std::to_string(byte_size) + ":" + hasher.FinalHex16();
+}
+
+bool WriteChunkCacheSignature(const std::filesystem::path& package_dir,
+                              const std::string& key_hex16,
+                              const std::filesystem::path& source_png_path,
+                              std::string* out_error) {
+  std::string norm_key = NormalizeHexKey16(key_hex16);
+  if (norm_key.empty()) {
+    if (out_error) *out_error = "Invalid chunk cache key";
+    return false;
+  }
+  std::string sig = ComputeFileContentSignature(source_png_path);
+  if (sig.empty()) {
+    if (out_error) *out_error = "Failed to hash source PNG";
+    return false;
+  }
+
+  std::filesystem::path cache_dir = package_dir / ".chunk_cache" / norm_key;
+  std::error_code ec;
+  std::filesystem::create_directories(cache_dir, ec);
+  if (ec) {
+    if (out_error) *out_error = "Failed to create .chunk_cache directory";
+    return false;
+  }
+
+  std::filesystem::path sig_path = cache_dir / "cache.sig";
+  std::ofstream ofs(sig_path, std::ios::binary | std::ios::trunc);
+  if (!ofs.is_open()) {
+    if (out_error) *out_error = "Failed to write cache.sig";
+    return false;
+  }
+  ofs << sig << "\n";
+  if (!ofs.good()) {
+    if (out_error) *out_error = "Failed flushing cache.sig";
+    return false;
+  }
+  return true;
+}
+
+bool LoadChunkCacheForKey(const std::filesystem::path& package_dir,
+                          const std::string& key_hex16,
+                          const std::filesystem::path& source_png_path,
+                          PrebakedTextureCache* out_cache,
+                          std::string* out_error) {
+  if (!out_cache) return false;
+  out_cache->store_filename.clear();
+  out_cache->chunks.clear();
+
+  std::string norm_key = NormalizeHexKey16(key_hex16);
+  if (norm_key.empty()) {
+    if (out_error) *out_error = "Invalid key hex16";
+    return false;
+  }
+
+  std::filesystem::path cache_dir = package_dir / ".chunk_cache" / norm_key;
+  std::filesystem::path sig_path = cache_dir / "cache.sig";
+  std::filesystem::path json_path = cache_dir / "chunks.json";
+
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(sig_path, ec) ||
+      !std::filesystem::is_regular_file(json_path, ec)) {
+    if (out_error) *out_error = "Chunk cache miss";
+    return false;
+  }
+
+  std::string expected_sig = ComputeFileContentSignature(source_png_path);
+  std::string disk_sig;
+  if (expected_sig.empty() || !ReadFileUtf8(sig_path, &disk_sig)) {
+    if (out_error) *out_error = "Failed reading PNG or cache.sig";
+    return false;
+  }
+  while (!disk_sig.empty() &&
+         (disk_sig.back() == '\n' || disk_sig.back() == '\r' || disk_sig.back() == ' ')) {
+    disk_sig.pop_back();
+  }
+  if (disk_sig != expected_sig) {
+    if (out_error) *out_error = "Chunk cache signature mismatch (source PNG changed)";
+    return false;
+  }
+
+  std::string json_text;
+  if (!ReadFileUtf8(json_path, &json_text)) {
+    if (out_error) *out_error = "Failed reading chunks.json";
+    return false;
+  }
+
+  size_t pos = 0;
+  SkipJsonWs(json_text, pos);
+  if (pos >= json_text.size() || json_text[pos] != '{') {
+    if (out_error) *out_error = "Malformed chunks.json object";
+    return false;
+  }
+  ++pos;
+
+  std::string store_raw;
+  std::string json_key;
+  std::vector<PrebakedChunk> parsed_chunks;
+
+  while (pos < json_text.size()) {
+    SkipJsonWs(json_text, pos);
+    if (pos >= json_text.size()) break;
+    if (json_text[pos] == '}') {
+      ++pos;
+      break;
+    }
+    if (json_text[pos] == ',') {
+      ++pos;
+      continue;
+    }
+
+    std::string field;
+    if (!ParseJsonStringAt(json_text, pos, &field)) {
+      if (out_error) *out_error = "Malformed key in chunks.json";
+      return false;
+    }
+    SkipJsonWs(json_text, pos);
+    if (pos >= json_text.size() || json_text[pos] != ':') {
+      if (out_error) *out_error = "Expected colon in chunks.json";
+      return false;
+    }
+    ++pos;
+
+    if (field == "store") {
+      if (!ParseJsonStringAt(json_text, pos, &store_raw)) return false;
+    } else if (field == "key") {
+      if (!ParseJsonStringAt(json_text, pos, &json_key)) return false;
+    } else if (field == "chunks") {
+      SkipJsonWs(json_text, pos);
+      if (pos >= json_text.size() || json_text[pos] != '[') return false;
+      ++pos;
+      while (pos < json_text.size()) {
+        SkipJsonWs(json_text, pos);
+        if (pos >= json_text.size()) return false;
+        if (json_text[pos] == ']') {
+          ++pos;
+          break;
+        }
+        if (json_text[pos] == ',') {
+          ++pos;
+          continue;
+        }
+        if (json_text[pos] != '{') return false;
+        ++pos;
+
+        std::string chunk_file;
+        uint64_t offset = 0;
+        uint64_t stored = 0;
+        uint64_t size = 0;
+        bool has_offset = false;
+        bool has_stored = false;
+        bool has_size = false;
+
+        while (pos < json_text.size()) {
+          SkipJsonWs(json_text, pos);
+          if (pos >= json_text.size()) return false;
+          if (json_text[pos] == '}') {
+            ++pos;
+            break;
+          }
+          if (json_text[pos] == ',') {
+            ++pos;
+            continue;
+          }
+          std::string cfield;
+          if (!ParseJsonStringAt(json_text, pos, &cfield)) return false;
+          SkipJsonWs(json_text, pos);
+          if (pos >= json_text.size() || json_text[pos] != ':') return false;
+          ++pos;
+
+          if (cfield == "file") {
+            if (!ParseJsonStringAt(json_text, pos, &chunk_file)) return false;
+          } else if (cfield == "offset") {
+            if (!ParseJsonUint64At(json_text, pos, &offset)) return false;
+            has_offset = true;
+          } else if (cfield == "stored") {
+            if (!ParseJsonUint64At(json_text, pos, &stored)) return false;
+            has_stored = true;
+          } else if (cfield == "size") {
+            if (!ParseJsonUint64At(json_text, pos, &size)) return false;
+            has_size = true;
+          } else {
+            if (!SkipJsonValueAt(json_text, pos)) return false;
+          }
+        }
+
+        if (!IsSafeChunkFilename(chunk_file) || !has_offset || !has_stored || !has_size || size == 0) {
+          if (out_error) *out_error = "Invalid chunk metadata entry";
+          return false;
+        }
+
+        std::filesystem::path bin_path = cache_dir / std::filesystem::u8path(chunk_file);
+        if (!std::filesystem::is_regular_file(bin_path, ec)) {
+          if (out_error) *out_error = "Missing cached chunk .bin: " + chunk_file;
+          return false;
+        }
+        uint64_t bin_bytes = std::filesystem::file_size(bin_path, ec);
+        if (ec || bin_bytes == 0 || bin_bytes != size) {
+          if (out_error) *out_error = "Corrupt cached chunk size: " + chunk_file;
+          return false;
+        }
+
+        PrebakedChunk chunk;
+        chunk.offset = offset;
+        chunk.stored_size = static_cast<uint32_t>(stored);
+        chunk.size = static_cast<uint32_t>(size);
+        chunk.bin_path_utf8 = bin_path.u8string();
+        parsed_chunks.push_back(std::move(chunk));
+      }
+    } else {
+      if (!SkipJsonValueAt(json_text, pos)) return false;
+    }
+  }
+
+  if (!json_key.empty() && NormalizeHexKey16(json_key) != norm_key) {
+    if (out_error) *out_error = "chunks.json key mismatch";
+    return false;
+  }
+  std::string store_name = ExtractStoreFilename(store_raw);
+  if (store_name.empty() || parsed_chunks.empty()) {
+    if (out_error) *out_error = "chunks.json missing store or chunks";
+    return false;
+  }
+
+  out_cache->store_filename = std::move(store_name);
+  out_cache->chunks = std::move(parsed_chunks);
+  return true;
+}
+
 }  // namespace vitasha

@@ -194,6 +194,47 @@ VitashaConfig LoadVitashaConfig(const std::filesystem::path& vitasha_root);
 bool SaveVitashaConfig(const std::filesystem::path& vitasha_root, const VitashaConfig& cfg);
 
 /**
+ * Metadata for a single pre-encoded ViceHook texture chunk stored on disk.
+ */
+struct PrebakedChunk {
+  uint64_t offset = 0;
+  uint32_t stored_size = 0;
+  uint32_t size = 0;
+  std::string bin_path_utf8;
+};
+
+/**
+ * Validated set of pre-encoded chunks for a single texture key inside a decal package.
+ */
+struct PrebakedTextureCache {
+  std::string store_filename;
+  std::vector<PrebakedChunk> chunks;
+};
+
+/**
+ * Computes a portable content signature ("v1:<bytes>:<sha256_16>") for a file.
+ * Returns an empty string if the file cannot be read.
+ */
+std::string ComputeFileContentSignature(const std::filesystem::path& file_path);
+
+/**
+ * Loads a validated pre-encoded .chunk_cache/<key16>/ entry matching source_png_path's signature.
+ */
+bool LoadChunkCacheForKey(const std::filesystem::path& package_dir,
+                          const std::string& key_hex16,
+                          const std::filesystem::path& source_png_path,
+                          PrebakedTextureCache* out_cache,
+                          std::string* out_error = nullptr);
+
+/**
+ * Persists cache.sig inside .chunk_cache/<key16>/ after successful encoding.
+ */
+bool WriteChunkCacheSignature(const std::filesystem::path& package_dir,
+                              const std::string& key_hex16,
+                              const std::filesystem::path& source_png_path,
+                              std::string* out_error = nullptr);
+
+/**
  * Computes a lightweight 64-bit signature of package manifests and PNG timestamps/sizes
  * for automatic Studio update detection.
  */

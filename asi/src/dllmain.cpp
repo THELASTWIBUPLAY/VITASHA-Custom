@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -131,8 +132,10 @@ struct ViceHookApi {
   using FnVehicleModFits = int (*)(VhEntity, uint32_t);
   using FnSpawnVehicle = BOOL (*)(uint64_t, VhVector3, float, VhEntity*);
   using FnTextureReplace = int (*)(const char*, uint64_t, const char*);
+  using FnTextureSwapAdd = int (*)(const char*, uint64_t, uint32_t, uint32_t, const void*);
   using FnTextureSwapRemove = BOOL (*)(int);
   using FnTextureSwapReads = int (*)(int);
+  using FnRpfModInfo = int (*)(char*, int);
   using FnHoldGameSaves = uint32_t (*)(DWORD);
   using FnDropHeldSaves = void (*)(uint32_t);
   using FnHoldPauseSave = BOOL (*)(DWORD, const char*);
@@ -174,8 +177,10 @@ struct ViceHookApi {
   FnVehicleModFits vehicleModFits = nullptr;
   FnSpawnVehicle spawnVehicle = nullptr;
   FnTextureReplace textureReplace = nullptr;
+  FnTextureSwapAdd textureSwapAdd = nullptr;
   FnTextureSwapRemove textureSwapRemove = nullptr;
   FnTextureSwapReads textureSwapReads = nullptr;
+  FnRpfModInfo rpfModInfo = nullptr;
   FnHoldGameSaves holdGameSaves = nullptr;
   FnDropHeldSaves dropHeldSaves = nullptr;
   FnHoldPauseSave holdPauseSave = nullptr;
@@ -220,8 +225,10 @@ struct ViceHookApi {
     vehicleModFits = reinterpret_cast<FnVehicleModFits>(gp("vehicleModFits"));
     spawnVehicle = reinterpret_cast<FnSpawnVehicle>(gp("spawnVehicle"));
     textureReplace = reinterpret_cast<FnTextureReplace>(gp("textureReplace"));
+    textureSwapAdd = reinterpret_cast<FnTextureSwapAdd>(gp("textureSwapAdd"));
     textureSwapRemove = reinterpret_cast<FnTextureSwapRemove>(gp("textureSwapRemove"));
     textureSwapReads = reinterpret_cast<FnTextureSwapReads>(gp("textureSwapReads"));
+    rpfModInfo = reinterpret_cast<FnRpfModInfo>(gp("rpfModInfo"));
     holdGameSaves = reinterpret_cast<FnHoldGameSaves>(gp("holdGameSaves"));
     dropHeldSaves = reinterpret_cast<FnDropHeldSaves>(gp("dropHeldSaves"));
     holdPauseSave = reinterpret_cast<FnHoldPauseSave>(gp("holdPauseSave"));
@@ -242,9 +249,11 @@ struct SwapKey {
 
 struct SwapJobRequest {
   std::size_t pkg_index = 0;
+  std::filesystem::path package_dir;
   std::string display_name;
   std::string vehicle_id;
   std::string target_hash_hex;
+  std::string mask_hash_hex;
   std::string slot_label;
   uint32_t part_id = 0;
   std::string store_path;
@@ -263,8 +272,8 @@ struct SwapJobRequest {
 
 struct SwapJobResult {
   SwapJobRequest req;
-  int diff_swap_id = 0;
-  int mask_swap_id = 0;
+  std::vector<int> diff_swap_ids;
+  std::vector<int> mask_swap_ids;
   bool ok = false;
   std::string message;
 };
@@ -272,8 +281,8 @@ struct SwapJobResult {
 struct ActivePackageBinding {
   std::size_t pkg_index = 0;
   uint32_t part_id = 0;
-  int diff_swap_id = 0;
-  int mask_swap_id = 0;
+  std::vector<int> diff_swap_ids;
+  std::vector<int> mask_swap_ids;
   std::string store_path;
   uint64_t diff_key64 = 0;
   std::string donor_label;
@@ -338,14 +347,17 @@ DWORD g_last_action_vk = 0;
 // Optional ViceMenu backing storage if enabled by config
 std::vector<std::unique_ptr<std::string>> g_menu_strings;
 
-// Background swap worker thread (required because textureReplace blocks ~1-2s running vicerpf encode)
+// Background swap worker thread (instant ~5ms via pre-baked .chunk_cache + textureSwapAdd;
+// auto-encodes uncached PNGs once via vicerpf texture encode)
 std::mutex g_worker_mutex;
 std::condition_variable g_worker_cv;
 bool g_worker_stop = false;
 bool g_worker_busy = false;
+std::string g_worker_status_text;
+bool g_worker_status_dirty = false;
 std::deque<SwapJobRequest> g_pending_requests;
 std::deque<SwapJobResult> g_completed_results;
-std::map<SwapKey, int> g_swap_by_key;
+std::map<SwapKey, std::vector<int>> g_swap_by_key;
 std::thread g_swap_worker;
 std::thread g_early_pin_thread;
 std::atomic<bool> g_early_pin_scanned{false};
@@ -559,7 +571,14 @@ void RescanPackages() {
     EnsureThumbnailLoaded(static_cast<std::size_t>(g_selected_idx));
   }
   g_last_dir_sig = vitasha::ComputeVitashaDirectorySignature(g_report.vitasha_root);
-  SetDrawerStatus("Scanned " + std::to_string(g_report.valid_entries.size()) + " external packages in VITASHA/", false);
+  bool worker_busy_now = false;
+  {
+    std::lock_guard<std::mutex> lk(g_worker_mutex);
+    worker_busy_now = g_worker_busy;
+  }
+  if (!worker_busy_now) {
+    SetDrawerStatus("Scanned " + std::to_string(g_report.valid_entries.size()) + " external packages in VITASHA/", false);
+  }
   LogLine("Rescanned VITASHA/: " + std::to_string(g_report.valid_entries.size()) + " packages.");
 }
 
@@ -899,9 +918,11 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool pick_cold_part, b
   }
 
   out->pkg_index = pkg_idx;
+  out->package_dir = entry.package_dir;
   out->display_name = entry.display_name;
   out->vehicle_id = eff_vid;
   out->target_hash_hex = target_hash;
+  out->mask_hash_hex = mask_hash;
   out->slot_label = slot_label;
   out->part_id = part_id;
   out->store_path = target_store;
@@ -917,6 +938,296 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool pick_cold_part, b
   out->car_matches_pkg = car_matches_pkg;
   out->respawn_refresh = respawn_refresh;
   out->is_revert = false;
+  return true;
+}
+
+void SetWorkerStatus(const std::string& msg) {
+  std::lock_guard<std::mutex> lk(g_worker_mutex);
+  g_worker_status_text = msg;
+  g_worker_status_dirty = true;
+}
+
+std::string SwapStoreKey(const std::string& store_path) {
+  const size_t sep = store_path.find_last_of("\\/");
+  std::string name = (sep == std::string::npos) ? store_path : store_path.substr(sep + 1);
+  for (char& c : name) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return name;
+}
+
+void RemoveSwapIds(const std::vector<int>& ids) {
+  if (!g_vh.textureSwapRemove) return;
+  for (int id : ids) {
+    if (id > 0) g_vh.textureSwapRemove(id);
+  }
+}
+
+int SumSwapReads(const std::vector<int>& ids) {
+  if (!g_vh.textureSwapReads) return 0;
+  int total = 0;
+  for (int id : ids) {
+    if (id > 0) total += g_vh.textureSwapReads(id);
+  }
+  return total;
+}
+
+std::string FormatHex16Lower(uint64_t val) {
+  char buf[20];
+  std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(val));
+  return std::string(buf);
+}
+
+bool ReadBinaryFileBytes(const std::filesystem::path& path, std::vector<uint8_t>* out) {
+  std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+  if (!ifs.is_open()) return false;
+  const std::streamoff end_pos = ifs.tellg();
+  if (end_pos <= 0) return false;
+  out->resize(static_cast<size_t>(end_pos));
+  ifs.seekg(0, std::ios::beg);
+  return ifs.read(reinterpret_cast<char*>(out->data()), end_pos).good();
+}
+
+std::string TrimWhitespaceAndQuotes(std::string s) {
+  auto is_trim = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"'; };
+  while (!s.empty() && is_trim(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+  while (!s.empty() && is_trim(static_cast<unsigned char>(s.back()))) s.pop_back();
+  return s;
+}
+
+bool ResolveRpfPathsFromViceHook(std::filesystem::path* out_vicerpf, std::filesystem::path* out_game_dir) {
+  if (!g_vh.rpfModInfo) return false;
+  char info_buf[4096] = {};
+  const int n = g_vh.rpfModInfo(info_buf, static_cast<int>(sizeof(info_buf)));
+  if (n <= 0) return false;
+
+  std::vector<std::string> lines;
+  std::string cur;
+  for (int i = 0; i < n && info_buf[i] != '\0'; ++i) {
+    if (info_buf[i] == '\n') {
+      std::string trimmed = TrimWhitespaceAndQuotes(cur);
+      if (!trimmed.empty()) lines.push_back(std::move(trimmed));
+      cur.clear();
+    } else {
+      cur.push_back(info_buf[i]);
+    }
+  }
+  std::string tail = TrimWhitespaceAndQuotes(cur);
+  if (!tail.empty()) lines.push_back(std::move(tail));
+  if (lines.size() < 2) return false;
+
+  std::error_code ec;
+  std::filesystem::path exe_p = std::filesystem::u8path(lines[0]);
+  std::filesystem::path game_p = std::filesystem::u8path(lines[1]);
+  if (!std::filesystem::is_regular_file(exe_p, ec) || !std::filesystem::is_directory(game_p, ec)) {
+    return false;
+  }
+  *out_vicerpf = std::move(exe_p);
+  *out_game_dir = std::move(game_p);
+  return true;
+}
+
+bool EncodeChunksViaVicerpf(const std::filesystem::path& pkg_dir,
+                            const std::string& store_path,
+                            const std::string& key_hex16,
+                            const std::filesystem::path& png_path) {
+  std::filesystem::path vicerpf_exe;
+  std::filesystem::path game_dir;
+  if (!ResolveRpfPathsFromViceHook(&vicerpf_exe, &game_dir)) return false;
+
+  std::error_code ec;
+  std::vector<std::filesystem::path> candidate_stores;
+  auto push_store = [&](std::filesystem::path p) {
+    p.make_preferred();
+    if (!std::filesystem::is_regular_file(p, ec)) return;
+    std::string key_cmp = p.filename().string();
+    for (char& c : key_cmp) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const auto& existing : candidate_stores) {
+      std::string ex = existing.filename().string();
+      for (char& c : ex) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (ex == key_cmp) return;
+    }
+    candidate_stores.push_back(std::move(p));
+  };
+
+  if (!store_path.empty()) {
+    push_store(game_dir / std::filesystem::u8path(store_path));
+  }
+  const std::filesystem::path veh_dir = game_dir / "data" / "ttdb" / "vehicles";
+  if (std::filesystem::is_directory(veh_dir, ec)) {
+    std::vector<std::filesystem::path> loose_files;
+    std::vector<std::filesystem::path> base_files;
+    for (const auto& de : std::filesystem::directory_iterator(veh_dir, ec)) {
+      if (!de.is_regular_file(ec)) continue;
+      std::string fn = de.path().filename().string();
+      std::string low = fn;
+      for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (low.rfind("ttdb_vehicles", 0) == 0 && low.size() > 5 &&
+          low.compare(low.size() - 5, 5, ".ttpf") == 0) {
+        if (low.find("_loose_") != std::string::npos) {
+          loose_files.push_back(de.path());
+        } else {
+          base_files.push_back(de.path());
+        }
+      }
+    }
+    std::sort(loose_files.begin(), loose_files.end());
+    std::sort(base_files.begin(), base_files.end());
+    for (const auto& p : loose_files) push_store(p);
+    for (const auto& p : base_files) push_store(p);
+  }
+  if (candidate_stores.empty()) return false;
+
+  std::string lower_key = key_hex16;
+  for (char& c : lower_key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+  const std::filesystem::path cache_root = pkg_dir / ".chunk_cache";
+  const std::filesystem::path tmp_dir = cache_root / (lower_key + ".tmp");
+  const std::filesystem::path final_dir = cache_root / lower_key;
+
+  for (const auto& store_full : candidate_stores) {
+    if (!g_running.load()) return false;
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+    if (ec) return false;
+
+    const std::wstring cmd_w = L"\"" + vicerpf_exe.wstring() + L"\" texture encode --store \"" +
+                               store_full.wstring() + L"\" --key " + std::filesystem::u8path(lower_key).wstring() +
+                               L" --out \"" + tmp_dir.wstring() + L"\" \"" + png_path.wstring() + L"\"";
+    std::vector<wchar_t> cmd_buf(cmd_w.begin(), cmd_w.end());
+    cmd_buf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    const std::wstring cwd_w = game_dir.wstring();
+    if (!CreateProcessW(vicerpf_exe.c_str(), cmd_buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        cwd_w.c_str(), &si, &pi)) {
+      continue;
+    }
+
+    DWORD exit_code = 1;
+    bool finished = false;
+    const ULONGLONG deadline = GetTickCount64() + 180000ULL;
+    while (GetTickCount64() < deadline) {
+      const DWORD wait_rc = WaitForSingleObject(pi.hProcess, 200);
+      if (wait_rc == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+        finished = true;
+        break;
+      }
+      if (!g_running.load()) {
+        break;
+      }
+    }
+    if (!finished) {
+      TerminateProcess(pi.hProcess, 1);
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    if (finished && exit_code == 0 && std::filesystem::is_regular_file(tmp_dir / "chunks.json", ec)) {
+      std::filesystem::remove_all(final_dir, ec);
+      std::filesystem::rename(tmp_dir, final_dir, ec);
+      if (ec) {
+        std::filesystem::remove_all(tmp_dir, ec);
+        return false;
+      }
+      return vitasha::WriteChunkCacheSignature(pkg_dir, lower_key, png_path);
+    }
+    std::filesystem::remove_all(tmp_dir, ec);
+  }
+  return false;
+}
+
+bool SwapPrebakedCache(const vitasha::PrebakedTextureCache& cache,
+                       std::vector<int>* out_ids,
+                       std::string* out_err) {
+  if (!g_vh.textureSwapAdd) return false;
+  out_ids->clear();
+  for (const auto& chunk : cache.chunks) {
+    std::vector<uint8_t> bytes;
+    if (!ReadBinaryFileBytes(std::filesystem::u8path(chunk.bin_path_utf8), &bytes)) {
+      RemoveSwapIds(*out_ids);
+      out_ids->clear();
+      if (out_err) *out_err = "Failed reading cached .bin: " + chunk.bin_path_utf8;
+      return false;
+    }
+    const int id = g_vh.textureSwapAdd(cache.store_filename.c_str(), chunk.offset, chunk.stored_size, chunk.size,
+                                       bytes.data());
+    if (id <= 0) {
+      RemoveSwapIds(*out_ids);
+      out_ids->clear();
+      if (out_err) *out_err = "textureSwapAdd returned 0 for " + cache.store_filename;
+      return false;
+    }
+    out_ids->push_back(id);
+  }
+  return !out_ids->empty();
+}
+
+bool ApplyTextureFastOrFallback(const std::filesystem::path& pkg_dir,
+                                const std::string& store_path,
+                                uint64_t key64,
+                                const std::string& key_hex16,
+                                const std::string& png_utf8,
+                                const std::string& status_label,
+                                bool allow_auto_prebake,
+                                std::vector<int>* out_ids,
+                                std::string* out_mode,
+                                std::string* out_err) {
+  out_ids->clear();
+  const SwapKey sk{SwapStoreKey(store_path), key64};
+  auto prev_it = g_swap_by_key.find(sk);
+  if (prev_it != g_swap_by_key.end()) {
+    RemoveSwapIds(prev_it->second);
+    g_swap_by_key.erase(prev_it);
+  }
+
+  const std::string eff_key = !key_hex16.empty() ? key_hex16 : FormatHex16Lower(key64);
+  const std::filesystem::path png_path = std::filesystem::u8path(png_utf8);
+
+  if (g_vh.textureSwapAdd && !pkg_dir.empty() && !eff_key.empty()) {
+    vitasha::PrebakedTextureCache cache;
+    std::string cache_err;
+    if (vitasha::LoadChunkCacheForKey(pkg_dir, eff_key, png_path, &cache, &cache_err)) {
+      if (SwapPrebakedCache(cache, out_ids, &cache_err)) {
+        g_swap_by_key[sk] = *out_ids;
+        if (out_mode) *out_mode = "cache";
+        return true;
+      }
+      LogLine("[ChunkCache] Swap failed (" + cache_err + "); falling back to textureReplace.");
+    } else if (allow_auto_prebake && g_running.load()) {
+      SetWorkerStatus(status_label + ": Pre-baking 1x chunk cache (next Apply ~5ms)...");
+      LogLine("[ChunkCache] Miss for " + eff_key + " (" + cache_err + "); pre-baking once via vicerpf...");
+      if (EncodeChunksViaVicerpf(pkg_dir, store_path, eff_key, png_path)) {
+        if (vitasha::LoadChunkCacheForKey(pkg_dir, eff_key, png_path, &cache, &cache_err) &&
+            SwapPrebakedCache(cache, out_ids, &cache_err)) {
+          g_swap_by_key[sk] = *out_ids;
+          if (out_mode) *out_mode = "prebaked";
+          return true;
+        }
+      }
+    }
+  }
+
+  if (!g_vh.textureReplace) {
+    if (out_err) *out_err = "Neither textureSwapAdd cache nor textureReplace is available.";
+    return false;
+  }
+
+  const int raw_id = g_vh.textureReplace(store_path.c_str(), key64, png_utf8.c_str());
+  if (raw_id <= 0) {
+    if (out_err) {
+      *out_err = "textureReplace returned 0 for " + store_path + " (check PNG dimensions & ViceHook.log).";
+    }
+    return false;
+  }
+  out_ids->push_back(raw_id);
+  g_swap_by_key[sk] = *out_ids;
+  if (out_mode) *out_mode = "raw";
   return true;
 }
 
@@ -943,45 +1254,41 @@ void SwapWorkerLoop() {
     SwapJobResult res;
     res.req = req;
     if (req.is_revert) {
-      if (g_vh.textureSwapRemove) {
-        for (const auto& kv : g_swap_by_key) {
-          if (kv.second > 0) g_vh.textureSwapRemove(kv.second);
-        }
-        g_swap_by_key.clear();
+      for (const auto& kv : g_swap_by_key) {
+        RemoveSwapIds(kv.second);
       }
+      g_swap_by_key.clear();
       res.ok = true;
       res.message = "Reverted active RAM texture swaps.";
-    } else if (!g_vh.textureReplace) {
+    } else if (!g_vh.textureReplace && !g_vh.textureSwapAdd) {
       res.ok = false;
-      res.message = "textureReplace export unavailable (needs ViceHook >= 0.25.0).";
+      res.message = "ViceHook texture swap exports unavailable (needs ViceHook >= 0.25.0).";
     } else {
-      const SwapKey diff_sk{req.store_path, req.diff_key64};
-      auto prev_it = g_swap_by_key.find(diff_sk);
-      if (prev_it != g_swap_by_key.end() && prev_it->second > 0 && g_vh.textureSwapRemove) {
-        g_vh.textureSwapRemove(prev_it->second);
-        g_swap_by_key.erase(prev_it);
-      }
-
-      const int swap_id = g_vh.textureReplace(req.store_path.c_str(), req.diff_key64, req.diff_png_utf8.c_str());
-      res.diff_swap_id = swap_id;
-      if (swap_id <= 0) {
+      SetWorkerStatus("Applying 1/2: Diffuse (" + req.target_hash_hex + ")...");
+      std::string diff_mode;
+      std::string diff_err;
+      if (!ApplyTextureFastOrFallback(req.package_dir, req.store_path, req.diff_key64, req.target_hash_hex,
+                                      req.diff_png_utf8, "Step 1/2 Diffuse", true, &res.diff_swap_ids, &diff_mode,
+                                      &diff_err)) {
         res.ok = false;
-        res.message = "textureReplace returned 0 for " + req.store_path + " (check PNG 2048x2048 & ViceHook.log).";
+        res.message = diff_err;
       } else {
-        g_swap_by_key[diff_sk] = swap_id;
+        std::string mask_mode;
         if (req.mask_key64 != 0 && !req.mask_png_utf8.empty()) {
-          const SwapKey mask_sk{req.mask_store_path, req.mask_key64};
-          auto prev_m = g_swap_by_key.find(mask_sk);
-          if (prev_m != g_swap_by_key.end() && prev_m->second > 0 && g_vh.textureSwapRemove) {
-            g_vh.textureSwapRemove(prev_m->second);
-            g_swap_by_key.erase(prev_m);
+          SetWorkerStatus("Applying 2/2: Livery Mask (" +
+                          (!req.mask_hash_hex.empty() ? req.mask_hash_hex : FormatHex16Lower(req.mask_key64)) +
+                          ")...");
+          std::string mask_err;
+          ApplyTextureFastOrFallback(req.package_dir, req.mask_store_path, req.mask_key64, req.mask_hash_hex,
+                                     req.mask_png_utf8, "Step 2/2 Mask (BC7)", true, &res.mask_swap_ids, &mask_mode,
+                                     &mask_err);
+          if (!mask_err.empty()) {
+            LogLine("[WARN] Mask swap failed: " + mask_err);
           }
-          res.mask_swap_id =
-              g_vh.textureReplace(req.mask_store_path.c_str(), req.mask_key64, req.mask_png_utf8.c_str());
-          if (res.mask_swap_id > 0) g_swap_by_key[mask_sk] = res.mask_swap_id;
         }
         res.ok = true;
-        res.message = "Loaded in RAM (#" + std::to_string(swap_id) + ") -> " + req.target_hash_hex;
+        res.message = "Loaded in RAM [" + diff_mode +
+                      (mask_mode.empty() ? "" : "+" + mask_mode) + "] -> " + req.target_hash_hex;
       }
     }
 
@@ -1055,7 +1362,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
   MarkDiffHashHot(res.req.target_hash_hex);
   g_active_binding = ActivePackageBinding{
-      res.req.pkg_index, res.req.part_id, res.diff_swap_id, res.mask_swap_id,
+      res.req.pkg_index, res.req.part_id, res.diff_swap_ids, res.mask_swap_ids,
       res.req.store_path, res.req.diff_key64, res.req.slot_label,
   };
   g_has_active_binding = true;
@@ -1139,7 +1446,7 @@ void TriggerApplySelected(bool respawn_refresh) {
     NotifyAndLog(err);
     return;
   }
-  SetDrawerStatus("Loading PNG -> Cold RAM swap (" + req.target_hash_hex + ")...", false);
+  SetDrawerStatus("Applying " + req.target_hash_hex + " (chunk cache / RAM)...", false);
   EnqueueSwapJob(std::move(req));
 }
 
@@ -1615,7 +1922,7 @@ void RenderF7Drawer() {
 
       std::string sub_lbl = (e.vehicle_id.empty() ? "car" : e.vehicle_id);
       if (active_here && g_vh.textureSwapReads) {
-        const int reads = g_vh.textureSwapReads(g_active_binding.diff_swap_id);
+        const int reads = SumSwapReads(g_active_binding.diff_swap_ids);
         sub_lbl += "  |  ACTIVE (reads: " + std::to_string(reads) + ")";
       } else {
         sub_lbl += "  |  " + (e.target_hash.empty() ? "PNG" : e.target_hash.substr(0, 8));
@@ -1766,7 +2073,9 @@ void StopSwapWorker() {
   }
   if (g_vh.textureSwapRemove) {
     for (const auto& kv : g_swap_by_key) {
-      if (kv.second > 0) g_vh.textureSwapRemove(kv.second);
+      for (int id : kv.second) {
+        if (id > 0) g_vh.textureSwapRemove(id);
+      }
     }
     g_swap_by_key.clear();
   }
@@ -1830,7 +2139,8 @@ void EarlyBootPinMain() {
   g_report = vitasha::ScanVitashaPackages(g_runner_root);
   g_early_pin_scanned.store(true);
 
-  if (!g_report.config.auto_apply_pinned || g_report.config.pinned_package.empty() || !g_vh.textureReplace) {
+  if (!g_report.config.auto_apply_pinned || g_report.config.pinned_package.empty() ||
+      (!g_vh.textureReplace && !g_vh.textureSwapAdd)) {
     return;
   }
 
@@ -1843,33 +2153,41 @@ void EarlyBootPinMain() {
       return;
     }
 
-    int swap_id = 0;
-    for (int attempt = 0; attempt < 2 && g_running.load() && swap_id <= 0; attempt++) {
-      swap_id = g_vh.textureReplace(req.store_path.c_str(), req.diff_key64, req.diff_png_utf8.c_str());
-      if (swap_id <= 0 && attempt == 0) Sleep(800);
+    std::vector<int> diff_ids;
+    std::string diff_mode;
+    std::string diff_err;
+    for (int attempt = 0; attempt < 2 && g_running.load() && diff_ids.empty(); attempt++) {
+      if (!ApplyTextureFastOrFallback(req.package_dir, req.store_path, req.diff_key64, req.target_hash_hex,
+                                      req.diff_png_utf8, "EarlyPin Diffuse", false, &diff_ids, &diff_mode,
+                                      &diff_err) &&
+          attempt == 0) {
+        Sleep(400);
+      }
     }
 
-    if (swap_id > 0) {
-      std::lock_guard<std::mutex> lk(g_worker_mutex);
-      const SwapKey diff_sk{req.store_path, req.diff_key64};
-      g_swap_by_key[diff_sk] = swap_id;
-      int mask_swap_id = 0;
+    if (!diff_ids.empty()) {
+      std::vector<int> mask_ids;
+      std::string mask_mode;
       if (req.mask_key64 != 0 && !req.mask_png_utf8.empty()) {
-        mask_swap_id = g_vh.textureReplace(req.mask_store_path.c_str(), req.mask_key64, req.mask_png_utf8.c_str());
-        if (mask_swap_id > 0) g_swap_by_key[SwapKey{req.mask_store_path, req.mask_key64}] = mask_swap_id;
+        ApplyTextureFastOrFallback(req.package_dir, req.mask_store_path, req.mask_key64, req.mask_hash_hex,
+                                   req.mask_png_utf8, "EarlyPin Mask", false, &mask_ids, &mask_mode, nullptr);
       }
       SwapJobResult res;
       res.req = std::move(req);
-      res.diff_swap_id = swap_id;
-      res.mask_swap_id = mask_swap_id;
+      res.diff_swap_ids = std::move(diff_ids);
+      res.mask_swap_ids = std::move(mask_ids);
       res.ok = true;
-      res.message = "Early-boot Pin armed before save load (#" + std::to_string(swap_id) + ")";
-      g_completed_results.push_back(std::move(res));
+      res.message = "Early-boot Pin armed [" + diff_mode + "] (" + std::to_string(res.diff_swap_ids.size()) +
+                    " chunks)";
+      {
+        std::lock_guard<std::mutex> lk(g_worker_mutex);
+        g_completed_results.push_back(std::move(res));
+      }
       g_early_pin_armed.store(true);
-      LogLine("[EarlyPin] Armed pinned livery '" + g_report.valid_entries[i].display_name + "' (id=" +
-              std::to_string(swap_id) + ") before savegame streamed.");
+      LogLine("[EarlyPin] Armed pinned livery '" + g_report.valid_entries[i].display_name + "' [" + diff_mode +
+              "] before savegame streamed.");
     } else {
-      LogLine("[EarlyPin] Deferred (textureReplace returned 0 during early boot; will retry in ScriptMain).");
+      LogLine("[EarlyPin] Deferred (" + diff_err + "; will retry in ScriptMain).");
     }
     return;
   }
@@ -1889,7 +2207,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.8.1 Hybrid Safe ColdPart + ModShopUV2 (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.0 Chunk-Cached RAM Swap (Save-Safe, key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -1911,7 +2229,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.8.1 (Save-Safe): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.0 (Instant Cache): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
@@ -1935,11 +2253,21 @@ void ScriptMain() {
       HandleKeyAction(k);
     }
 
-    // 3. Drain background textureReplace results & apply vehicle parts on script thread
+    // 3. Drain live worker progress & completed swap results on script thread
+    std::string live_worker_status;
+    bool has_live_worker_status = false;
     std::deque<SwapJobResult> done;
     {
       std::lock_guard<std::mutex> lk(g_worker_mutex);
+      if (g_worker_status_dirty) {
+        live_worker_status = std::move(g_worker_status_text);
+        g_worker_status_dirty = false;
+        has_live_worker_status = true;
+      }
       done.swap(g_completed_results);
+    }
+    if (has_live_worker_status && done.empty()) {
+      SetDrawerStatus(live_worker_status, false);
     }
     for (const auto& r : done) {
       ApplyResultOnScriptThread(r);
