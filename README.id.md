@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.2`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.9.1` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.9.2` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.9.1`
+### Pembaruan di `v0.9.2`
+- **`Apply` & `Revert` Berubah Seketika In-Place Tanpa Perlu Scooter Bros (`VITASHA.asi v0.9.2`):**
+  - Menghilangkan keharusan menyimpan dan memanggil ulang mobil lewat Scooter Bros setiap kali `Apply` atau `Revert`: tombol **`Apply [Enter / A]`** tetap memakai mobil yang sedang kamu naiki (`0` mobil baru, `0` bug bemper putih) dan langsung menukar ke slot dingin `Mod Shop` yang sudah di-prewarm (`.chunk_cache`), tanpa pernah menimpa hash livery aslimu (`0x867D790E` Yago) di VRAM.
+  - Tombol **`Revert [Del / Y]`** langsung mengembalikan livery asli (`0x867D790E` / cat polos) di tempat saat itu juga dan melepaskan proteksi save.
+  - **Continuous Per-Frame Save-Lock (`holdGameSaves` + `holdPauseSave` + `autosaveRunning` + `OnUnload` restore):** Selama mobil Story mengenakan slot livery sementara (`Story · Save-Lock ON`), setiap frame menahan autosave maupun Pause-Menu Save agar perubahan slot sementara tidak pernah masuk ke savedata, dan langsung membuka kunci save begitu di-`Revert` (atau dipulihkan otomatis saat plugin di-reload via `Insert`).
+
+### Sorotan `v0.9.1`
 - **Pure RAM In-Place `Apply` (Tidak Menciptakan Mobil Baru pada Mobil Story/Personal):**
   - Tombol **`Apply [Enter / A]`** kini langsung menimpa hash slot livery mobil yang **sedang kamu naiki** di RAM (`0` spawn *Sandbox Clone*, `0` sentuh `part_id` pada mobil Story/savedata) — sekaligus menghilangkan bug bemper depan putih sementara yang terjadi saat clone me-load 200+ part ulang.
   - Pada mobil spawn sementara (`!IsEntityAMissionEntity`), `Apply` tetap langsung mengganti slot dingin di tempat pada mobil itu juga tanpa kloning. Jika sewaktu-waktu butuh mobil clone preview di jalan, fitur tersebut tetap ada di tombol **`Clone [R / X]`**.
@@ -137,7 +143,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.9.1.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.9.2.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

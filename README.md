@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.1`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.2`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.9.1` Alpha)**
+> **Status: Active Development (`v0.9.2` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.9.1`
+### What's New in `v0.9.2`
+- **Instant In-Place `Apply` & `Revert` Without Reloading via Garage/Scooter Bros (`VITASHA.asi v0.9.2`):**
+  - Eliminates the need to store and recall your Story vehicle via Scooter Bros before `Apply` or `Revert` shows on screen: `Apply [Enter / A]` keeps you in the exact same car (`0` new cars spawned, `0` white front-bumper stream glitches) and swaps in-place to a clean cold pre-warmed Mod Shop slot (`FindColdPreviewPart`) while keeping your vehicle's original livery hash (`0x867D790E` Yago) completely untouched in VRAM/disk.
+  - **`Revert [Del / Y]`** immediately restores the captured original livery part (`0x867D790E` or clean paint) directly in-place on screen—and automatically releases held saves (`dropHeldSaves`).
+  - **Continuous Per-Frame Save-Lock (`holdGameSaves` + `holdPauseSave` + `autosaveRunning` + `OnUnload` restore):** While a Story/Personal car wears a temporary livery slot (`Story · Save-Lock ON`), every frame refreshes ViceHook's story/autosave and pause-save holds so temporary swaps never leak into your savegame even on autosave or reload (`Insert`).
+
+### Highlights from `v0.9.1`
 - **Pure RAM In-Place `Apply` (`0` New Cars Spawned on Story Vehicles):**
   - **`Apply [Enter / A]`** now targets your active vehicle's currently equipped livery slot in RAM (`0` `SpawnSandboxClone`, `0` `addVehiclePart`/`removeVehiclePart` mutations on Story/Personal cars) — preventing both unwanted duplicate vehicles and the temporary unshaded white/grey front-bumper glitch seen while Sandbox Clones streamed 200+ cloned parts.
   - On transient/spawned vehicles (`!IsEntityAMissionEntity`), `Apply` swaps cold `part_id` directly in-place on that same vehicle (`0` new clones). Explicit cloning remains available separately on **`Clone [R / X]`**.
@@ -142,7 +148,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.9.1.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.2.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

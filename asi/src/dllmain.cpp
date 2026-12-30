@@ -139,6 +139,7 @@ struct ViceHookApi {
   using FnHoldGameSaves = uint32_t (*)(DWORD);
   using FnDropHeldSaves = void (*)(uint32_t);
   using FnHoldPauseSave = BOOL (*)(DWORD, const char*);
+  using FnAutosaveRunning = int (*)();
   using FnMenuPageAdd = int (*)(HMODULE, const char*);
   using FnMenuItemAdd = int (*)(int, const VhMenuItem*);
 
@@ -184,6 +185,7 @@ struct ViceHookApi {
   FnHoldGameSaves holdGameSaves = nullptr;
   FnDropHeldSaves dropHeldSaves = nullptr;
   FnHoldPauseSave holdPauseSave = nullptr;
+  FnAutosaveRunning autosaveRunning = nullptr;
   FnMenuPageAdd menuPageAdd = nullptr;
   FnMenuItemAdd menuItemAdd = nullptr;
 
@@ -232,6 +234,7 @@ struct ViceHookApi {
     holdGameSaves = reinterpret_cast<FnHoldGameSaves>(gp("holdGameSaves"));
     dropHeldSaves = reinterpret_cast<FnDropHeldSaves>(gp("dropHeldSaves"));
     holdPauseSave = reinterpret_cast<FnHoldPauseSave>(gp("holdPauseSave"));
+    autosaveRunning = reinterpret_cast<FnAutosaveRunning>(gp("autosaveRunning"));
     menuPageAdd = reinterpret_cast<FnMenuPageAdd>(gp("menuPageAdd"));
     menuItemAdd = reinterpret_cast<FnMenuItemAdd>(gp("menuItemAdd"));
     return scriptRegister && scriptWait;
@@ -339,6 +342,10 @@ ActivePackageBinding g_active_binding;
 bool g_has_active_binding = false;
 VehicleBeforeSnapshot g_before_snapshot;
 VhEntity g_preview_clone{};
+VhEntity g_locked_story_car{};
+bool g_story_save_locked = false;
+uint32_t g_held_save_bits = 0;
+bool g_pinned_applied_in_session = false;
 uint32_t g_last_cold_clone_part = 0;
 std::vector<std::string> g_hot_diff_hashes;
 ULONGLONG g_last_action_tick = 0;
@@ -524,17 +531,41 @@ void MarkDiffHashHot(const std::string& raw_hex) {
   }
 }
 
-struct ScopedSaveHold {
-  uint32_t bits = 0;
-  explicit ScopedSaveHold(const char* why) {
-    if (!why) return;
-    if (g_vh.holdGameSaves) bits = g_vh.holdGameSaves(2000);
-    if (g_vh.holdPauseSave) g_vh.holdPauseSave(2000, why);
+void RefreshStorySaveLockTick() {
+  if (!g_story_save_locked) return;
+  if (g_vh.holdGameSaves) {
+    const uint32_t bits = g_vh.holdGameSaves(2000);
+    if (bits != 0xFFFFFFFFu) g_held_save_bits |= bits;
   }
-  ~ScopedSaveHold() {
-    if (bits != 0 && g_vh.dropHeldSaves) g_vh.dropHeldSaves(bits);
+  if (g_vh.holdPauseSave) {
+    g_vh.holdPauseSave(2000, "VITASHA: Revert [Del/Y] before save");
   }
-};
+}
+
+void WaitIfAutosaveBusyMs(DWORD max_wait_ms) {
+  if (!g_vh.autosaveRunning || !g_vh.scriptWait) return;
+  DWORD waited = 0;
+  while (g_vh.autosaveRunning() == 1 && waited < max_wait_ms) {
+    g_vh.scriptWait(50);
+    waited += 50;
+  }
+}
+
+void ReleaseStorySaveLockAndDrop() {
+  if (!g_story_save_locked) return;
+  g_story_save_locked = false;
+  g_locked_story_car = VhEntity{};
+  if (g_held_save_bits != 0 && g_vh.dropHeldSaves) {
+    g_vh.dropHeldSaves(g_held_save_bits);
+  }
+  g_held_save_bits = 0;
+  if (g_vh.holdGameSaves) {
+    g_vh.holdGameSaves(0);
+  }
+  if (g_vh.holdPauseSave) {
+    g_vh.holdPauseSave(0, nullptr);
+  }
+}
 
 // ---- Texture thumbnail lifecycle ----
 void ReleaseThumbnails() {
@@ -1310,27 +1341,30 @@ void SwapWorkerLoop() {
 
 void ApplyResultOnScriptThread(const SwapJobResult& res) {
   if (res.req.is_revert) {
+    g_pinned_applied_in_session = true;
     VhEntity car = GetCurrentPlayerVehicle();
     if (!car.valid()) car = res.req.vehicle;
     std::string status_msg = res.message;
     bool is_sandbox = IsSandboxVehicle(car);
     VhEntity revert_car = car;
 
-    // Even if user stepped out onto the street or switched back to Story car before pressing Revert,
-    // still clean our active Sandbox Clone so it never stays wearing the previewed decal!
-    if ((!revert_car.valid() || !is_sandbox) && g_preview_clone.valid() && DoesEntityExist(g_preview_clone)) {
+    // Prioritize our active Save-Locked Story Car or Sandbox Clone even if user stepped outside on foot.
+    if (g_story_save_locked && g_locked_story_car.valid() && DoesEntityExist(g_locked_story_car)) {
+      revert_car = g_locked_story_car;
+      is_sandbox = IsSandboxVehicle(revert_car);
+    } else if ((!revert_car.valid() || !is_sandbox) && g_preview_clone.valid() && DoesEntityExist(g_preview_clone)) {
       revert_car = g_preview_clone;
       is_sandbox = true;
     }
 
     const bool can_revert_parts =
-        revert_car.valid() && (is_sandbox || g_report.config.allow_part_edits) &&
+        revert_car.valid() && DoesEntityExist(revert_car) &&
+        (is_sandbox || g_story_save_locked || g_report.config.allow_part_edits) &&
         (g_has_active_binding || g_last_applied_part != 0 || IsCurrentPreviewClone(revert_car) ||
          (g_before_snapshot.valid && g_before_snapshot.vehicle.a == revert_car.a &&
           g_before_snapshot.vehicle.b == revert_car.b));
 
     if (can_revert_parts) {
-      ScopedSaveHold save_hold(!is_sandbox ? "VITASHA safe part revert" : nullptr);
       const uint64_t mk = GetEntityModelKey64(revert_car);
       const std::string detected_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
       const std::string vid = !detected_vid.empty() ? detected_vid : res.req.vehicle_id;
@@ -1342,19 +1376,18 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
         for (uint32_t orig_part : g_before_snapshot.livery_parts) {
           if (g_vh.addVehiclePart(revert_car, orig_part)) restored++;
         }
-        char buf[96];
-        std::snprintf(buf, sizeof(buf), "Reverted to original livery (%d part: 0x%08X · Save-Safe).", restored,
+        char buf[112];
+        std::snprintf(buf, sizeof(buf), "Reverted to original livery (%d part: 0x%08X · Save-Lock OFF).", restored,
                       g_before_snapshot.livery_parts[0]);
         status_msg = buf;
       } else {
-        status_msg = is_sandbox ? "Reverted sandbox car to clean paint (Save-Safe)."
-                                : "Reverted RAM swap and restored vehicle slot.";
+        status_msg = is_sandbox ? "Reverted car to clean paint (Save-Safe)."
+                                : "Reverted Story car to clean paint (Save-Lock OFF).";
       }
     } else {
-      status_msg = (car.valid() && !is_sandbox)
-                       ? "RAM swap removed (real car & save safe! Relog/Mod Shop if still cached)."
-                       : "Reverted active RAM texture swaps (vehicle parts untouched).";
+      status_msg = "Reverted active RAM texture swaps (Save-Safe).";
     }
+    ReleaseStorySaveLockAndDrop();
     g_has_active_binding = false;
     g_last_applied_part = 0;
     SetDrawerStatus(status_msg, false);
@@ -1397,7 +1430,6 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
 
   const uint32_t desired_part = (res.req.part_id != 0) ? res.req.part_id : res.req.preview_clone_part_id;
   const bool is_sandbox = IsSandboxVehicle(car);
-  const bool can_edit_in_place = is_sandbox || (g_report.config.allow_part_edits && res.req.part_id != 0);
 
   if (res.req.respawn_refresh && (desired_part != 0 || res.req.respawn_refresh)) {
     VhEntity new_car{};
@@ -1412,32 +1444,31 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
     }
   }
 
-  if (can_edit_in_place && desired_part != 0) {
+  if (desired_part != 0 && g_vh.addVehiclePart) {
     CaptureBeforeSnapshotIfNeeded(car, res.req.vehicle_id);
-    ScopedSaveHold save_hold(!is_sandbox ? "VITASHA safe part apply" : nullptr);
+    if (!is_sandbox) {
+      WaitIfAutosaveBusyMs(1500);
+      g_story_save_locked = true;
+      g_locked_story_car = car;
+      RefreshStorySaveLockTick();
+    }
     StripExistingLiveryParts(car, res.req.vehicle_id);
-    const BOOL added = g_vh.addVehiclePart ? g_vh.addVehiclePart(car, desired_part) : FALSE;
+    const BOOL added = g_vh.addVehiclePart(car, desired_part);
     if (added) {
       g_last_applied_part = desired_part;
       if (res.req.preview_clone_part_id != 0) g_last_cold_clone_part = res.req.preview_clone_part_id;
       const std::string live_msg =
-          "Live Swap (" + res.req.slot_label + " · Save-Safe): " + res.req.display_name;
+          is_sandbox ? ("In-Place Live (" + res.req.slot_label + " · Save-Safe): " + res.req.display_name)
+                     : ("In-Place Active (" + res.req.slot_label + " · Save-Lock ON, Revert to Save): " +
+                        res.req.display_name);
       SetDrawerStatus(live_msg, false);
       NotifyAndLog(live_msg);
       return;
     }
   }
 
-  if (res.req.auto_matched_part != 0) {
-    const std::string ram_msg =
-        "In-Place RAM Active (" + res.req.slot_label + " · 0 Spawn · Save-Safe): " + res.req.display_name;
-    SetDrawerStatus(ram_msg, false);
-    NotifyAndLog(ram_msg);
-    return;
-  }
-
   const std::string fallback_msg =
-      "RAM Armed (" + res.req.target_hash_hex + ") · equip Mod Shop livery or press R/X to Clone.";
+      "RAM Armed (" + res.req.target_hash_hex + ") · no cold Mod Shop part found (press R/X to Clone).";
   SetDrawerStatus(fallback_msg, false);
   NotifyAndLog("RAM Active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")");
 }
@@ -1454,8 +1485,11 @@ void TriggerApplySelected(bool respawn_refresh) {
       return;
     }
   }
-  const VhEntity car = GetCurrentPlayerVehicle();
-  const bool pick_cold = respawn_refresh || (car.valid() && IsSandboxVehicle(car));
+  VhEntity car = GetCurrentPlayerVehicle();
+  if (!car.valid() && g_story_save_locked && g_locked_story_car.valid() && DoesEntityExist(g_locked_story_car)) {
+    car = g_locked_story_car;
+  }
+  const bool pick_cold = respawn_refresh || car.valid();
   SwapJobRequest req;
   std::string err;
   if (!BuildApplyRequest(static_cast<std::size_t>(g_selected_idx), car, pick_cold, respawn_refresh, &req, &err)) {
@@ -1851,7 +1885,8 @@ void RenderF7Drawer() {
     cur_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
     const char* safe_mode_tag = IsCurrentPreviewClone(car) ? " (Sandbox Clone · Save-Safe)"
                                                            : (!IsEntityAMissionEntity(car) ? " (Transient Car · Save-Safe)"
-                                                                                           : " (Story Car · Pure RAM Safe)");
+                                                                                           : (g_story_save_locked ? " (Story · Save-Lock ON)"
+                                                                                                                  : " (Story · In-Place Ready)"));
     if (!cur_vid.empty()) {
       veh_line = "Vehicle: " + cur_vid + safe_mode_tag;
       veh_color = 0x34D399FFu;
@@ -2103,14 +2138,62 @@ void TriggerAutoApplyPinned() {
   for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
     if (g_report.valid_entries[i].folder_name == g_report.config.pinned_package) {
       g_selected_idx = static_cast<int>(i);
+      const auto& entry = g_report.valid_entries[i];
       SwapJobRequest req;
       std::string err;
       if (BuildApplyRequest(i, VhEntity{}, false, false, &req, &err)) {
+        // Keep stock story texture clean at boot by pre-arming the first cold Mod Shop slot instead
+        // whenever one exists, then switching in-place once seated in the vehicle.
+        vitasha::PartTextureBinding cold;
+        const bool has_mask =
+            !entry.mask_png_path.empty() || !entry.auto_mask_png_path.empty();
+        if (!entry.vehicle_id.empty() &&
+            vitasha::FindColdPreviewPart(g_report.vitasha_root, entry.vehicle_id, 0, "", 0, has_mask, &cold)) {
+          req.target_hash_hex = cold.diff_hash;
+          req.store_path = vitasha::NormalizeVehicleStorePath("", cold.diff_hash);
+          vitasha::ParseHexUInt64(cold.diff_hash, &req.diff_key64);
+          req.mask_hash_hex = cold.mask_hash;
+          if (!cold.mask_hash.empty() && has_mask) {
+            req.mask_store_path = vitasha::NormalizeVehicleStorePath("", cold.mask_hash);
+            vitasha::ParseHexUInt64(cold.mask_hash, &req.mask_key64);
+          } else {
+            req.mask_key64 = 0;
+            req.mask_store_path.clear();
+          }
+          req.slot_label = "cold:" + cold.diff_hash.substr(0, 8);
+        }
         EnqueueSwapJob(std::move(req));
-        LogLine("Auto-applying pinned startup livery: " + g_report.valid_entries[i].display_name);
+        LogLine("Pre-armed cold slot for pinned startup livery: " + entry.display_name);
       }
       return;
     }
+  }
+}
+
+void PollPinnedAutoApplyInCar() {
+  if (g_pinned_applied_in_session || g_report.config.pinned_package.empty() || !g_report.config.auto_apply_pinned) {
+    return;
+  }
+  const VhEntity car = GetCurrentPlayerVehicle();
+  if (!car.valid()) return;
+  const std::string cur_vid = vitasha::IdentifyVehicleIdByModelKey(GetEntityModelKey64(car));
+  if (cur_vid.empty()) return;
+
+  for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
+    const auto& entry = g_report.valid_entries[i];
+    if (entry.folder_name != g_report.config.pinned_package) continue;
+    if (!entry.vehicle_id.empty() && entry.vehicle_id != "custom" && entry.vehicle_id != cur_vid) {
+      return;
+    }
+    g_pinned_applied_in_session = true;
+    g_selected_idx = static_cast<int>(i);
+    SwapJobRequest req;
+    std::string err;
+    if (BuildApplyRequest(i, car, true, false, &req, &err)) {
+      EnqueueSwapJob(std::move(req));
+      LogLine("[Pin] Auto-applied in-place inside " + cur_vid + ": " + entry.display_name);
+    }
+    return;
   }
 }
 
@@ -2163,11 +2246,31 @@ void EarlyBootPinMain() {
 
   for (std::size_t i = 0; i < g_report.valid_entries.size(); i++) {
     if (g_report.valid_entries[i].folder_name != g_report.config.pinned_package) continue;
+    const auto& entry = g_report.valid_entries[i];
     SwapJobRequest req;
     std::string err;
     if (!BuildApplyRequest(i, VhEntity{}, false, false, &req, &err)) {
       LogLine("[EarlyPin] Skipped: " + err);
       return;
+    }
+
+    // Keep stock story texture clean for instant Revert by pre-arming the cold Mod Shop slot hash instead.
+    vitasha::PartTextureBinding cold;
+    const bool has_mask = !entry.mask_png_path.empty() || !entry.auto_mask_png_path.empty();
+    if (!entry.vehicle_id.empty() &&
+        vitasha::FindColdPreviewPart(g_report.vitasha_root, entry.vehicle_id, 0, "", 0, has_mask, &cold)) {
+      req.target_hash_hex = cold.diff_hash;
+      req.store_path = vitasha::NormalizeVehicleStorePath("", cold.diff_hash);
+      vitasha::ParseHexUInt64(cold.diff_hash, &req.diff_key64);
+      req.mask_hash_hex = cold.mask_hash;
+      if (!cold.mask_hash.empty() && has_mask) {
+        req.mask_store_path = vitasha::NormalizeVehicleStorePath("", cold.mask_hash);
+        vitasha::ParseHexUInt64(cold.mask_hash, &req.mask_key64);
+      } else {
+        req.mask_key64 = 0;
+        req.mask_store_path.clear();
+      }
+      req.slot_label = "cold:" + cold.diff_hash.substr(0, 8);
     }
 
     std::vector<int> diff_ids;
@@ -2194,15 +2297,14 @@ void EarlyBootPinMain() {
       res.diff_swap_ids = std::move(diff_ids);
       res.mask_swap_ids = std::move(mask_ids);
       res.ok = true;
-      res.message = "Early-boot Pin armed [" + diff_mode + "] (" + std::to_string(res.diff_swap_ids.size()) +
-                    " chunks)";
+      res.message = "Early-boot Pin cold-armed [" + diff_mode + "] (" +
+                    std::to_string(res.diff_swap_ids.size()) + " chunks)";
       {
         std::lock_guard<std::mutex> lk(g_worker_mutex);
         g_completed_results.push_back(std::move(res));
       }
       g_early_pin_armed.store(true);
-      LogLine("[EarlyPin] Armed pinned livery '" + g_report.valid_entries[i].display_name + "' [" + diff_mode +
-              "] before savegame streamed.");
+      LogLine("[EarlyPin] Armed pinned livery '" + entry.display_name + "' [" + diff_mode + "] cleanly.");
     } else {
       LogLine("[EarlyPin] Deferred (" + diff_err + "; will retry in ScriptMain).");
     }
@@ -2224,9 +2326,9 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.9.1 Pure RAM In-Place + Instant Cache (Save-Safe, key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.2 Instant In-Place + Save-Lock (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
-          ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
+          ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "save-locked-in-place") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
           ", early_pin=" + (g_early_pin_armed.load() ? "armed" : "off") +
           ", vicemenu=" + (g_report.config.register_vicemenu ? "on" : "off") + ", packages=" +
@@ -2246,13 +2348,19 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.9.1 (In-Place RAM): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.2 (Instant In-Place): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
   }
 
   while (g_running.load()) {
+    // Keep story/autosave lock refreshed every frame while a Story vehicle wears a temp livery slot.
+    RefreshStorySaveLockTick();
+
+    // Auto-apply pinned livery in-place the first time player enters matching car.
+    PollPinnedAutoApplyInCar();
+
     // 0. Detect Studio updates written to VITASHA/ automatically every ~1.5s
     PollAutoRescan();
 
@@ -2303,6 +2411,17 @@ void ScriptMain() {
 void OnUnload() {
   g_running.store(false);
   SetDrawerOpen(false);
+  if (g_story_save_locked && g_locked_story_car.valid() && DoesEntityExist(g_locked_story_car)) {
+    const uint64_t mk = GetEntityModelKey64(g_locked_story_car);
+    const std::string detected_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
+    StripExistingLiveryParts(g_locked_story_car, detected_vid);
+    if (g_before_snapshot.valid && g_before_snapshot.model_key == mk && g_vh.addVehiclePart) {
+      for (uint32_t orig_part : g_before_snapshot.livery_parts) {
+        g_vh.addVehiclePart(g_locked_story_car, orig_part);
+      }
+    }
+  }
+  ReleaseStorySaveLockAndDrop();
   if (g_vh.holdGamePad) {
     g_vh.holdGamePad(g_module, "VITASHA Livery Studio", 0);
   }
