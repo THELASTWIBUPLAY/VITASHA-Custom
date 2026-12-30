@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.2`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.3`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.9.2` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.9.3` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.9.2`
+### Pembaruan di `v0.9.3`
+- **Sinkronisasi Async Multi-Frame untuk `Apply` & `Revert` In-Place Seketika (`VITASHA.asi v0.9.3`):**
+  - **Perbaikan Akar Masalah Mobil Putih / `reads: 0` saat Swap In-Place:** Dari analisis *disassembly* sistem *part* kendaraan game, `removeVehiclePart` memakai *staging buffer* async 3-*worker* (`[comp+0x2A0]`); memanggil `addVehiclePart` di *script tick* yang sama menimpa *staging buffer* tersebut sehingga *part* baru gagal dimuat.
+  - **Pattern Resolver Dinamis Saat Runtime (`EnginePartCompBridge`):** Memindai dan me-*rebase* `GetVehicleFromVhEntity`, `GetPartCompFromHandle`, serta *offset* antrean async komponen kendaraan (`veh+0x9C`, `comp+0x2A0`, `comp+0x2AC`, `comp+0x2CC`) secara dinamis di memori `game_scarlett_master.exe` (pembacaan *read-only* berpelindung SEH + *fallback* jeda terukur).
+  - **Apply & Revert Langsung Tanpa Clone:** `Apply [Enter / A]` dan `Revert [Del / Y]` kini menunggu antar-frame hingga antrean async komponen *idle* (sambil terus menjaga Save-Lock aktif) sebelum memasang *part* target/asli, sehingga *livery* langsung tampil & kembali semula tanpa memanggil ulang lewat Scooter Bros dan tanpa mengubah `savedata`.
+
+### Sorotan `v0.9.2`
 - **`Apply` & `Revert` Berubah Seketika In-Place Tanpa Perlu Scooter Bros (`VITASHA.asi v0.9.2`):**
   - Menghilangkan keharusan menyimpan dan memanggil ulang mobil lewat Scooter Bros setiap kali `Apply` atau `Revert`: tombol **`Apply [Enter / A]`** tetap memakai mobil yang sedang kamu naiki (`0` mobil baru, `0` bug bemper putih) dan langsung menukar ke slot dingin `Mod Shop` yang sudah di-prewarm (`.chunk_cache`), tanpa pernah menimpa hash livery aslimu (`0x867D790E` Yago) di VRAM.
   - Tombol **`Revert [Del / Y]`** langsung mengembalikan livery asli (`0x867D790E` / cat polos) di tempat saat itu juga dan melepaskan proteksi save.
@@ -143,7 +149,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.9.2.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.9.3.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

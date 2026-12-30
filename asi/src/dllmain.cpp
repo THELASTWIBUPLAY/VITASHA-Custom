@@ -712,6 +712,291 @@ bool IsKnownLiveryPart(uint32_t part_id, const std::string& vid) {
   return vitasha::ResolvePartTextureBinding(g_report.vitasha_root, part_id, &binding);
 }
 
+// ---- Dynamic GTA VI async part-component state resolver (rebased at runtime; never hardcoded) ----
+struct EnginePartCompBridge {
+  using FnGetVehicleFromVhEntity = void*(__fastcall*)(const VhEntity*);
+  using FnGetPartCompFromHandle = void*(__fastcall*)(uint32_t);
+
+  bool initialized = false;
+  bool resolved = false;
+  FnGetVehicleFromVhEntity get_vehicle = nullptr;
+  FnGetPartCompFromHandle get_part_comp = nullptr;
+  uint32_t veh_comp_handle_off = 0;   // CVehicle::compHandle (+0x9C on 1.0.2.1)
+  uint32_t comp_async_buf_off = 0;    // comp::activeAsyncBuf (+0x2A0 on 1.0.2.1)
+  uint32_t comp_pending_add_off = 0;  // comp::pendingAddCount (+0x2AC on 1.0.2.1)
+  uint32_t comp_pending_rem_off = 0;  // comp::pendingRemoveCount (+0x2CC on 1.0.2.1)
+};
+
+EnginePartCompBridge g_comp_bridge;
+
+const uint8_t* FindPatternRange(const uint8_t* begin, size_t size, const uint8_t* pat,
+                                const char* mask, size_t pat_len, size_t* out_count = nullptr) {
+  if (!begin || !pat || !mask || pat_len == 0 || size < pat_len) {
+    if (out_count) *out_count = 0;
+    return nullptr;
+  }
+  const uint8_t* first_hit = nullptr;
+  size_t hits = 0;
+  const size_t limit = size - pat_len;
+  for (size_t i = 0; i <= limit; ++i) {
+    bool ok = true;
+    for (size_t j = 0; j < pat_len; ++j) {
+      if (mask[j] != '?' && begin[i + j] != pat[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      if (!first_hit) first_hit = begin + i;
+      ++hits;
+      if (!out_count && hits > 1) return nullptr;
+    }
+  }
+  if (out_count) *out_count = hits;
+  return first_hit;
+}
+
+const uint8_t* FindUniquePatternInExeText(const uint8_t* pat, const char* mask, size_t pat_len) {
+  HMODULE exe = GetModuleHandleW(nullptr);
+  if (!exe) return nullptr;
+  const auto* base = reinterpret_cast<const uint8_t*>(exe);
+  const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
+  const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE) return nullptr;
+  const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+  for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+    if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
+    if (std::memcmp(sec[i].Name, ".text", 5) == 0) {
+      const size_t span = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+      size_t hits = 0;
+      const uint8_t* hit = FindPatternRange(base + sec[i].VirtualAddress, span, pat, mask, pat_len, &hits);
+      return (hits == 1) ? hit : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+const uint8_t* ResolveRel32Target(const uint8_t* rel32_addr) {
+  if (!rel32_addr) return nullptr;
+  int32_t disp = 0;
+  std::memcpy(&disp, rel32_addr, sizeof(disp));
+  return rel32_addr + 4 + disp;
+}
+
+void EnsureEnginePartCompBridge() {
+  if (g_comp_bridge.initialized) return;
+  g_comp_bridge.initialized = true;
+
+  static const uint8_t kPatGetVeh[] = {
+      0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0,
+      0x74, 0x1E, 0x48, 0x89, 0xC6, 0x48, 0x8B, 0x00, 0xBA, 0xA9, 0xAA, 0x20, 0xF8};
+  static const char kMaskGetVeh[] = "xxxxxx????xxxxxxxxxxxxxxxx";
+  static_assert(sizeof(kMaskGetVeh) - 1 == sizeof(kPatGetVeh), "kMaskGetVeh mismatch");
+
+  static const uint8_t kPatDrainWrapper[] = {
+      0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x1C, 0x8B, 0x89, 0x00, 0x00, 0x00, 0x00, 0xE8,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0C, 0x48, 0x89, 0xC1, 0x48, 0x83, 0xC4, 0x28,
+      0xE9, 0x00, 0x00, 0x00, 0x00, 0x90, 0x48, 0x83, 0xC4, 0x28, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88,
+      0x08, 0x00, 0x00};
+  static const char kMaskDrainWrapper[] =
+      "xxxxxxxxxxx??xxx????xxxxxxxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+  static_assert(sizeof(kMaskDrainWrapper) - 1 == sizeof(kPatDrainWrapper), "kMaskDrainWrapper mismatch");
+
+  static const uint8_t kPatComplete[] = {
+      0x56, 0x57, 0x48, 0x83, 0xEC, 0x68, 0x48, 0x8B, 0x79, 0x08, 0x48, 0x89, 0xCE, 0x48,
+      0x83, 0xE7, 0xF0, 0x0F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x80, 0x7F, 0x30, 0x02};
+  static const char kMaskComplete[] = "xxxxxxxxxxxxxxxxxxx????xxxx";
+  static_assert(sizeof(kMaskComplete) - 1 == sizeof(kPatComplete), "kMaskComplete mismatch");
+
+  const uint8_t* p_get_veh =
+      FindUniquePatternInExeText(kPatGetVeh, kMaskGetVeh, sizeof(kPatGetVeh));
+  const uint8_t* p_drain_wrap =
+      FindUniquePatternInExeText(kPatDrainWrapper, kMaskDrainWrapper, sizeof(kPatDrainWrapper));
+  const uint8_t* p_complete =
+      FindUniquePatternInExeText(kPatComplete, kMaskComplete, sizeof(kPatComplete));
+
+  if (!p_get_veh || !p_drain_wrap || !p_complete) {
+    LogLine("PartCompBridge: pattern mismatch (using timed fallback wait).");
+    return;
+  }
+
+  uint32_t handle_off = 0;
+  std::memcpy(&handle_off, p_drain_wrap + 0x0B, sizeof(handle_off));
+  const uint8_t* p_get_comp = ResolveRel32Target(p_drain_wrap + 0x10);
+  const uint8_t* p_drain_body = ResolveRel32Target(p_drain_wrap + 0x21);
+
+  static const uint8_t kSubRem[] = {0x8B, 0xB6, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xF6};
+  static const char kMaskRem[] = "xx??xxxxx";
+  static_assert(sizeof(kMaskRem) - 1 == sizeof(kSubRem), "kMaskRem mismatch");
+  const uint8_t* rem_hit =
+      FindPatternRange(p_drain_body, 0x90, kSubRem, kMaskRem, sizeof(kSubRem));
+
+  static const uint8_t kSubAdd[] = {0x83, 0xBE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x84};
+  static const char kMaskAdd[] = "xx??xxxxx";
+  static_assert(sizeof(kMaskAdd) - 1 == sizeof(kSubAdd), "kMaskAdd mismatch");
+  const uint8_t* add_hit =
+      FindPatternRange(p_drain_body + 0x120, 0x100, kSubAdd, kMaskAdd, sizeof(kSubAdd));
+
+  static const uint8_t kSubBuf[] = {0x48, 0x8B, 0xBE, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xFF, 0x74};
+  static const char kMaskBuf[] = "xxx??xxxxxx";
+  static_assert(sizeof(kMaskBuf) - 1 == sizeof(kSubBuf), "kMaskBuf mismatch");
+  const uint8_t* buf_hit =
+      FindPatternRange(p_complete + 0xC0, 0x90, kSubBuf, kMaskBuf, sizeof(kSubBuf));
+
+  if (!p_get_comp || !rem_hit || !add_hit || !buf_hit) {
+    LogLine("PartCompBridge: sub-offset mismatch (using timed fallback wait).");
+    return;
+  }
+
+  uint32_t rem_off = 0, add_off = 0, buf_off = 0;
+  std::memcpy(&rem_off, rem_hit + 2, sizeof(rem_off));
+  std::memcpy(&add_off, add_hit + 2, sizeof(add_off));
+  std::memcpy(&buf_off, buf_hit + 3, sizeof(buf_off));
+
+  if (handle_off == 0 || handle_off > 0x2000 || buf_off < 0x100 || buf_off > 0x2000 ||
+      add_off < 0x100 || add_off > 0x2000 || rem_off < 0x100 || rem_off > 0x2000) {
+    LogLine("PartCompBridge: out-of-range offsets rejected (using timed fallback wait).");
+    return;
+  }
+
+  g_comp_bridge.get_vehicle = reinterpret_cast<EnginePartCompBridge::FnGetVehicleFromVhEntity>(
+      const_cast<uint8_t*>(p_get_veh));
+  g_comp_bridge.get_part_comp = reinterpret_cast<EnginePartCompBridge::FnGetPartCompFromHandle>(
+      const_cast<uint8_t*>(p_get_comp));
+  g_comp_bridge.veh_comp_handle_off = handle_off;
+  g_comp_bridge.comp_async_buf_off = buf_off;
+  g_comp_bridge.comp_pending_add_off = add_off;
+  g_comp_bridge.comp_pending_rem_off = rem_off;
+  g_comp_bridge.resolved = true;
+
+  const auto base_addr = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+  char logbuf[192];
+  std::snprintf(
+      logbuf, sizeof(logbuf),
+      "PartCompBridge resolved dynamically: getVeh=+0x%llX getComp=+0x%llX off{h=0x%X buf=0x%X add=0x%X rem=0x%X}",
+      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_veh) - base_addr),
+      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_comp) - base_addr),
+      handle_off, buf_off, add_off, rem_off);
+  LogLine(logbuf);
+}
+
+bool TryReadCompQueueStateSeh(const EnginePartCompBridge* b, const VhEntity* ent,
+                              bool* out_has_comp, bool* out_busy,
+                              uint32_t* out_pending_add, uint32_t* out_pending_rem,
+                              uintptr_t* out_async_buf) {
+  if (!b || !b->resolved || !ent || !ent->valid()) return false;
+  __try {
+    void* veh = b->get_vehicle(ent);
+    if (!veh) {
+      if (out_has_comp) *out_has_comp = false;
+      if (out_busy) *out_busy = false;
+      return true;
+    }
+    const auto* veh_bytes = static_cast<const uint8_t*>(veh);
+    const uint32_t handle = *reinterpret_cast<const uint32_t*>(veh_bytes + b->veh_comp_handle_off);
+    if (handle == 0 || handle == 0xFFFFFFFFu) {
+      if (out_has_comp) *out_has_comp = false;
+      if (out_busy) *out_busy = false;
+      return true;
+    }
+    void* comp = b->get_part_comp(handle);
+    if (!comp) {
+      if (out_has_comp) *out_has_comp = false;
+      if (out_busy) *out_busy = false;
+      return true;
+    }
+    const auto* cb = static_cast<const uint8_t*>(comp);
+    const uintptr_t async_buf = *reinterpret_cast<const uintptr_t*>(cb + b->comp_async_buf_off);
+    const uint32_t p_add = *reinterpret_cast<const uint32_t*>(cb + b->comp_pending_add_off);
+    const uint32_t p_rem = *reinterpret_cast<const uint32_t*>(cb + b->comp_pending_rem_off);
+    if (out_has_comp) *out_has_comp = true;
+    if (out_async_buf) *out_async_buf = async_buf;
+    if (out_pending_add) *out_pending_add = p_add;
+    if (out_pending_rem) *out_pending_rem = p_rem;
+    if (out_busy) *out_busy = (async_buf != 0 || p_add != 0 || p_rem != 0);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void WaitFramesWithSaveLock(int frames) {
+  if (!g_vh.scriptWait) return;
+  for (int i = 0; i < frames; ++i) {
+    RefreshStorySaveLockTick();
+    g_vh.scriptWait(0);
+  }
+}
+
+DWORD WaitCompSwapIdle(VhEntity car, DWORD max_wait_ms, const char* phase_tag) {
+  if (!car.valid() || !g_vh.scriptWait) return 0;
+  EnsureEnginePartCompBridge();
+  const ULONGLONG t0 = GetTickCount64();
+  if (!g_comp_bridge.resolved) {
+    const DWORD fallback_ms = std::min<DWORD>(max_wait_ms, 260);
+    while ((GetTickCount64() - t0) < fallback_ms) {
+      RefreshStorySaveLockTick();
+      g_vh.scriptWait(0);
+    }
+    return static_cast<DWORD>(GetTickCount64() - t0);
+  }
+
+  int frames = 0;
+  while (true) {
+    bool has_comp = false;
+    bool busy = false;
+    uint32_t p_add = 0, p_rem = 0;
+    uintptr_t async_buf = 0;
+    const bool ok = TryReadCompQueueStateSeh(&g_comp_bridge, &car, &has_comp, &busy, &p_add, &p_rem, &async_buf);
+    const DWORD elapsed = static_cast<DWORD>(GetTickCount64() - t0);
+    if (ok && (!has_comp || !busy)) {
+      if (frames > 0) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "WaitCompSwapIdle(%s): idle in %u ms (%d frames).",
+                      phase_tag ? phase_tag : "?", static_cast<unsigned>(elapsed), frames);
+        LogLine(buf);
+      }
+      return elapsed;
+    }
+    if (elapsed >= max_wait_ms) {
+      char buf[160];
+      std::snprintf(buf, sizeof(buf),
+                    "WaitCompSwapIdle(%s): timeout after %u ms (ok=%d hasComp=%d async=0x%llX add=%u rem=%u).",
+                    phase_tag ? phase_tag : "?", static_cast<unsigned>(elapsed), ok ? 1 : 0,
+                    has_comp ? 1 : 0, static_cast<unsigned long long>(async_buf), p_add, p_rem);
+      LogLine(buf);
+      return elapsed;
+    }
+    RefreshStorySaveLockTick();
+    g_vh.scriptWait(0);
+    ++frames;
+  }
+}
+
+int SumSwapReads(const std::vector<int>& ids);
+
+int WaitForSwapReadsAfterPartAdd(const std::vector<int>& swap_ids, DWORD max_wait_ms) {
+  if (!g_vh.textureSwapReads) return 0;
+  const ULONGLONG t0 = GetTickCount64();
+  while (true) {
+    const int reads = SumSwapReads(swap_ids);
+    if (reads > 0) return reads;
+    if ((GetTickCount64() - t0) >= max_wait_ms || !g_vh.scriptWait) return reads;
+    RefreshStorySaveLockTick();
+    g_vh.scriptWait(0);
+  }
+}
+
+bool VehicleHasPart(VhEntity car, uint32_t target_part) {
+  if (!car.valid() || target_part == 0) return false;
+  for (uint32_t p : GetAllVehicleParts(car)) {
+    if (p == target_part) return true;
+  }
+  return false;
+}
+
 void StripExistingLiveryParts(VhEntity car, const std::string& vid) {
   if (!car.valid() || !g_vh.getVehicleParts || !g_vh.removeVehiclePart) return;
   for (uint32_t p : GetAllVehicleParts(car)) {
@@ -1370,11 +1655,15 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       const std::string vid = !detected_vid.empty() ? detected_vid : res.req.vehicle_id;
       StripExistingLiveryParts(revert_car, vid);
 
+      WaitCompSwapIdle(revert_car, 1500, "revert-after-strip");
       if (g_before_snapshot.valid && g_before_snapshot.model_key == mk && !g_before_snapshot.livery_parts.empty() &&
           g_vh.addVehiclePart) {
         int restored = 0;
         for (uint32_t orig_part : g_before_snapshot.livery_parts) {
-          if (g_vh.addVehiclePart(revert_car, orig_part)) restored++;
+          if (g_vh.addVehiclePart(revert_car, orig_part)) {
+            restored++;
+            WaitCompSwapIdle(revert_car, 1500, "revert-after-restore");
+          }
         }
         char buf[112];
         std::snprintf(buf, sizeof(buf), "Reverted to original livery (%d part: 0x%08X · Save-Lock OFF).", restored,
@@ -1452,11 +1741,25 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       g_locked_story_car = car;
       RefreshStorySaveLockTick();
     }
+    const bool same_part_reapply = (g_last_applied_part == desired_part) || VehicleHasPart(car, desired_part);
     StripExistingLiveryParts(car, res.req.vehicle_id);
+    const DWORD strip_wait_ms = WaitCompSwapIdle(car, 1500, "apply-after-strip");
+    if (same_part_reapply) {
+      // Allow DX12 / strStreaming deferred release queue (~10 frames) to evict old TXD before re-adding
+      WaitFramesWithSaveLock(10);
+    }
     const BOOL added = g_vh.addVehiclePart(car, desired_part);
     if (added) {
+      const DWORD add_wait_ms = WaitCompSwapIdle(car, 1500, "apply-after-add");
+      const int swap_reads = WaitForSwapReadsAfterPartAdd(res.diff_swap_ids, 350);
       g_last_applied_part = desired_part;
       if (res.req.preview_clone_part_id != 0) g_last_cold_clone_part = res.req.preview_clone_part_id;
+      char dbg[160];
+      std::snprintf(dbg, sizeof(dbg),
+                    "In-Place addVehiclePart=0x%08X stripWait=%ums addWait=%ums reads=%d samePart=%d",
+                    desired_part, static_cast<unsigned>(strip_wait_ms),
+                    static_cast<unsigned>(add_wait_ms), swap_reads, same_part_reapply ? 1 : 0);
+      LogLine(dbg);
       const std::string live_msg =
           is_sandbox ? ("In-Place Live (" + res.req.slot_label + " · Save-Safe): " + res.req.display_name)
                      : ("In-Place Active (" + res.req.slot_label + " · Save-Lock ON, Revert to Save): " +
@@ -2326,7 +2629,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.9.2 Instant In-Place + Save-Lock (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.3 Instant In-Place + Save-Lock (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "save-locked-in-place") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -2348,7 +2651,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.9.2 (Instant In-Place): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.3 (Instant In-Place): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.2`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.3`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.9.2` Alpha)**
+> **Status: Active Development (`v0.9.3` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.9.2`
+### What's New in `v0.9.3`
+- **Instant Multi-Frame Async Sync for In-Place `Apply` & `Revert` (`VITASHA.asi v0.9.3`):**
+  - **Root-Cause Fix for White-Car / `reads: 0` on In-Place Swap:** Disassembly of the game's async vehicle part pipeline showed that `removeVehiclePart` allocates an async 3-worker staging buffer (`[comp+0x2A0]`) before removing conflicting livery parts, so calling `addVehiclePart` on the very same script tick clobbered the staging buffer and dropped the new part.
+  - **Dynamic Runtime Pattern Resolution (`EnginePartCompBridge`):** Dynamically locates and rebases `GetVehicleFromVhEntity`, `GetPartCompFromHandle`, and the vehicle part component's async staging queue offsets (`veh+0x9C`, `comp+0x2A0`, `comp+0x2AC`, `comp+0x2CC`) inside `game_scarlett_master.exe` at runtime (SEH-guarded read-only polling + timed fallback wait).
+  - **Zero-Clone Immediate Apply & Revert:** `Apply [Enter / A]` and `Revert [Del / Y]` now yield frame-by-frame (keeping Continuous Save-Lock active) until the part component's async queue goes idle before adding the target/original part and polling texture reads, eliminating both the white-car drop and Scooter Bros garage reloads while keeping Story `savedata` 100% untouched.
+
+### Highlights from `v0.9.2`
 - **Instant In-Place `Apply` & `Revert` Without Reloading via Garage/Scooter Bros (`VITASHA.asi v0.9.2`):**
   - Eliminates the need to store and recall your Story vehicle via Scooter Bros before `Apply` or `Revert` shows on screen: `Apply [Enter / A]` keeps you in the exact same car (`0` new cars spawned, `0` white front-bumper stream glitches) and swaps in-place to a clean cold pre-warmed Mod Shop slot (`FindColdPreviewPart`) while keeping your vehicle's original livery hash (`0x867D790E` Yago) completely untouched in VRAM/disk.
   - **`Revert [Del / Y]`** immediately restores the captured original livery part (`0x867D790E` or clean paint) directly in-place on screen—and automatically releases held saves (`dropHeldSaves`).
@@ -148,7 +154,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.9.2.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.3.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
