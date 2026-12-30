@@ -862,6 +862,7 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool pick_cold_part, b
           if (binding.diff_hash == target_hash && binding.mask_hash.empty()) {
             mask_hash.clear();
             mask_store.clear();
+            slot_label = "car:" + binding.diff_hash.substr(0, 8);
           } else if (can_mask) {
             target_hash = binding.diff_hash;
             target_store = vitasha::NormalizeVehicleStorePath("", binding.diff_hash);
@@ -910,6 +911,13 @@ bool BuildApplyRequest(std::size_t pkg_idx, VhEntity car, bool pick_cold_part, b
   if (target_hash.empty() || !vitasha::ParseHexUInt64(target_hash, &diff_key64) || diff_key64 == 0) {
     if (err_out) *err_out = "Package missing 16-hex target_hash in mod_manifest.json.";
     return false;
+  }
+
+  if (mask_hash.empty() && !mask_file_path.empty()) {
+    mask_hash = vitasha::ResolveMaskHashForDiffHash(g_report.vitasha_root, target_hash);
+    if (!mask_hash.empty()) {
+      mask_store = vitasha::NormalizeVehicleStorePath("", mask_hash);
+    }
   }
 
   uint64_t mask_key64 = 0;
@@ -1391,7 +1399,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
   const bool is_sandbox = IsSandboxVehicle(car);
   const bool can_edit_in_place = is_sandbox || (g_report.config.allow_part_edits && res.req.part_id != 0);
 
-  if ((res.req.respawn_refresh || !can_edit_in_place) && (desired_part != 0 || res.req.respawn_refresh)) {
+  if (res.req.respawn_refresh && (desired_part != 0 || res.req.respawn_refresh)) {
     VhEntity new_car{};
     if (SpawnSandboxClone(car, res.req.vehicle_id, desired_part, &new_car)) {
       g_last_applied_part = desired_part;
@@ -1420,8 +1428,16 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
     }
   }
 
+  if (res.req.auto_matched_part != 0) {
+    const std::string ram_msg =
+        "In-Place RAM Active (" + res.req.slot_label + " · 0 Spawn · Save-Safe): " + res.req.display_name;
+    SetDrawerStatus(ram_msg, false);
+    NotifyAndLog(ram_msg);
+    return;
+  }
+
   const std::string fallback_msg =
-      "Armed (" + res.req.target_hash_hex + ") in RAM; change livery in Mod Shop to stream.";
+      "RAM Armed (" + res.req.target_hash_hex + ") · equip Mod Shop livery or press R/X to Clone.";
   SetDrawerStatus(fallback_msg, false);
   NotifyAndLog("RAM Active: " + res.req.display_name + " (" + res.req.target_hash_hex + ")");
 }
@@ -1439,9 +1455,10 @@ void TriggerApplySelected(bool respawn_refresh) {
     }
   }
   const VhEntity car = GetCurrentPlayerVehicle();
+  const bool pick_cold = respawn_refresh || (car.valid() && IsSandboxVehicle(car));
   SwapJobRequest req;
   std::string err;
-  if (!BuildApplyRequest(static_cast<std::size_t>(g_selected_idx), car, true, respawn_refresh, &req, &err)) {
+  if (!BuildApplyRequest(static_cast<std::size_t>(g_selected_idx), car, pick_cold, respawn_refresh, &req, &err)) {
     SetDrawerStatus(err, true);
     NotifyAndLog(err);
     return;
@@ -1834,7 +1851,7 @@ void RenderF7Drawer() {
     cur_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
     const char* safe_mode_tag = IsCurrentPreviewClone(car) ? " (Sandbox Clone · Save-Safe)"
                                                            : (!IsEntityAMissionEntity(car) ? " (Transient Car · Save-Safe)"
-                                                                                           : " (Story Car · Auto-Clone Safe)");
+                                                                                           : " (Story Car · Pure RAM Safe)");
     if (!cur_vid.empty()) {
       veh_line = "Vehicle: " + cur_vid + safe_mode_tag;
       veh_color = 0x34D399FFu;
@@ -1984,8 +2001,8 @@ void RenderF7Drawer() {
   const bool h_rescan = has_mouse && PointInRect(mouse.x, mouse.y, rx + bw + 0.008f, by + bh + 0.008f, bw, bh);
 
   const bool ps_pad = g_pad.has_pad && g_pad.pad_kind == VH_PAD_PLAYSTATION;
-  const char* lbl_apply = g_pad.has_pad ? (ps_pad ? "Apply [Ent/Cross]" : "Apply [Enter / A]") : "Apply Live [Enter]";
-  const char* lbl_respawn = g_pad.has_pad ? (ps_pad ? "Preview [R/Sq]" : "Preview [R / X]") : "Preview Clone [R]";
+  const char* lbl_apply = g_pad.has_pad ? (ps_pad ? "Apply [Ent/Cross]" : "Apply [Enter / A]") : "Apply In-Place [Ent]";
+  const char* lbl_respawn = g_pad.has_pad ? (ps_pad ? "Clone [R/Sq]" : "Clone [R / X]") : "Spawn Clone [R]";
   const char* lbl_revert = g_pad.has_pad ? (ps_pad ? "Revert [Del/Tri]" : "Revert [Del / Y]") : "Revert [Del]";
   const char* lbl_rescan = g_pad.has_pad ? (ps_pad ? "Rescan [F5/R1]" : "Rescan [F5 / RB]") : "Rescan [F5]";
 
@@ -2031,10 +2048,10 @@ void RenderF7Drawer() {
   std::string hints;
   if (g_pad.has_pad) {
     hints = ps_pad
-                ? ("Cross:Apply | Sq:Preview | Tri:Revert | R2:Pin | L/R:Filter | O:Close")
-                : ("A:Apply | X:Preview | Y:Revert | RT:Pin | L/R:Filter | B:Close");
+                ? ("Cross:Apply | Sq:Clone | Tri:Revert | R2:Pin | L/R:Filter | O:Close")
+                : ("A:Apply | X:Clone | Y:Revert | RT:Pin | L/R:Filter | B:Close");
   } else {
-    hints = "Enter:Apply | R:Preview | Del:Revert | P:Pin | L/R:Filter | " +
+    hints = "Enter:Apply | R:Clone | Del:Revert | P:Pin | L/R:Filter | " +
             g_report.config.toggle_key + (pad_lbl.empty() ? "" : "/" + pad_lbl) + ":Close";
   }
   g_vh.drawTextFont(hints.c_str(), px + 0.014f, py + ph - 0.028f, 0.012f, 0x94A3B8FFu, 0, 3);
@@ -2207,7 +2224,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.9.0 Chunk-Cached RAM Swap (Save-Safe, key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.1 Pure RAM In-Place + Instant Cache (Save-Safe, key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "locked-off") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -2229,7 +2246,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.9.0 (Instant Cache): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.1 (In-Place RAM): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

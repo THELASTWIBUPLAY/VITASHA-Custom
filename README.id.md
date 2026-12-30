@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.9.0` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.9.1` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.9.0`
+### Pembaruan di `v0.9.1`
+- **Pure RAM In-Place `Apply` (Tidak Menciptakan Mobil Baru pada Mobil Story/Personal):**
+  - Tombol **`Apply [Enter / A]`** kini langsung menimpa hash slot livery mobil yang **sedang kamu naiki** di RAM (`0` spawn *Sandbox Clone*, `0` sentuh `part_id` pada mobil Story/savedata) — sekaligus menghilangkan bug bemper depan putih sementara yang terjadi saat clone me-load 200+ part ulang.
+  - Pada mobil spawn sementara (`!IsEntityAMissionEntity`), `Apply` tetap langsung mengganti slot dingin di tempat pada mobil itu juga tanpa kloning. Jika sewaktu-waktu butuh mobil clone preview di jalan, fitur tersebut tetap ada di tombol **`Clone [R / X]`**.
+  - Menambahkan lookup masker otomatis dari `part_hash_map.tsv` (`ResolveMaskHashForDiffHash`) agar paket tanpa field `mask_hash` eksplisit tetap ikut memuat cache masker BC7-nya.
+
+### Sorotan `v0.9.0`
 - **Mapping Livery Instan `~5 ms` di Dalam Game (`textureSwapAdd` + Cache `.chunk_cache` Persisten):**
   - Menghilangkan jeda **~42 detik** akibat proses encode CPU masker `DXGI 98` BC7 (`2048x2048`) yang sebelumnya dijalankan ulang dari nol oleh `textureReplace` setiap kali game dibuka / tombol `Apply` ditekan.
   - `VITASHA.asi v0.9.0` memvalidasi cache lokal `<DecalName>/.chunk_cache/<key16>/` (`chunks.json` + file `.bin` dijaga signature SHA-256 PNG `cache.sig`) lalu menyuntikkan chunk siap pakai ke ViceHook lewat **`textureSwapAdd` hanya dalam `~5 ms`** — termasuk saat **Early-Boot Pin** sebelum savegame streaming selesai.
@@ -131,7 +137,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.9.0.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.9.1.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

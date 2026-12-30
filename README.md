@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.0`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.1`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.9.0` Alpha)**
+> **Status: Active Development (`v0.9.1` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,13 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.9.0`
+### What's New in `v0.9.1`
+- **Pure RAM In-Place `Apply` (`0` New Cars Spawned on Story Vehicles):**
+  - **`Apply [Enter / A]`** now targets your active vehicle's currently equipped livery slot in RAM (`0` `SpawnSandboxClone`, `0` `addVehiclePart`/`removeVehiclePart` mutations on Story/Personal cars) — preventing both unwanted duplicate vehicles and the temporary unshaded white/grey front-bumper glitch seen while Sandbox Clones streamed 200+ cloned parts.
+  - On transient/spawned vehicles (`!IsEntityAMissionEntity`), `Apply` swaps cold `part_id` directly in-place on that same vehicle (`0` new clones). Explicit cloning remains available separately on **`Clone [R / X]`**.
+  - Added automatic TSV companion-mask fallback (`ResolveMaskHashForDiffHash`) so even manifests omitting `mask_hash` still apply their `.chunk_cache` BC7 mask in-place.
+
+### Highlights from `v0.9.0`
 - **Instant `~5 ms` In-Game Livery Swap (`textureSwapAdd` + Persistent `.chunk_cache`):**
   - Eliminated the **~42-second** per-apply CPU `DXGI 98` BC7 mask encoding stall observed in previous builds when switching liveries (`textureReplace` re-encoded from scratch on every boot/apply and discarded chunks on exit).
   - `VITASHA.asi v0.9.0` validates `<DecalName>/.chunk_cache/<key16>/` (`chunks.json` + `.bin` chunks guarded by portable PNG SHA-256 `cache.sig`) and streams them straight into ViceHook via `textureSwapAdd` in **`~5 ms`** — including during early-boot Startup Pin before savegames finish streaming.
@@ -136,7 +142,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.9.0.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.1.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

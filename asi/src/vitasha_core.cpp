@@ -1439,4 +1439,46 @@ bool LoadChunkCacheForKey(const std::filesystem::path& package_dir,
   return true;
 }
 
+std::string ResolveMaskHashForDiffHash(const std::filesystem::path& vitasha_root,
+                                       const std::string& diff_hash) {
+  const std::string target = NormalizeHexKey16(diff_hash);
+  if (target.empty()) return {};
+
+  std::string raw;
+  if (!ReadFileUtf8(vitasha_root / "part_hash_map.tsv", &raw)) return {};
+
+  std::string preset_fallback;
+  std::istringstream iss(raw);
+  std::string line;
+  while (std::getline(iss, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+      line.erase(0, 3);
+    }
+    if (line.empty() || line[0] == '#') continue;
+
+    std::vector<std::string> cols;
+    size_t start = 0;
+    while (start <= line.size()) {
+      size_t tab = line.find('\t', start);
+      if (tab == std::string::npos) {
+        cols.push_back(line.substr(start));
+        break;
+      }
+      cols.push_back(line.substr(start, tab - start));
+      start = tab + 1;
+    }
+    if (cols.size() < 3) continue;
+    if (NormalizeHexKey16(cols[1]) != target) continue;
+    const std::string mask = NormalizeHexKey16(cols[2]);
+    if (mask.empty()) continue;
+    if (cols.size() >= 5 && ToLowerAscii(cols[4]) == "modshop") {
+      return mask;
+    }
+    if (preset_fallback.empty()) preset_fallback = mask;
+  }
+  return preset_fallback;
+}
+
 }  // namespace vitasha

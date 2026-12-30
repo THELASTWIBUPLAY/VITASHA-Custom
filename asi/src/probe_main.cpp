@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
             << " cold_preview=" << (found_cold ? cold_elegy.diff_hash : "none")
             << " cold_next=" << (found_cold2 ? cold_elegy2.diff_hash : "none")
             << " cold_sultan=" << (found_sultan ? cold_sultan.diff_hash : "none")
+            << " sultan_mask=" << vitasha::ResolveMaskHashForDiffHash(report.vitasha_root, "666ebf72da910eb6")
             << std::dec << "\n";
   const vitasha::PadCombo c_ps = vitasha::ParsePadCombo("L1+Down");
   const vitasha::PadCombo c_rb = vitasha::ParsePadCombo("RB+DPAD_DOWN");

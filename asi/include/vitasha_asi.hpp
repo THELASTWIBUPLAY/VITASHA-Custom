@@ -148,6 +148,13 @@ bool ResolvePartTextureBinding(const std::filesystem::path& vitasha_root,
                                PartTextureBinding* out);
 
 /**
+ * Resolves the companion mask hash for a given diffuse texture hash from part_hash_map.tsv
+ * (used when a package has textures/livery_01_mask.png on disk without explicit mask_hash).
+ */
+std::string ResolveMaskHashForDiffHash(const std::filesystem::path& vitasha_root,
+                                       const std::string& diff_hash);
+
+/**
  * Reverse-maps a 16-hex diffuse hash to a compatible vehicle part_id for disposable Preview Clones.
  */
 uint32_t FindPreferredPartForHash(const std::filesystem::path& vitasha_root,
