@@ -138,6 +138,7 @@ struct ViceHookApi {
   using FnRpfModInfo = int (*)(char*, int);
   using FnHoldGameSaves = uint32_t (*)(DWORD);
   using FnDropHeldSaves = void (*)(uint32_t);
+  using FnGetGameBase = void* (*)();
   using FnHoldPauseSave = BOOL (*)(DWORD, const char*);
   using FnAutosaveRunning = int (*)();
   using FnMenuPageAdd = int (*)(HMODULE, const char*);
@@ -184,6 +185,7 @@ struct ViceHookApi {
   FnRpfModInfo rpfModInfo = nullptr;
   FnHoldGameSaves holdGameSaves = nullptr;
   FnDropHeldSaves dropHeldSaves = nullptr;
+  FnGetGameBase getGameBase = nullptr;
   FnHoldPauseSave holdPauseSave = nullptr;
   FnAutosaveRunning autosaveRunning = nullptr;
   FnMenuPageAdd menuPageAdd = nullptr;
@@ -233,6 +235,7 @@ struct ViceHookApi {
     rpfModInfo = reinterpret_cast<FnRpfModInfo>(gp("rpfModInfo"));
     holdGameSaves = reinterpret_cast<FnHoldGameSaves>(gp("holdGameSaves"));
     dropHeldSaves = reinterpret_cast<FnDropHeldSaves>(gp("dropHeldSaves"));
+    getGameBase = reinterpret_cast<FnGetGameBase>(gp("getGameBase"));
     holdPauseSave = reinterpret_cast<FnHoldPauseSave>(gp("holdPauseSave"));
     autosaveRunning = reinterpret_cast<FnAutosaveRunning>(gp("autosaveRunning"));
     menuPageAdd = reinterpret_cast<FnMenuPageAdd>(gp("menuPageAdd"));
@@ -712,22 +715,46 @@ bool IsKnownLiveryPart(uint32_t part_id, const std::string& vid) {
   return vitasha::ResolvePartTextureBinding(g_report.vitasha_root, part_id, &binding);
 }
 
-// ---- Dynamic GTA VI async part-component state resolver (rebased at runtime; never hardcoded) ----
+// ---- Dynamic GTA VI async part-component & ModShop appearance sync resolver (rebased at runtime; never hardcoded) ----
 struct EnginePartCompBridge {
   using FnGetVehicleFromVhEntity = void*(__fastcall*)(const VhEntity*);
   using FnGetPartCompFromHandle = void*(__fastcall*)(uint32_t);
+  using FnSyncParts = void(__fastcall*)(void* comp, uint8_t force_sync, uint8_t is_spawn);
+  using FnSyncTxdBitset = void(__fastcall*)(void* comp);
+  using FnGetModelInfo = void*(__fastcall*)(uint32_t arch_handle);
+  using FnVehShader = void(__fastcall*)(void* entity_ext, void* veh, void* model_drawable);
+  using FnDrawableRefresh = void(__fastcall*)(void* entity_ext, void* donor_ext);
 
   bool initialized = false;
   bool resolved = false;
+  bool sync_resolved = false;
   FnGetVehicleFromVhEntity get_vehicle = nullptr;
   FnGetPartCompFromHandle get_part_comp = nullptr;
+  FnSyncParts sync_parts = nullptr;
+  FnSyncTxdBitset sync_txd_bitset = nullptr;
+  FnGetModelInfo get_model_info = nullptr;
+  FnVehShader update_veh_shader = nullptr;
+  FnDrawableRefresh refresh_drawables = nullptr;
   uint32_t veh_comp_handle_off = 0;   // CVehicle::compHandle (+0x9C on 1.0.2.1)
+  uint32_t veh_entity_ext_off = 0;    // CVehicle::entityExt (+0x28 on 1.0.2.1)
+  uint32_t model_drawable_off = 0;    // CVehicleModelInfo::drawable (+0x10 on 1.0.2.1)
   uint32_t comp_async_buf_off = 0;    // comp::activeAsyncBuf (+0x2A0 on 1.0.2.1)
   uint32_t comp_pending_add_off = 0;  // comp::pendingAddCount (+0x2AC on 1.0.2.1)
   uint32_t comp_pending_rem_off = 0;  // comp::pendingRemoveCount (+0x2CC on 1.0.2.1)
+  uint32_t comp_txd_dirty_off = 0;    // comp::txdBitsetDirty (+0x4EC on 1.0.2.1)
 };
 
 EnginePartCompBridge g_comp_bridge;
+
+const uint8_t* GetGameModuleBase() {
+  if (g_vh.getGameBase) {
+    if (const void* p = g_vh.getGameBase()) {
+      return static_cast<const uint8_t*>(p);
+    }
+  }
+  HMODULE exe = GetModuleHandleW(nullptr);
+  return exe ? reinterpret_cast<const uint8_t*>(exe) : nullptr;
+}
 
 const uint8_t* FindPatternRange(const uint8_t* begin, size_t size, const uint8_t* pat,
                                 const char* mask, size_t pat_len, size_t* out_count = nullptr) {
@@ -757,9 +784,8 @@ const uint8_t* FindPatternRange(const uint8_t* begin, size_t size, const uint8_t
 }
 
 const uint8_t* FindUniquePatternInExeText(const uint8_t* pat, const char* mask, size_t pat_len) {
-  HMODULE exe = GetModuleHandleW(nullptr);
-  if (!exe) return nullptr;
-  const auto* base = reinterpret_cast<const uint8_t*>(exe);
+  const uint8_t* base = GetGameModuleBase();
+  if (!base) return nullptr;
   const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
   if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
@@ -786,6 +812,7 @@ const uint8_t* ResolveRel32Target(const uint8_t* rel32_addr) {
 
 void EnsureEnginePartCompBridge() {
   if (g_comp_bridge.initialized) return;
+  if (!GetGameModuleBase()) return;
   g_comp_bridge.initialized = true;
 
   static const uint8_t kPatGetVeh[] = {
@@ -801,7 +828,7 @@ void EnsureEnginePartCompBridge() {
       0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88,
       0x08, 0x00, 0x00};
   static const char kMaskDrainWrapper[] =
-      "xxxxxxxxxxx??xxx????xxxxxxxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+      "xxxxxxxxxxx????x????xxxxxxxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
   static_assert(sizeof(kMaskDrainWrapper) - 1 == sizeof(kPatDrainWrapper), "kMaskDrainWrapper mismatch");
 
   static const uint8_t kPatComplete[] = {
@@ -818,7 +845,12 @@ void EnsureEnginePartCompBridge() {
       FindUniquePatternInExeText(kPatComplete, kMaskComplete, sizeof(kPatComplete));
 
   if (!p_get_veh || !p_drain_wrap || !p_complete) {
-    LogLine("PartCompBridge: pattern mismatch (using timed fallback wait).");
+    char mlog[160];
+    std::snprintf(mlog, sizeof(mlog),
+                  "PartCompBridge: pattern mismatch (base=0x%llX getVeh=%d drain=%d complete=%d; timed fallback).",
+                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(GetGameModuleBase())),
+                  p_get_veh ? 1 : 0, p_drain_wrap ? 1 : 0, p_complete ? 1 : 0);
+    LogLine(mlog);
     return;
   }
 
@@ -871,14 +903,81 @@ void EnsureEnginePartCompBridge() {
   g_comp_bridge.comp_pending_rem_off = rem_off;
   g_comp_bridge.resolved = true;
 
-  const auto base_addr = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-  char logbuf[192];
+  // ModShop live appearance pipeline: syncParts(comp, 1, 0) + rebuildTxdBitset(comp) + vehShader + drawableRefresh
+  static const uint8_t kPatModshopSync[] = {
+      0x4C, 0x89, 0xE9, 0xB2, 0x01, 0x45, 0x31, 0xC0, 0xE8, 0x00, 0x00,
+      0x00, 0x00, 0x4C, 0x89, 0xE9, 0xE8, 0x00, 0x00, 0x00, 0x00};
+  static const char kMaskModshopSync[] = "xxxxxxxxx????xxxx????";
+  static_assert(sizeof(kMaskModshopSync) - 1 == sizeof(kPatModshopSync), "kMaskModshopSync mismatch");
+
+  static const uint8_t kPatModshopModel[] = {
+      0x8B, 0x8E, 0x9C, 0x00, 0x00, 0x00, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48,
+      0x85, 0xC0, 0x0F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x8B, 0x68, 0x10};
+  static const char kMaskModshopModel[] = "xxxxxxx????xxxxx????xxxx";
+  static_assert(sizeof(kMaskModshopModel) - 1 == sizeof(kPatModshopModel), "kMaskModshopModel mismatch");
+
+  static const uint8_t kPatModshopShader[] = {
+      0x48, 0x8B, 0x4E, 0x28, 0x48, 0x89, 0xF2, 0x4D, 0x89, 0xE8, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48,
+      0x8B, 0x44, 0x24, 0x48, 0x48, 0x8B, 0x4E, 0x28, 0x48, 0x8B, 0x10, 0xE8, 0x00, 0x00, 0x00, 0x00};
+  static const char kMaskModshopShader[] = "xxxxxxxxxxx????xxxxxxxxxxxxx????";
+  static_assert(sizeof(kMaskModshopShader) - 1 == sizeof(kPatModshopShader), "kMaskModshopShader mismatch");
+
+  static const uint8_t kPatRebuildBitset[] = {
+      0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48,
+      0x83, 0xEC, 0x28, 0x80, 0xB9, 0xEC, 0x04, 0x00, 0x00, 0x01};
+  static const char kMaskRebuildBitset[] = "xxxxxxxxxxxxxxxxxxxx";
+  static_assert(sizeof(kMaskRebuildBitset) - 1 == sizeof(kPatRebuildBitset), "kMaskRebuildBitset mismatch");
+
+  const uint8_t* p_sync_site = FindUniquePatternInExeText(kPatModshopSync, kMaskModshopSync, sizeof(kPatModshopSync));
+  const uint8_t* p_model_site = FindUniquePatternInExeText(kPatModshopModel, kMaskModshopModel, sizeof(kPatModshopModel));
+  const uint8_t* p_shader_site =
+      FindUniquePatternInExeText(kPatModshopShader, kMaskModshopShader, sizeof(kPatModshopShader));
+  const uint8_t* p_rebuild_fn =
+      FindUniquePatternInExeText(kPatRebuildBitset, kMaskRebuildBitset, sizeof(kPatRebuildBitset));
+
+  const uint8_t* p_sync_parts = p_sync_site ? ResolveRel32Target(p_sync_site + 0x09) : nullptr;
+  const uint8_t* p_sync_txd_bitset = p_sync_site ? ResolveRel32Target(p_sync_site + 0x11) : nullptr;
+  const uint8_t* p_get_model_info = p_model_site ? ResolveRel32Target(p_model_site + 0x07) : nullptr;
+  const uint8_t* p_veh_shader = p_shader_site ? ResolveRel32Target(p_shader_site + 0x0B) : nullptr;
+  const uint8_t* p_drawable_refresh = p_shader_site ? ResolveRel32Target(p_shader_site + 0x1C) : nullptr;
+
+  if (p_sync_parts && p_sync_txd_bitset && p_rebuild_fn && p_model_site && p_shader_site) {
+    uint32_t dirty_off = 0;
+    std::memcpy(&dirty_off, p_rebuild_fn + 0x0F, sizeof(dirty_off));
+    const uint32_t ext_off = p_shader_site[3];
+    const uint32_t drv_off = p_model_site[23];
+    if (dirty_off >= 0x100 && dirty_off <= 0x2000 && ext_off != 0 && ext_off <= 0x200 && drv_off <= 0x200) {
+      g_comp_bridge.sync_parts =
+          reinterpret_cast<EnginePartCompBridge::FnSyncParts>(const_cast<uint8_t*>(p_sync_parts));
+      g_comp_bridge.sync_txd_bitset =
+          reinterpret_cast<EnginePartCompBridge::FnSyncTxdBitset>(const_cast<uint8_t*>(p_sync_txd_bitset));
+      g_comp_bridge.get_model_info =
+          reinterpret_cast<EnginePartCompBridge::FnGetModelInfo>(const_cast<uint8_t*>(p_get_model_info));
+      g_comp_bridge.update_veh_shader =
+          reinterpret_cast<EnginePartCompBridge::FnVehShader>(const_cast<uint8_t*>(p_veh_shader));
+      g_comp_bridge.refresh_drawables =
+          reinterpret_cast<EnginePartCompBridge::FnDrawableRefresh>(const_cast<uint8_t*>(p_drawable_refresh));
+      g_comp_bridge.comp_txd_dirty_off = dirty_off;
+      g_comp_bridge.veh_entity_ext_off = ext_off;
+      g_comp_bridge.model_drawable_off = drv_off;
+      g_comp_bridge.sync_resolved = true;
+    }
+  }
+
+  const auto base_addr = reinterpret_cast<uintptr_t>(GetGameModuleBase());
+  char logbuf[256];
   std::snprintf(
       logbuf, sizeof(logbuf),
-      "PartCompBridge resolved dynamically: getVeh=+0x%llX getComp=+0x%llX off{h=0x%X buf=0x%X add=0x%X rem=0x%X}",
+      "PartCompBridge resolved (base=0x%llX): getVeh=+0x%llX getComp=+0x%llX modshopSync=%d sync=+0x%llX bitset=+0x%llX dirty=0x%X",
+      static_cast<unsigned long long>(base_addr),
       static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_veh) - base_addr),
       static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_comp) - base_addr),
-      handle_off, buf_off, add_off, rem_off);
+      g_comp_bridge.sync_resolved ? 1 : 0,
+      p_sync_parts ? static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_sync_parts) - base_addr) : 0ULL,
+      p_sync_txd_bitset
+          ? static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_sync_txd_bitset) - base_addr)
+          : 0ULL,
+      g_comp_bridge.comp_txd_dirty_off);
   LogLine(logbuf);
 }
 
@@ -920,6 +1019,72 @@ bool TryReadCompQueueStateSeh(const EnginePartCompBridge* b, const VhEntity* ent
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
   }
+}
+
+bool TryForceSyncVehicleAppearanceSeh(const EnginePartCompBridge* b, const VhEntity* ent,
+                                       bool force_txd_dirty, int* out_stage) {
+  if (out_stage) *out_stage = 0;
+  if (!b || !b->resolved || !b->sync_resolved || !ent || !ent->valid()) return false;
+  __try {
+    void* veh = b->get_vehicle(ent);
+    if (!veh) return false;
+    auto* veh_bytes = static_cast<uint8_t*>(veh);
+    const uint32_t handle = *reinterpret_cast<const uint32_t*>(veh_bytes + b->veh_comp_handle_off);
+    if (handle == 0 || handle == 0xFFFFFFFFu) return false;
+    void* comp = b->get_part_comp(handle);
+    if (!comp) return false;
+
+    *out_stage = 1;
+    b->sync_parts(comp, 1, 0);
+
+    *out_stage = 2;
+    if (force_txd_dirty && b->comp_txd_dirty_off != 0) {
+      *(static_cast<uint8_t*>(comp) + b->comp_txd_dirty_off) = 1;
+    }
+    b->sync_txd_bitset(comp);
+
+    *out_stage = 3;
+    void* entity_ext = *reinterpret_cast<void**>(veh_bytes + b->veh_entity_ext_off);
+    void* model_info = b->get_model_info ? b->get_model_info(handle) : nullptr;
+    void* model_drawable =
+        model_info ? *reinterpret_cast<void**>(static_cast<uint8_t*>(model_info) + b->model_drawable_off) : nullptr;
+    if (entity_ext && model_drawable) {
+      b->update_veh_shader(entity_ext, veh, model_drawable);
+      *out_stage = 4;
+      b->refresh_drawables(entity_ext, nullptr);
+    }
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void ForceSyncVehiclePartAppearance(VhEntity car, bool force_txd_dirty, const char* tag) {
+  if (!car.valid()) return;
+  EnsureEnginePartCompBridge();
+  if (!g_comp_bridge.resolved || !g_comp_bridge.sync_resolved) return;
+  int stage = 0;
+  const bool ok = TryForceSyncVehicleAppearanceSeh(&g_comp_bridge, &car, force_txd_dirty, &stage);
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "ModShopSync(%s): ok=%d stage=%d", tag ? tag : "?", ok ? 1 : 0, stage);
+  LogLine(buf);
+}
+
+void LogVehiclePartsState(VhEntity car, const std::string& vid, const char* tag) {
+  if (!car.valid() || !g_vh.getVehicleParts) return;
+  const auto parts = GetAllVehicleParts(car);
+  std::string line = std::string("Parts[") + (tag ? tag : "?") + "] count=" + std::to_string(parts.size()) + " liv:";
+  int liv_cnt = 0;
+  for (uint32_t p : parts) {
+    if (p != 0 && IsKnownLiveryPart(p, vid)) {
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), " 0x%08X", p);
+      line += buf;
+      ++liv_cnt;
+    }
+  }
+  if (liv_cnt == 0) line += " (none)";
+  LogLine(line);
 }
 
 void WaitFramesWithSaveLock(int frames) {
@@ -997,16 +1162,21 @@ bool VehicleHasPart(VhEntity car, uint32_t target_part) {
   return false;
 }
 
-void StripExistingLiveryParts(VhEntity car, const std::string& vid) {
-  if (!car.valid() || !g_vh.getVehicleParts || !g_vh.removeVehiclePart) return;
+bool StripExistingLiveryParts(VhEntity car, const std::string& vid, uint32_t extra_strip_part = 0) {
+  if (!car.valid() || !g_vh.getVehicleParts || !g_vh.removeVehiclePart) return false;
+  bool removed_any = false;
   for (uint32_t p : GetAllVehicleParts(car)) {
-    if (p != 0 && IsKnownLiveryPart(p, vid)) {
-      g_vh.removeVehiclePart(car, p);
+    if (p != 0 && (IsKnownLiveryPart(p, vid) || (extra_strip_part != 0 && p == extra_strip_part))) {
+      if (g_vh.removeVehiclePart(car, p)) removed_any = true;
     }
   }
-  if (g_last_applied_part != 0) {
-    g_vh.removeVehiclePart(car, g_last_applied_part);
+  if (g_last_applied_part != 0 && g_last_applied_part != extra_strip_part) {
+    if (g_vh.removeVehiclePart(car, g_last_applied_part)) removed_any = true;
   }
+  if (removed_any) {
+    ForceSyncVehiclePartAppearance(car, true, "strip");
+  }
+  return removed_any;
 }
 
 void CaptureBeforeSnapshotIfNeeded(VhEntity car, const std::string& vid) {
@@ -1653,23 +1823,28 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       const uint64_t mk = GetEntityModelKey64(revert_car);
       const std::string detected_vid = vitasha::IdentifyVehicleIdByModelKey(mk);
       const std::string vid = !detected_vid.empty() ? detected_vid : res.req.vehicle_id;
-      StripExistingLiveryParts(revert_car, vid);
+      LogVehiclePartsState(revert_car, vid, "revert-before");
+      const bool stripped_revert = StripExistingLiveryParts(revert_car, vid);
 
       WaitCompSwapIdle(revert_car, 1500, "revert-after-strip");
+      if (stripped_revert) WaitFramesWithSaveLock(2);
       if (g_before_snapshot.valid && g_before_snapshot.model_key == mk && !g_before_snapshot.livery_parts.empty() &&
           g_vh.addVehiclePart) {
         int restored = 0;
         for (uint32_t orig_part : g_before_snapshot.livery_parts) {
           if (g_vh.addVehiclePart(revert_car, orig_part)) {
+            ForceSyncVehiclePartAppearance(revert_car, true, "revert-restore");
             restored++;
             WaitCompSwapIdle(revert_car, 1500, "revert-after-restore");
           }
         }
+        LogVehiclePartsState(revert_car, vid, "revert-after");
         char buf[112];
         std::snprintf(buf, sizeof(buf), "Reverted to original livery (%d part: 0x%08X · Save-Lock OFF).", restored,
                       g_before_snapshot.livery_parts[0]);
         status_msg = buf;
       } else {
+        LogVehiclePartsState(revert_car, vid, "revert-after");
         status_msg = is_sandbox ? "Reverted car to clean paint (Save-Safe)."
                                 : "Reverted Story car to clean paint (Save-Lock OFF).";
       }
@@ -1742,16 +1917,22 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
       RefreshStorySaveLockTick();
     }
     const bool same_part_reapply = (g_last_applied_part == desired_part) || VehicleHasPart(car, desired_part);
-    StripExistingLiveryParts(car, res.req.vehicle_id);
+    LogVehiclePartsState(car, res.req.vehicle_id, "apply-before");
+    const bool stripped = StripExistingLiveryParts(car, res.req.vehicle_id, desired_part);
     const DWORD strip_wait_ms = WaitCompSwapIdle(car, 1500, "apply-after-strip");
+    LogVehiclePartsState(car, res.req.vehicle_id, "apply-after-strip");
     if (same_part_reapply) {
       // Allow DX12 / strStreaming deferred release queue (~10 frames) to evict old TXD before re-adding
       WaitFramesWithSaveLock(10);
+    } else if (stripped) {
+      WaitFramesWithSaveLock(2);
     }
     const BOOL added = g_vh.addVehiclePart(car, desired_part);
     if (added) {
+      ForceSyncVehiclePartAppearance(car, true, "apply-add");
       const DWORD add_wait_ms = WaitCompSwapIdle(car, 1500, "apply-after-add");
-      const int swap_reads = WaitForSwapReadsAfterPartAdd(res.diff_swap_ids, 350);
+      const int swap_reads = WaitForSwapReadsAfterPartAdd(res.diff_swap_ids, 600);
+      LogVehiclePartsState(car, res.req.vehicle_id, "apply-after-add");
       g_last_applied_part = desired_part;
       if (res.req.preview_clone_part_id != 0) g_last_cold_clone_part = res.req.preview_clone_part_id;
       char dbg[160];
@@ -2629,7 +2810,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.9.3 Instant In-Place + Save-Lock (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.4 Instant In-Place + ModShop Sync + Save-Lock (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "save-locked-in-place") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -2651,7 +2832,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.9.3 (Instant In-Place): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.4 (Instant In-Place): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());

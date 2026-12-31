@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.3`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.4`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Masih dalam Tahap Pengembangan (`v0.9.3` Alpha)**
+> **Status: Masih dalam Tahap Pengembangan (`v0.9.4` Alpha)**
 > Proyek ini masih berada pada tahap pengembangan aktif. Fitur, skema, dan alur kerja dapat berubah sewaktu-waktu.
 
 > **Disclaimer:**
@@ -20,7 +20,12 @@
 
 Studio desain stiker/livery berbasis web dan pipeline importer mod untuk **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** melalui `vicerpf` & `vicerpf-modloader`), khusus mode **offline story**.
 
-### Pembaruan di `v0.9.3`
+### Pembaruan di `v0.9.4`
+- **Perbaikan `getGameBase` & Sinkronisasi Tampilan ModShop Seketika (`VITASHA.asi v0.9.4`):**
+  - **Perbaikan Target Scan Modul Game (`ViceHook::getGameBase`):** `FindUniquePatternInExeText` kini memindai base modul game dari `g_vh.getGameBase()` (`larp-image-*.dll` di bawah VODKA) alih-alih `GetModuleHandleW(nullptr)` (`vodka-continued.exe`), serta memperbaiki wildcard 4-byte `handle_off` di `kPatDrainWrapper` agar `EnginePartCompBridge` langsung ter-resolve tanpa fallback sleep.
+  - **Sinkronisasi Penampilan ModShop Langsung (`TryForceSyncVehicleAppearanceSeh`):** Tick frame normal hanya memanggil `syncParts(comp, dl=0, 0)` yang melewati pembaruan bitset TXD (`[vehObj+0x680]`) maupun shader/drawable hingga kendaraan di-respawn (penyebab mobil menjadi putih / `reads: 0` saat livery lama dilepas lalu part baru ditambahkan). Jalur `Apply` dan `Revert` kini langsung memicu urutan ModShop yang di-resolve dinamis (`syncParts(comp, 1, 0)` → `sync_txd_bitset(comp)` → `update_veh_shader` + `refresh_drawables`) disertai log state part (`LogVehiclePartsState`).
+
+### Sorotan `v0.9.3`
 - **Sinkronisasi Async Multi-Frame untuk `Apply` & `Revert` In-Place Seketika (`VITASHA.asi v0.9.3`):**
   - **Perbaikan Akar Masalah Mobil Putih / `reads: 0` saat Swap In-Place:** Dari analisis *disassembly* sistem *part* kendaraan game, `removeVehiclePart` memakai *staging buffer* async 3-*worker* (`[comp+0x2A0]`); memanggil `addVehiclePart` di *script tick* yang sama menimpa *staging buffer* tersebut sehingga *part* baru gagal dimuat.
   - **Pattern Resolver Dinamis Saat Runtime (`EnginePartCompBridge`):** Memindai dan me-*rebase* `GetVehicleFromVhEntity`, `GetPartCompFromHandle`, serta *offset* antrean async komponen kendaraan (`veh+0x9C`, `comp+0x2A0`, `comp+0x2AC`, `comp+0x2CC`) secara dinamis di memori `game_scarlett_master.exe` (pembacaan *read-only* berpelindung SEH + *fallback* jeda terukur).
@@ -149,7 +154,7 @@ npm run studio:build
 
 ### Memasang / Build `VITASHA.asi` (Plugin In-Game)
 
-Unduh arsip siap pakai **`VITASHA-v0.9.3.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
+Unduh arsip siap pakai **`VITASHA-v0.9.4.zip`** dari GitHub Releases (tanpa perlu compiler C++), atau build sendiri lalu kemas via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

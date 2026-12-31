@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.3`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.4`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.9.3` Alpha)**
+> **Status: Active Development (`v0.9.4` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,12 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.9.3`
+### What's New in `v0.9.4`
+- **ModShop Live Appearance Sync Pipeline & `getGameBase` Fix (`VITASHA.asi v0.9.4`):**
+  - **Fixed Game Module Base Scanning (`ViceHook::getGameBase`):** `FindUniquePatternInExeText` now resolves patterns against `g_vh.getGameBase()` (`larp-image-*.dll` under VODKA) instead of `GetModuleHandleW(nullptr)` (`vodka-continued.exe`), plus fixes the 4-byte `handle_off` mask in `kPatDrainWrapper` so `EnginePartCompBridge` resolves dynamically without falling back to timed sleep.
+  - **Added Synchronous ModShop Appearance Sync (`TryForceSyncVehicleAppearanceSeh`):** Normal frame ticks only run `syncParts(comp, dl=0, 0)`, which skips updating the vehicle's active TXD bitset (`[vehObj+0x680]`) and drawable/shader caches until vehicle respawn (causing newly added parts to show `reads: 0` / white body after removing the old livery). `Apply` and `Revert` now immediately run the dynamically resolved ModShop sync sequence (`syncParts(comp, 1, 0)` → dirty-marked `sync_txd_bitset(comp)` → `update_veh_shader` + `refresh_drawables`) alongside before/after part state logging (`LogVehiclePartsState`).
+
+### Highlights from `v0.9.3`
 - **Instant Multi-Frame Async Sync for In-Place `Apply` & `Revert` (`VITASHA.asi v0.9.3`):**
   - **Root-Cause Fix for White-Car / `reads: 0` on In-Place Swap:** Disassembly of the game's async vehicle part pipeline showed that `removeVehiclePart` allocates an async 3-worker staging buffer (`[comp+0x2A0]`) before removing conflicting livery parts, so calling `addVehiclePart` on the very same script tick clobbered the staging buffer and dropped the new part.
   - **Dynamic Runtime Pattern Resolution (`EnginePartCompBridge`):** Dynamically locates and rebases `GetVehicleFromVhEntity`, `GetPartCompFromHandle`, and the vehicle part component's async staging queue offsets (`veh+0x9C`, `comp+0x2A0`, `comp+0x2AC`, `comp+0x2CC`) inside `game_scarlett_master.exe` at runtime (SEH-guarded read-only polling + timed fallback wait).
@@ -154,7 +159,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.9.3.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.4.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build
