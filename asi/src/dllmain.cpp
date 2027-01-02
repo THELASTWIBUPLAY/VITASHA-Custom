@@ -348,6 +348,12 @@ VhEntity g_preview_clone{};
 VhEntity g_locked_story_car{};
 bool g_story_save_locked = false;
 uint32_t g_held_save_bits = 0;
+
+struct TempUnlockedSlotLock {
+  VhEntity vehicle{};
+  uint16_t slot_idx = 0xFFFFu;
+};
+std::vector<TempUnlockedSlotLock> g_temp_unlocked_slot_locks;
 bool g_pinned_applied_in_session = false;
 uint32_t g_last_cold_clone_part = 0;
 std::vector<std::string> g_hot_diff_hashes;
@@ -728,6 +734,7 @@ struct EnginePartCompBridge {
   bool initialized = false;
   bool resolved = false;
   bool sync_resolved = false;
+  bool slot_lock_resolved = false;
   FnGetVehicleFromVhEntity get_vehicle = nullptr;
   FnGetPartCompFromHandle get_part_comp = nullptr;
   FnSyncParts sync_parts = nullptr;
@@ -735,6 +742,8 @@ struct EnginePartCompBridge {
   FnGetModelInfo get_model_info = nullptr;
   FnVehShader update_veh_shader = nullptr;
   FnDrawableRefresh refresh_drawables = nullptr;
+  void* const* part_registry_ptr = nullptr;     // global CVehicleModPart table (+0x14=count, +0x18=offsets)
+  const uint8_t* const* pool_base_ptr = nullptr;  // global PSO pool base for part table offsets
   uint32_t veh_comp_handle_off = 0;   // CVehicle::compHandle (+0x9C on 1.0.2.1)
   uint32_t veh_entity_ext_off = 0;    // CVehicle::entityExt (+0x28 on 1.0.2.1)
   uint32_t model_drawable_off = 0;    // CVehicleModelInfo::drawable (+0x10 on 1.0.2.1)
@@ -742,6 +751,9 @@ struct EnginePartCompBridge {
   uint32_t comp_pending_add_off = 0;  // comp::pendingAddCount (+0x2AC on 1.0.2.1)
   uint32_t comp_pending_rem_off = 0;  // comp::pendingRemoveCount (+0x2CC on 1.0.2.1)
   uint32_t comp_txd_dirty_off = 0;    // comp::txdBitsetDirty (+0x4EC on 1.0.2.1)
+  uint32_t part_slot_idx_off = 0;     // CVehiclePart::slotControlIdx (+0x6C on 1.0.2.1)
+  uint32_t comp_slot_max_bit = 0;     // testBit upper bound (+0x41F on 1.0.2.1)
+  uint32_t comp_slot_lock_bitset_off = 0;  // comp::lockedSlotsBitset (+0x3D0 on 1.0.2.1)
 };
 
 EnginePartCompBridge g_comp_bridge;
@@ -964,11 +976,62 @@ void EnsureEnginePartCompBridge() {
     }
   }
 
+  // Slot-lock bitset resolver: extract part registry + pool base inside p_drain_body and
+  // slot-index/bitset offsets from commitPart -> testBit(comp, word [part+6Ch]).
+  static const uint8_t kSubPartReg[] = {
+      0x48, 0x8B, 0x15, 0x00, 0x00, 0x00, 0x00, 0x85, 0xDB, 0x0F, 0x94, 0xC1, 0x48, 0x85, 0xD2};
+  static const char kMaskPartReg[] = "xxx????xxxxxxxx";
+  static_assert(sizeof(kMaskPartReg) - 1 == sizeof(kSubPartReg), "kMaskPartReg mismatch");
+
+  static const uint8_t kSubPoolBase[] = {0x4C, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC1, 0xE1, 0x02};
+  static const char kMaskPoolBase[] = "xxx????xxxx";
+  static_assert(sizeof(kMaskPoolBase) - 1 == sizeof(kSubPoolBase), "kMaskPoolBase mismatch");
+
+  static const uint8_t kPatCommitPartSlotBit[] = {
+      0x41, 0x0F, 0xB7, 0x50, 0x6C, 0x49, 0x89, 0xCE, 0x4C, 0x89,
+      0xC6, 0x48, 0x89, 0xF9, 0xE8, 0x00, 0x00, 0x00, 0x00};
+  static const char kMaskCommitPartSlotBit[] = "xxxx?xxxxxxxxxx????";
+  static_assert(sizeof(kMaskCommitPartSlotBit) - 1 == sizeof(kPatCommitPartSlotBit),
+                "kMaskCommitPartSlotBit mismatch");
+
+  const uint8_t* reg_hit =
+      FindPatternRange(p_drain_body, 0x600, kSubPartReg, kMaskPartReg, sizeof(kSubPartReg));
+  const uint8_t* pool_hit =
+      FindPatternRange(p_drain_body, 0x600, kSubPoolBase, kMaskPoolBase, sizeof(kSubPoolBase));
+  const uint8_t* p_commit_site = FindUniquePatternInExeText(
+      kPatCommitPartSlotBit, kMaskCommitPartSlotBit, sizeof(kPatCommitPartSlotBit));
+
+  if (reg_hit && pool_hit && p_commit_site) {
+    const uint8_t* p_test_bit = ResolveRel32Target(p_commit_site + 0x0F);
+    const uint32_t slot_idx_off = p_commit_site[4];
+    if (p_test_bit && p_test_bit[0] == 0x81 && p_test_bit[1] == 0xFA && p_test_bit[10] == 0xC1 &&
+        p_test_bit[11] == 0xE8 && p_test_bit[12] == 0x05 && p_test_bit[13] == 0x8B &&
+        p_test_bit[14] == 0x84 && p_test_bit[15] == 0x81 && p_test_bit[20] == 0x0F &&
+        p_test_bit[21] == 0xA3) {
+      uint32_t max_bit = 0;
+      uint32_t bitset_off = 0;
+      std::memcpy(&max_bit, p_test_bit + 2, sizeof(max_bit));
+      std::memcpy(&bitset_off, p_test_bit + 16, sizeof(bitset_off));
+      if (slot_idx_off != 0 && slot_idx_off <= 0x400 && max_bit > 0 && max_bit <= 0x2000 &&
+          bitset_off >= 0x100 && bitset_off <= 0x2000) {
+        g_comp_bridge.part_registry_ptr =
+            reinterpret_cast<void* const*>(ResolveRel32Target(reg_hit + 3));
+        g_comp_bridge.pool_base_ptr =
+            reinterpret_cast<const uint8_t* const*>(ResolveRel32Target(pool_hit + 3));
+        g_comp_bridge.part_slot_idx_off = slot_idx_off;
+        g_comp_bridge.comp_slot_max_bit = max_bit;
+        g_comp_bridge.comp_slot_lock_bitset_off = bitset_off;
+        g_comp_bridge.slot_lock_resolved =
+            (g_comp_bridge.part_registry_ptr != nullptr && g_comp_bridge.pool_base_ptr != nullptr);
+      }
+    }
+  }
+
   const auto base_addr = reinterpret_cast<uintptr_t>(GetGameModuleBase());
-  char logbuf[256];
+  char logbuf[320];
   std::snprintf(
       logbuf, sizeof(logbuf),
-      "PartCompBridge resolved (base=0x%llX): getVeh=+0x%llX getComp=+0x%llX modshopSync=%d sync=+0x%llX bitset=+0x%llX dirty=0x%X",
+      "PartCompBridge resolved (base=0x%llX): getVeh=+0x%llX getComp=+0x%llX modshopSync=%d sync=+0x%llX bitset=+0x%llX dirty=0x%X slotLock=%d lockOff=0x%X",
       static_cast<unsigned long long>(base_addr),
       static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_veh) - base_addr),
       static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_get_comp) - base_addr),
@@ -977,7 +1040,9 @@ void EnsureEnginePartCompBridge() {
       p_sync_txd_bitset
           ? static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p_sync_txd_bitset) - base_addr)
           : 0ULL,
-      g_comp_bridge.comp_txd_dirty_off);
+      g_comp_bridge.comp_txd_dirty_off,
+      g_comp_bridge.slot_lock_resolved ? 1 : 0,
+      g_comp_bridge.comp_slot_lock_bitset_off);
   LogLine(logbuf);
 }
 
@@ -1068,6 +1133,162 @@ void ForceSyncVehiclePartAppearance(VhEntity car, bool force_txd_dirty, const ch
   char buf[128];
   std::snprintf(buf, sizeof(buf), "ModShopSync(%s): ok=%d stage=%d", tag ? tag : "?", ok ? 1 : 0, stage);
   LogLine(buf);
+}
+
+bool TryLookupPartSlotIndexSeh(const EnginePartCompBridge* b, uint32_t part_hash,
+                               bool* out_found, bool* out_loaded, uint16_t* out_slot_idx) {
+  if (out_found) *out_found = false;
+  if (out_loaded) *out_loaded = false;
+  if (out_slot_idx) *out_slot_idx = 0xFFFFu;
+  if (!b || !b->slot_lock_resolved || !b->part_registry_ptr || !b->pool_base_ptr || part_hash == 0) {
+    return false;
+  }
+  __try {
+    const uint8_t* reg = static_cast<const uint8_t*>(*b->part_registry_ptr);
+    const uint8_t* pool_base = *b->pool_base_ptr;
+    if (!reg || !pool_base) return false;
+    const uint32_t count = *reinterpret_cast<const uint32_t*>(reg + 0x14);
+    const uint32_t* offsets = *reinterpret_cast<const uint32_t* const*>(reg + 0x18);
+    if (!offsets || count == 0 || count > 250000) return false;
+
+    const uint8_t* matched = nullptr;
+    const bool sorted = (reg[0x20] == 1 && reg[0x21] != 1);
+    if (sorted) {
+      int lo = 0;
+      int hi = static_cast<int>(count) - 1;
+      while (lo <= hi) {
+        const int mid = lo + ((hi - lo) >> 1);
+        const uint32_t off = offsets[mid];
+        const uint8_t* entry = (off != 0) ? (pool_base + off) : nullptr;
+        if (!entry) {
+          matched = nullptr;
+          break;
+        }
+        const uint32_t h = *reinterpret_cast<const uint32_t*>(entry + 0x20);
+        if (h == part_hash) {
+          matched = entry;
+          break;
+        }
+        if (h < part_hash) lo = mid + 1;
+        else hi = mid - 1;
+      }
+    }
+    if (!matched) {
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t off = offsets[i];
+        if (off == 0) continue;
+        const uint8_t* entry = pool_base + off;
+        if (*reinterpret_cast<const uint32_t*>(entry + 0x20) == part_hash) {
+          matched = entry;
+          break;
+        }
+      }
+    }
+    if (!matched) return true;
+    if (out_found) *out_found = true;
+    if (out_loaded) *out_loaded = (matched[0x19] == 1);
+    if (out_slot_idx) {
+      *out_slot_idx = *reinterpret_cast<const uint16_t*>(matched + b->part_slot_idx_off);
+    }
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+bool TrySetCompSlotLockBitSeh(const EnginePartCompBridge* b, const VhEntity* ent,
+                              uint16_t slot_idx, bool set_locked, bool* out_prev_locked) {
+  if (out_prev_locked) *out_prev_locked = false;
+  if (!b || !b->resolved || !b->slot_lock_resolved || !ent || !ent->valid()) return false;
+  if (slot_idx == 0xFFFFu || slot_idx > b->comp_slot_max_bit) return false;
+  __try {
+    void* veh = b->get_vehicle(ent);
+    if (!veh) return false;
+    const auto* veh_bytes = static_cast<const uint8_t*>(veh);
+    const uint32_t handle = *reinterpret_cast<const uint32_t*>(veh_bytes + b->veh_comp_handle_off);
+    if (handle == 0 || handle == 0xFFFFFFFFu) return false;
+    void* comp = b->get_part_comp(handle);
+    if (!comp) return false;
+    uint32_t* word_ptr = reinterpret_cast<uint32_t*>(
+        static_cast<uint8_t*>(comp) + b->comp_slot_lock_bitset_off) + (slot_idx >> 5);
+    const uint32_t mask = 1u << (slot_idx & 31u);
+    const uint32_t old_word = *word_ptr;
+    if (out_prev_locked) *out_prev_locked = ((old_word & mask) != 0);
+    *word_ptr = set_locked ? (old_word | mask) : (old_word & ~mask);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void EnsureTempPartSlotUnlocked(VhEntity car, uint32_t part_id, bool log_details) {
+  if (!car.valid() || part_id == 0) return;
+  EnsureEnginePartCompBridge();
+  if (!g_comp_bridge.slot_lock_resolved) {
+    if (log_details) LogLine("TempUnlockSlot: bridge slot_lock not resolved.");
+    return;
+  }
+  bool found = false;
+  bool loaded = false;
+  uint16_t slot_idx = 0xFFFFu;
+  const bool lookup_ok = TryLookupPartSlotIndexSeh(&g_comp_bridge, part_id, &found, &loaded, &slot_idx);
+  if (!lookup_ok || !found || slot_idx == 0xFFFFu) {
+    if (log_details) {
+      char buf[160];
+      std::snprintf(buf, sizeof(buf),
+                    "TempUnlockSlot(0x%08X): lookupOk=%d found=%d loaded=%d slotIdx=%u",
+                    part_id, lookup_ok ? 1 : 0, found ? 1 : 0, loaded ? 1 : 0,
+                    static_cast<unsigned>(slot_idx));
+      LogLine(buf);
+    }
+    return;
+  }
+  bool prev_locked = false;
+  const bool set_ok = TrySetCompSlotLockBitSeh(&g_comp_bridge, &car, slot_idx, false, &prev_locked);
+  if (set_ok && prev_locked) {
+    bool already_tracked = false;
+    for (const auto& entry : g_temp_unlocked_slot_locks) {
+      if (entry.vehicle.a == car.a && entry.vehicle.b == car.b && entry.slot_idx == slot_idx) {
+        already_tracked = true;
+        break;
+      }
+    }
+    if (!already_tracked) {
+      g_temp_unlocked_slot_locks.push_back(TempUnlockedSlotLock{car, slot_idx});
+    }
+  }
+  if (log_details || (set_ok && prev_locked)) {
+    char buf[192];
+    std::snprintf(buf, sizeof(buf),
+                  "TempUnlockSlot(0x%08X): loaded=%d slotIdx=%u setOk=%d wasLocked=%d nowLocked=0",
+                  part_id, loaded ? 1 : 0, static_cast<unsigned>(slot_idx),
+                  set_ok ? 1 : 0, prev_locked ? 1 : 0);
+    LogLine(buf);
+  }
+}
+
+void RestoreTempUnlockedSlotLocks(VhEntity target_car) {
+  if (g_temp_unlocked_slot_locks.empty()) return;
+  EnsureEnginePartCompBridge();
+  std::vector<TempUnlockedSlotLock> remaining;
+  for (const auto& entry : g_temp_unlocked_slot_locks) {
+    const bool matches =
+        !target_car.valid() || (entry.vehicle.a == target_car.a && entry.vehicle.b == target_car.b);
+    if (!matches) {
+      remaining.push_back(entry);
+      continue;
+    }
+    if (entry.vehicle.valid() && DoesEntityExist(entry.vehicle) && g_comp_bridge.slot_lock_resolved) {
+      bool prev_locked = false;
+      const bool ok = TrySetCompSlotLockBitSeh(&g_comp_bridge, &entry.vehicle, entry.slot_idx, true, &prev_locked);
+      char buf[144];
+      std::snprintf(buf, sizeof(buf),
+                    "RestoreSlotLock(slotIdx=%u): ok=%d wasLocked=%d nowLocked=1",
+                    static_cast<unsigned>(entry.slot_idx), ok ? 1 : 0, prev_locked ? 1 : 0);
+      LogLine(buf);
+    }
+  }
+  g_temp_unlocked_slot_locks.swap(remaining);
 }
 
 void LogVehiclePartsState(VhEntity car, const std::string& vid, const char* tag) {
@@ -1848,6 +2069,7 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
         status_msg = is_sandbox ? "Reverted car to clean paint (Save-Safe)."
                                 : "Reverted Story car to clean paint (Save-Lock OFF).";
       }
+      RestoreTempUnlockedSlotLocks(revert_car);
     } else {
       status_msg = "Reverted active RAM texture swaps (Save-Safe).";
     }
@@ -1927,11 +2149,15 @@ void ApplyResultOnScriptThread(const SwapJobResult& res) {
     } else if (stripped) {
       WaitFramesWithSaveLock(2);
     }
+    // Temporarily clear any kit slot-lock bit in [comp+3D0h] so sync_parts -> commitPart
+    // accepts custom Mod Shop slots (e.g. 0x46268FEE) on Story cars in RAM; restored on Revert.
+    EnsureTempPartSlotUnlocked(car, desired_part, true);
     const BOOL added = g_vh.addVehiclePart(car, desired_part);
     if (added) {
+      EnsureTempPartSlotUnlocked(car, desired_part, false);
       ForceSyncVehiclePartAppearance(car, true, "apply-add");
       const DWORD add_wait_ms = WaitCompSwapIdle(car, 1500, "apply-after-add");
-      const int swap_reads = WaitForSwapReadsAfterPartAdd(res.diff_swap_ids, 600);
+      const int swap_reads = WaitForSwapReadsAfterPartAdd(res.diff_swap_ids, 900);
       LogVehiclePartsState(car, res.req.vehicle_id, "apply-after-add");
       g_last_applied_part = desired_part;
       if (res.req.preview_clone_part_id != 0) g_last_cold_clone_part = res.req.preview_clone_part_id;
@@ -2810,7 +3036,7 @@ void ScriptMain() {
   g_last_dir_check_ms = GetTickCount64();
   g_thumb_textures.assign(g_report.valid_entries.size(), -1);
 
-  LogLine("Initialized VITASHA.asi v0.9.4 Instant In-Place + ModShop Sync + Save-Lock (key=" + g_report.config.toggle_key +
+  LogLine("Initialized VITASHA.asi v0.9.5 Instant In-Place + Dynamic Slot-Unlock + ModShop Sync + Save-Lock (key=" + g_report.config.toggle_key +
           ", pad=" + (g_pad_combo.enabled ? g_pad_combo.label_xbox : "off") +
           ", part_edits=" + (g_report.config.allow_part_edits ? "ON" : "save-locked-in-place") +
           ", pinned=" + (g_report.config.pinned_package.empty() ? "-" : g_report.config.pinned_package) +
@@ -2832,7 +3058,7 @@ void ScriptMain() {
   MaybeRegisterMinimalViceMenu();
 
   if (g_vh.showNotification) {
-    std::string toast = "VITASHA v0.9.4 (Instant In-Place): " + g_report.config.toggle_key +
+    std::string toast = "VITASHA v0.9.5 (Instant In-Place): " + g_report.config.toggle_key +
                         (g_pad_combo.enabled ? " / " + g_pad_combo.label_xbox : "") +
                         " (" + std::to_string(g_report.valid_entries.size()) + " packs)";
     g_vh.showNotification(toast.c_str());
@@ -2904,7 +3130,9 @@ void OnUnload() {
         g_vh.addVehiclePart(g_locked_story_car, orig_part);
       }
     }
+    RestoreTempUnlockedSlotLocks(g_locked_story_car);
   }
+  RestoreTempUnlockedSlotLocks(VhEntity{});
   ReleaseStorySaveLockAndDrop();
   if (g_vh.holdGamePad) {
     g_vh.holdGamePad(g_module, "VITASHA Livery Studio", 0);

@@ -1,8 +1,8 @@
-# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.4`)
+# VITASHA-Custom — ITASHA Custom Studio & Importer Pipeline (`v0.9.5`)
 
 [English](README.md) | [Bahasa Indonesia](README.id.md)
 
-> **Status: Active Development (`v0.9.4` Alpha)**
+> **Status: Active Development (`v0.9.5` Alpha)**
 > This project is still under active development. Features, schemas, and tooling may change frequently.
 
 > **Disclaimer:**
@@ -20,7 +20,12 @@
 
 Web-based decal/livery tuning studio and mod importer pipeline targeting **GTA VI Xbox Series build `1.0.2.1`** (**VODKA** / **larp** via `vicerpf` & `vicerpf-modloader`), for **offline story** mode only.
 
-### What's New in `v0.9.4`
+### What's New in `v0.9.5`
+- **Dynamic In-Memory Slot-Lock Unlock & Restore for In-Place `Apply` (`VITASHA.asi v0.9.5`):**
+  - **Root-Cause Fix for Pure-White Story Cars (`count=207 liv: (none)`):** On Story vehicles spawned from presets (such as Jason's `elegy` preset `0x0F7CEA84`), `presetApply` copies the kit's slot-lock bitmask into `[comp+0x3D0]`. Custom Mod Shop livery slots (`0x46268FEE`) have their lock bit set to `1` while the Story preset livery (`0x805D8F10`) does not, causing `sync_parts` → `commitPart` (`testBit`) to reject newly queued cold parts (`0x580D75B2`) right after stripping the stock part.
+  - **Runtime Pattern-Resolved Unlock & Safe Restore:** `EnsureEnginePartCompBridge` dynamically locates `part_registry_ptr`, `pool_base_ptr`, and the `commitPart` → `testBit` offsets (`part+0x6C`, `comp+0x3D0`). Before adding a cold part and triggering `ForceSyncVehiclePartAppearance`, `EnsureTempPartSlotUnlocked` clears only the target slot bit in RAM while `Save-Lock ON` holds all saves, and `RestoreTempUnlockedSlotLocks` restores every originally locked bit on `Revert [Del / Y]` or `OnUnload`.
+
+### Highlights from `v0.9.4`
 - **ModShop Live Appearance Sync Pipeline & `getGameBase` Fix (`VITASHA.asi v0.9.4`):**
   - **Fixed Game Module Base Scanning (`ViceHook::getGameBase`):** `FindUniquePatternInExeText` now resolves patterns against `g_vh.getGameBase()` (`larp-image-*.dll` under VODKA) instead of `GetModuleHandleW(nullptr)` (`vodka-continued.exe`), plus fixes the 4-byte `handle_off` mask in `kPatDrainWrapper` so `EnginePartCompBridge` resolves dynamically without falling back to timed sleep.
   - **Added Synchronous ModShop Appearance Sync (`TryForceSyncVehicleAppearanceSeh`):** Normal frame ticks only run `syncParts(comp, dl=0, 0)`, which skips updating the vehicle's active TXD bitset (`[vehObj+0x680]`) and drawable/shader caches until vehicle respawn (causing newly added parts to show `reads: 0` / white body after removing the old livery). `Apply` and `Revert` now immediately run the dynamically resolved ModShop sync sequence (`syncParts(comp, 1, 0)` → dirty-marked `sync_txd_bitset(comp)` → `update_veh_shader` + `refresh_drawables`) alongside before/after part state logging (`LogVehiclePartsState`).
@@ -159,7 +164,7 @@ npm run studio:build
 
 ### Installing / Building `VITASHA.asi` (In-Game Plugin)
 
-Download the prebuilt **`VITASHA-v0.9.4.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
+Download the prebuilt **`VITASHA-v0.9.5.zip`** from GitHub Releases (no compiler required), or build from source with CMake + MSVC and bundle via `npm run package:release`:
 
 ```powershell
 cmake -S asi -B asi/build

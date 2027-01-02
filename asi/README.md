@@ -2,7 +2,7 @@
 
 Plugin `.asi` untuk **VODKA** dan **larp** (GTA 6 Xbox Series `1.0.2.1`, offline story only), terintegrasi dengan **ViceHook (`ViceHook.dll` >= `0.25.0`, teruji dengan `0.36.0`)**.
 
-## Fitur Utama (`v0.9.4` — Instant ModShop-Synced In-Place Swap + Continuous Save-Lock + `.chunk_cache`)
+## Fitur Utama (`v0.9.5` — Instant ModShop-Synced & Dynamic Slot-Unlocked In-Place Swap + Continuous Save-Lock + `.chunk_cache`)
 1. **Menu Drawer Khusus (`F12` atau Controller `RB+Down` / `R1+Down`, bebas bentrok `F4` ViceMenu, `F5–F10` VODKA/larp, & `F11` Garage):**
    - Panel floating Direct2D khusus (`drawGradient`, `drawRect`, `drawTextFont`, `drawImage` thumbnail PNG real-time) dengan navigasi **Keyboard** (`Up`/`Down`/`Left`/`Right`/`Enter`/`R`/`Del`/`P`/`C`/`F5`/`F12`), **Mouse** (`click`/`scroll`), dan **Controller Xbox & PlayStation** (`getPadState` + `getPadKind` + `holdGamePad` asimetris agar `DPAD_DOWN` normal tetap mulus).
    - Kontrol Controller saat drawer terbuka: `D-Pad Up/Down` / `Left Stick` navigasi list, `D-Pad Left/Right` filter mobil aktif vs semua, **`A/Cross` Apply In-Place Instan (`0` mobil baru, langsung menukar slot dingin pada mobil yang dinaiki sambil mengaktifkan Save-Lock)**, **`X/Square` Clone (opsional, spawn 1 Sandbox Clone)**, **`Y/Triangle` Revert Instan (mengembalikan livery asli seketika & membuka kunci save)**, `RT/R2` Pin Auto-Load saat start game, `LT/L2` No RoofWing, `RB/R1` Rescan, `B/Circle` Tutup, serta **Right Stick** tetap bebas untuk memutar kamera mobil.
